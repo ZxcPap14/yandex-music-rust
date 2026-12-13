@@ -1629,6 +1629,13 @@ impl Engine {
             self.history.push(cur);
             self.trim_history();
         }
+        if matches!(end, End::Skip) && self.overlap.as_ref().is_some_and(|o| o.rendered) {
+            if let Some(overlap) = self.overlap.take() {
+                if let Ok(decoder) = Decoder::new(overlap.buffer.reader()) {
+                    self.prefetch = Some((overlap.track_id, (overlap.buffer, decoder)));
+                }
+            }
+        }
         let overlap = if matches!(end, End::Finished | End::Skip) { self.overlap.take() } else { None };
         self.stop_audio();
         self.overlap = overlap;
@@ -2437,6 +2444,14 @@ mod tests {
                     active.cue, plan.cue, engine.pos(), plan.start,
                     engine.mix_probe.as_ref().map(|p| (p.started.elapsed(), p.pending.is_some(), p.prepared.as_ref().map(|m| m.plan.cue))));
                 assert_eq!(active.tempo.is_some(), plan.tempo.is_some());
+                if std::env::var_os("MUSIC_MIX_SKIP").is_some() && active.sink.get_pos().as_secs_f32()>0.6 {
+                    engine.cmd(Cmd::Next);
+                    assert!(engine.overlap.is_none() && engine.current.as_ref().is_some_and(|t| t.id=="2"));
+                    assert!(engine.loaded && engine.pos()<0.25 && engine.song_tempo.is_none());
+                    assert!(!engine.sink().unwrap().empty() && !engine.sink().unwrap().is_paused());
+                    println!("muted audio device skip verified");
+                    return;
+                }
                 if std::env::var_os("MUSIC_MIX_CANCEL").is_some() && active.sink.get_pos().as_secs_f32()>(plan.end-plan.start)*0.55 {
                     let before = engine.pos();
                     engine.cmd(Cmd::Crossfade(0));

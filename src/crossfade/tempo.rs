@@ -6,6 +6,31 @@ pub(crate) struct Tempo {
     pub release: f32,
 }
 
+fn attack_window(old: &[f32], new: &[f32], channels: usize) -> (usize,usize) {
+    let n=old.len()/channels;
+    let width=n/10;
+    if width<2 { return (0,n); }
+    let attack = |audio:&[f32]| {
+        let mut last=0.0;
+        let mut point=(0,0.0);
+        for (i,block) in audio.chunks_exact(width*channels).enumerate() {
+            let power=block.iter().map(|x| x*x).sum::<f32>()/block.len() as f32;
+            let burst=power-5.0*last;
+            if (2..=7).contains(&i) && burst>point.1 { point=(i*width,burst); }
+            last=power;
+        }
+        point
+    };
+    let (a,x)=attack(old);
+    let (b,y)=attack(new);
+    if x.max(y)<0.012 { return (0,n); }
+    if x>y*1.6 || (x>=y && a.abs_diff(b)>width) {
+        ((a+width).min(n-width),n)
+    } else if y>x*1.6 || a.abs_diff(b)>width {
+        (0,b.max(width))
+    } else { (0,n) }
+}
+
 impl Tempo {
     pub fn media_time(self, output: f32) -> f32 {
         let ramp = (output-self.hold).clamp(0.0,self.release);
@@ -47,7 +72,7 @@ impl Tempo {
         if input.min(output) < hop * 5 { return None; }
         let mut audio = vec![0.0; output * channels];
         audio[..2 * hop * channels].copy_from_slice(&pcm[..2 * hop * channels]);
-        let window: Vec<_> = (0..hop).map(|i| {
+        let window: Vec<_> = (0..=hop).map(|i| {
             let x = i as f32 / hop as f32;
             x * x * (3.0 - 2.0 * x)
         }).collect();
@@ -84,10 +109,14 @@ impl Tempo {
                     if s > best { source = at; best = s; }
                 }
             }
-            for i in 0..count.min(hop) {
+            let overlap=count.min(hop);
+            let (lo,hi) = attack_window(&audio[next*channels..(next+overlap)*channels],
+                &pcm[source*channels..(source+overlap)*channels],channels);
+            for i in 0..overlap {
+                let fade = window[(i.saturating_sub(lo)*hop/(hi-lo)).min(hop)];
                 for ch in 0..channels {
                     let old = &mut audio[(next + i) * channels + ch];
-                    *old += window[i] * (pcm[(source + i) * channels + ch] - *old);
+                    *old += fade * (pcm[(source + i) * channels + ch] - *old);
                 }
             }
             if count > hop {
@@ -103,6 +132,17 @@ impl Tempo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlap_protects_an_isolated_stereo_attack() {
+        let silence=[0.0;400];
+        let mut hit=silence;
+        hit[160..200].fill(0.9);
+        assert_eq!(attack_window(&silence,&hit,2),(0,80));
+        assert_eq!(attack_window(&hit,&silence,2),(100,200));
+        assert_eq!(attack_window(&hit,&hit,2),(0,200));
+        assert_eq!(attack_window(&silence,&silence,2),(0,200));
+    }
 
     #[test]
     fn trimming_a_prepared_transition_keeps_the_media_clock_continuous() {

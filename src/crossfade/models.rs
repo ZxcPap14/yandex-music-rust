@@ -144,19 +144,26 @@ pub(super) struct Tags {
     pub drums: f32,
     pub moods: [f32; 6],
     pub genre: [f32; 31],
+    pub embedding: Vec<f32>,
 }
 
 pub(super) fn events(mono: &[f32]) -> Result<Vec<Tags>> {
     run(&EVENTS, |session| {
         let tensor = Tensor::from_array(([mono.len()], mono.to_vec())).map_err(|error| error.to_string())?;
         let outputs = session.run(ort::inputs![tensor]).map_err(|error| error.to_string())?;
+        let embeddings = outputs.iter().find_map(|(_,o)| {
+            let (shape, data) = o.try_extract_tensor::<f32>().ok()?;
+            (shape.last() == Some(&1024) && data.iter().all(|v| v.is_finite())).then(|| data.to_vec())
+        });
         for (_, output) in outputs.iter() {
             let Ok((shape, data)) = output.try_extract_tensor::<f32>() else { continue };
             if shape.last() != Some(&521) { continue; }
             if data.iter().any(|value| !value.is_finite() || !(0.0..=1.0001).contains(value)) {
                 return Err("Модель вернула некорректные вероятности".into());
             }
-            return Ok(data.as_chunks::<521>().0.iter().map(|row| Tags {
+            return Ok(data.as_chunks::<521>().0.iter().enumerate().map(|(index,row)| Tags {
+                embedding: embeddings.as_ref().and_then(|v| v.get(index*1024..(index+1)*1024))
+                    .map_or_else(|| row[132..277].iter().map(|x| x.sqrt()).collect(), |x| x.to_vec()),
                 voice: [0, 24, 25, 26, 27, 28, 29, 30, 31, 249].iter().map(|&i| row[i]).fold(0.0_f32, f32::max),
                 drums: (156..=173).map(|i| row[i]).fold(0.0_f32, f32::max),
                 moods: std::array::from_fn(|i| row[271 + i]),
@@ -193,6 +200,8 @@ mod tests {
         assert!(ready(), "{}", status());
         let tags = events(&vec![0.0; 48_000]).unwrap();
         assert!(!tags.is_empty() && tags.iter().all(|tag| tag.voice.is_finite()));
+        println!("event representation size {}", tags[0].embedding.len());
+        assert!(tags.iter().all(|t| t.embedding.len()==1024));
         for frames in [12, 24] {
             let output = vocals(vec![0.0; 2 * 2049 * frames], frames).unwrap();
             assert_eq!(output.len(), 2 * 2049 * frames);

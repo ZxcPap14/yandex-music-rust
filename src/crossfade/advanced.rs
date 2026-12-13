@@ -57,10 +57,20 @@ fn choose(a: &Map, b: &Map, duration: f32, next_duration: f32, position: f32, se
             let tempo_section = a.window(end);
             let compatibility = song_map::similarity(&left.tags.genre, &right.tags.genre)
                 + 0.4 * song_map::similarity(&left.tags.moods, &right.tags.moods);
+            use song_map::Section;
+            let continuity = match (left.section,right.section) {
+                (Section::Refrain,Section::Refrain|Section::Verse) => -0.45,
+                (Section::Breakdown|Section::Outro,Section::Breakdown|Section::Intro) => -0.36,
+                (Section::Instrumental|Section::Outro,Section::Verse|Section::Drop) => 0.20,
+                (Section::Breakdown|Section::Bridge,Section::Drop) => 0.32,
+                (_,Section::Intro) => 0.10,
+                _ => 0.0,
+            };
+            let timbre = song_map::similarity(&left.tags.embedding,&right.tags.embedding);
             let energy = (left.energy / right.energy).ln().abs();
             let fit = outgoing.compare(&b.passage(cue, |t| span*t));
             let score = compatibility * 0.55 + 0.22 * tempo_section.change + 0.18 * b.window(cue).change
-                + 0.65 * fit
+                + 0.65 * fit + continuity + 0.30 * timbre
                 - 0.12 * energy
                 - 0.030 * (duration-end-14.0).max(0.0) - 0.65 * (duration-end)/duration - 1.3 * cue/next_duration - 0.026 * (cue - 12.0).max(0.0);
             let style = if left.tags.voice > 0.25 && right.tags.drums > 0.005 && right.tags.voice < left.tags.voice * 0.85 {
@@ -145,7 +155,11 @@ pub(crate) fn prepare(current: &Arc<Buf>, next: &Arc<Buf>, duration: f32, next_d
         let entering = |t: f32| plan.tempo.map_or(t*length, |tempo| tempo.media_time(t*length));
         let fit = a.passage(plan.start, leaving).compare(&b.passage(plan.cue, entering));
         let locked = plan.beat.is_some() && plan.incoming_beat.is_some() && !plan.tempo_mismatch;
-        let score = candidate.score * 0.65 + fit + rhythm + 1.3 * length / f32::from(seconds)
+        let phrase = if locked {
+            a.phrase_fit(plan.start+leaving(1.0),plan.beat.unwrap(),plan.meter)
+                + b.phrase_fit(plan.cue,plan.incoming_beat.unwrap(),plan.meter)
+        } else { 0.0 };
+        let score = phrase * 0.24 + candidate.score * 0.65 + fit + rhythm + 1.3 * length / f32::from(seconds)
             + if locked { 0.55 } else { 0.0 }
             - if plan.key_clash { 0.75 } else { 0.0 }
             - plan.tempo.map_or(0.0,|tempo| tempo.ratio.ln().abs()*1.25)
@@ -217,7 +231,14 @@ pub(crate) fn prepare(current: &Arc<Buf>, next: &Arc<Buf>, duration: f32, next_d
         Some((spectral::harmonic(&a,rate,channels,&active)?,spectral::harmonic(&b,rate,channels,&active)?))
     } else { None };
     let layers = beds.as_ref().map(|(a,b)| (a.as_slice(),b.as_slice()));
-    let (mut mixed, style) = render(&left, &input, va.as_deref().zip(vb.as_deref()), layers, Render { rate, channels, length, style, swap: plan.mix.swap, beat: plan.beat, bridge })?;
+    let voices = va.as_deref().zip(vb.as_deref());
+    let (mut mixed, style) = if let (Some(bridge),Some((va,vb)),Some((ha,hb))) = (bridge,voices,layers) {
+        use super::arrangement::Deck;
+        bridge.select(Deck { pcm:&left,vocals:va,harmonic:ha },Deck { pcm:&input,vocals:vb,harmonic:hb },rate,channels,&active)?
+    } else {
+        render(&left, &input, voices, layers, Render { rate, channels, length, style, swap: plan.mix.swap, beat: plan.beat, bridge })?
+    };
+    if !active() { return Err("Подготовка сведения отменена".into()); }
     mixed.extend(intro.by_ref().take(4 * rate as usize * channels));
     if mixed.iter().any(|x| !x.is_finite()) { return Err("Некорректный звук при возврате темпа".into()); }
     limit(&mut mixed,rate,channels);
@@ -323,12 +344,10 @@ fn render(a: &[f32], b: &[f32], vocals: Option<(&[f32], &[f32])>, beds: Option<(
     Ok((result,style))
 }
 
-fn limit(result: &mut [f32], rate: u32, channels: usize) {
+pub(super) fn limit(result: &mut [f32], rate: u32, channels: usize) {
     let window = (rate as usize/100).max(1)*channels;
-    let targets: Vec<_> = result.chunks(window).map(|block| {
-        let peak = block.iter().map(|x| x.abs()).fold(0.0_f32, f32::max);
-        (0.995/peak.max(0.001)).min(1.0)
-    }).collect();
+    let targets: Vec<_> = super::meter::peaks(result, channels, window).into_iter()
+        .map(|peak| (0.974/peak.max(0.001)).min(1.0)).collect();
     let gains: Vec<_> = (0..targets.len()).map(|i| targets[i.saturating_sub(2)..=(i+2).min(targets.len()-1)]
         .iter().copied().fold(1.0_f32, f32::min)).collect();
     for (n, block) in result.chunks_mut(window).enumerate() {
@@ -350,7 +369,7 @@ mod tests {
     fn pair_planning_uses_vocal_and_percussion_maps_to_select_a_stem_transition() {
         let map = |voice, drums| Map { windows: (0..400).map(|i| song_map::Window {
             at: i as f32 * 0.48, energy: 0.15, change: if i % 32 == 0 { 1.0 } else { 0.0 },
-            tags: super::super::models::Tags { voice, drums, genre: [0.2;31], moods: [0.2;6] },
+            tags: super::super::models::Tags { voice, drums, genre: [0.2;31], moods: [0.2;6], ..Default::default() }, ..Default::default()
         }).collect() };
         let a = map(0.9,0.3);
         let b = map(0.05,0.9);

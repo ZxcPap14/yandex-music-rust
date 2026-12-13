@@ -321,6 +321,123 @@ impl Edge {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Grid {
+    pulse: Pulse,
+    meter: usize,
+    downbeat: Option<f32>,
+    confidence: f32,
+    drift: f32,
+    phrase: Option<(usize,f32)>,
+}
+
+impl Edge {
+    fn grid(&self, seed: Pulse, from: f32, until: f32) -> Grid {
+        let start = ((from - seed.phase) / seed.period).ceil() as i32;
+        let last = ((until - seed.phase) / seed.period).floor() as i32;
+        let mut points = Vec::new();
+        let mut accents = Vec::new();
+        for n in start..=last {
+            let at = seed.phase + n as f32 * seed.period;
+            let radius = (seed.period * 0.18 / self.hop).round().min(12.0) as i32;
+            let mut best = (0.0,at);
+            for k in -radius..=radius {
+                let t = at + k as f32*self.hop;
+                let i = ((t-self.start)/self.hop).round() as usize;
+                if i < 2 || i+2 >= self.bins.len() { continue; }
+                let x = self.bins[i-2];
+                let y = self.bins[i+1];
+                let attack = 1.5*(y.kick-x.kick).max(0.0) + 0.5*(y.rms-x.rms).max(0.0)
+                    + (y.high-x.high).max(0.0);
+                let score = attack / (1.0 + 0.012 * (k*k) as f32);
+                if score > best.0 { best = (score,t); }
+            }
+            let hit = self.level(at, at+seed.period*0.4);
+            let before = self.level(at-seed.period*0.4, at);
+            let accent = best.0 + (hit.bass-before.bass).max(0.0) + 0.32*hit.kick;
+            accents.push((accent,hit));
+            if best.0 > 0.009 { points.push(((n-start) as f32, best.1-at, best.0.sqrt().min(0.65))); }
+        }
+        let mut grid = Grid { pulse: seed, meter: 4, downbeat: None, confidence: 0.0, drift: 0.0, phrase: None };
+        if points.len()<5 { return grid; }
+        let (mut sx,mut sy,mut sw) = (0.0,0.0,0.0);
+        for &(x,y,w) in &points { sx+=x*w; sy+=y*w; sw+=w; }
+        let (mx,my) = (sx/sw,sy/sw);
+        let mut xx = 0.0;
+        let mut xy = 0.0;
+        for &(x,y,w) in &points { xx+=(x-mx).powi(2)*w; xy+=(x-mx)*(y-my)*w; }
+        let delta = (xy/xx.max(0.01)).clamp(-0.006,0.006);
+        let error = points.iter().map(|&(x,y,w)| w*(y-my-delta*(x-mx)).abs()).sum::<f32>()/sw;
+        let coverage = points.len() as f32 / accents.len() as f32;
+        let confidence = (coverage*1.35).min(1.0) * (1.0-error/0.060).clamp(0.0,1.0);
+        let phase = seed.phase + start as f32 * seed.period;
+        let correction = if confidence > 0.52 { delta } else { 0.0 };
+        grid.pulse = Pulse { period: seed.period+correction, phase: phase+(my-correction*mx).clamp(-0.045,0.045)*confidence };
+        grid.confidence = confidence;
+        let residual = |low:f32, high:f32| {
+            let mut sum = 0.0;
+            let mut weight = 0.0;
+            for &(x,y,w) in &points {
+                let t = x / accents.len() as f32;
+                if t>=low && t<high { sum+=w*(y-my-correction*(x-mx)); weight+=w; }
+            }
+            sum / weight.max(0.001)
+        };
+        grid.drift = (residual(0.0,0.25)+residual(0.75,1.0)-2.0*residual(0.35,0.65)).abs();
+        let mut strongest = 0.16;
+        let mut offset = 0;
+        for meter in [4,3] {
+            if accents.len() < meter*3 { continue; }
+            let mut scores = [0.0;4];
+            for (slot,score) in scores.iter_mut().enumerate().take(meter) {
+                let mut count = 0;
+                for hit in accents.iter().skip(slot).step_by(meter) { *score+=hit.0; count+=1; }
+                *score/=count as f32;
+            }
+            let mean = scores.iter().sum::<f32>() / meter as f32;
+            for (slot,&score) in scores.iter().enumerate().take(meter) {
+                let contrast = (score-mean)/mean.max(0.015) - if meter==3 { 0.12 } else { 0.0 };
+                if contrast>strongest {
+                    strongest=contrast;
+                    grid.meter=meter;
+                    offset=slot;
+                    grid.downbeat=Some(grid.pulse.phase+slot as f32*grid.pulse.period);
+                }
+            }
+        }
+        if grid.downbeat.is_some() {
+            let mut changes = Vec::new();
+            for index in (offset..accents.len()).step_by(grid.meter) {
+                if index < grid.meter || index+grid.meter>accents.len() { continue; }
+                let features = |slice: &[(f32,Level)]| {
+                    let mut sum = [0.0;4];
+                    for &(strength,hit) in slice {
+                        for (dst,v) in sum.iter_mut().zip([strength,hit.bass,hit.mid,hit.high]) { *dst+=v; }
+                    }
+                    sum
+                };
+                let a = features(&accents[index-grid.meter..index]);
+                let b = features(&accents[index..index+grid.meter]);
+                let novelty = a.iter().zip(b).map(|(x,y)| (x-y).abs()/(x+y+0.03)).sum::<f32>();
+                changes.push(((index-offset)/grid.meter,novelty));
+            }
+            let mut score = 0.35;
+            for bars in [4,8,16,32] {
+                for slot in 0..bars {
+                    let hits: Vec<_> = changes.iter().filter(|(index,_)| index%bars==slot).collect();
+                    if hits.len()<2 { continue; }
+                    let value = hits.iter().map(|x| x.1).sum::<f32>()/hits.len() as f32;
+                    if value>score {
+                        score=value;
+                        grid.phrase=Some((bars,grid.pulse.phase+(offset+slot*grid.meter) as f32*grid.pulse.period));
+                    }
+                }
+            }
+        }
+        grid
+    }
+}
+
 fn subdivision_grid(peaks: &[(usize, f32)], span: usize) -> Option<(f32, f32)> {
     let mut top = 0.0;
     let mut result = None;
@@ -403,10 +520,21 @@ fn correlation(a: &[Attack], b: &[Attack]) -> f32 {
 }
 
 pub(super) fn refine(out: &Edge, incoming: &Edge, plan: &mut Plan) -> f32 {
-    let (Some(period), Some(_)) = (plan.beat, plan.incoming_beat) else { return 0.0 };
-    if plan.tempo_mismatch { return 0.0; }
-    let ratio = plan.tempo.map_or(1.0, |tempo| tempo.ratio);
     let length = plan.end - plan.start;
+    if plan.tempo_mismatch || plan.beat.is_none() || plan.incoming_beat.is_none() {
+        let period = plan.beat.or(plan.incoming_beat).unwrap_or(0.5);
+        let mut clashes=0;
+        for i in 0..4 {
+            let span=length*0.25;
+            let at=plan.start-out.start+span*i as f32;
+            let cue=plan.cue+span*i as f32;
+            if out.harmony.clashes(at,at+span,&incoming.harmony,cue,cue+span)==Some(true) { clashes+=1; }
+        }
+        plan.key_clash |= clashes>=2;
+        return out.harmony.compatibility(plan.start-out.start,&incoming.harmony,plan.cue,length,1.0,period)-0.12*clashes as f32;
+    }
+    let period=plan.beat.unwrap();
+    let ratio = plan.tempo.map_or(1.0, |tempo| tempo.ratio);
     let n = (length * 100.0) as usize;
     if n < 180 { return 0.0; }
     let a = out.attacks(plan.start, 0.01, n);
@@ -459,7 +587,13 @@ pub(super) fn refine(out: &Edge, incoming: &Edge, plan: &mut Plan) -> f32 {
         plan.tempo = None;
         plan.tempo_mismatch = true;
     }
-    -0.12 * clashes as f32 + (best - 0.24) * 1.5 + (stable - 0.32) * 0.9
+    let harmonic = out.harmony.compatibility(plan.start-out.start, &incoming.harmony, plan.cue, length, ratio, period);
+    let density = |events: &[Attack]| events.windows(3).filter(|s| {
+        let v = s[1].dot(s[1]);
+        v>0.001 && v>s[0].dot(s[0]) && v>=s[2].dot(s[2])
+    }).count() as f32 / length;
+    let texture = ((density(&a)+1.0)/(density(&b)+1.0)).ln().abs();
+    harmonic - 0.14*texture - 0.12 * clashes as f32 + (best - 0.24) * 1.5 + (stable - 0.32) * 0.9
 }
 
 pub(super) fn plan_advanced(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, seconds: u8) -> Option<Plan> {
@@ -487,13 +621,23 @@ fn plan_pair(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, sec
     let outgoing = out.pulse(out_first, out_last);
     let drop = incoming.bass_entry(in_last as f32 * incoming.hop);
     let next = incoming.entry_pulse(in_first, in_last, drop.unwrap_or(intro));
-    let ratio = outgoing.zip(next).map(|(a,b)| {
+    let local_span = (limit + 4.0).clamp(10.0, EDGE_SECONDS);
+    let ga = outgoing.filter(|_| advanced).map(|p| out.grid(p, (end-local_span).max(out.start), end));
+    let entry = drop.unwrap_or(intro);
+    let gb = next.filter(|_| advanced).map(|p| incoming.grid(p, entry, (entry+local_span).min(in_last as f32 * incoming.hop)));
+    let outgoing = ga.map(|g| g.pulse).or(outgoing);
+    let next = gb.map(|g| g.pulse).or(next);
+    let unstable = ga.zip(gb).is_some_and(|(x,y)| {
+        (x.downbeat.is_some() && y.downbeat.is_some() && x.meter!=y.meter)
+            || x.drift.max(y.drift)>0.080 || x.confidence.min(y.confidence)<0.12
+    });
+    let ratio = outgoing.zip(next).filter(|_| !unstable).map(|(a,b)| {
         let r = b.period / a.period;
         if r > 1.5 { r * 0.5 } else if r < 0.7 { r * 2.0 } else { r }
     });
     let range = if advanced { 0.70..=1.50 } else { 0.86..=1.15 };
-    let tempo_mismatch = ratio.is_some_and(|r| !range.contains(&r));
-    if tempo_mismatch {
+    let tempo_mismatch = unstable || ratio.is_some_and(|r| !range.contains(&r));
+    if tempo_mismatch && !advanced {
         length = length.min((limit * 0.45).clamp(0.75, 2.0));
     }
     let mut cue = 0.0;
@@ -510,7 +654,18 @@ fn plan_pair(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, sec
         if range.contains(&ratio) {
             let speed = if (ratio - 1.0).abs() > 0.002 { ratio } else { 1.0 };
             alignment = Some((a.phase - (b.phase - cue) / speed, a.period));
-            if (a.period - b.period).abs() < a.period * 0.16 {
+            if let Some((x,y)) = ga.zip(gb).filter(|_| (b.period/a.period-speed).abs()<0.01) {
+                if let Some((left,right)) = x.downbeat.zip(y.downbeat) {
+                    let bar = a.period*x.meter as f32;
+                    alignment = Some((left - (right-cue)/speed,bar));
+                    if let Some(((m,l),(n,r))) = x.phrase.zip(y.phrase) {
+                        let shift = l-(r-cue)/speed;
+                        let size = bar*m.min(n) as f32;
+                        let first = shift + ((end-length-shift)/size).ceil()*size;
+                        if first < end-length*0.78 { alignment=Some((shift,size)); }
+                    }
+                }
+            } else if (a.period - b.period).abs() < a.period * 0.16 {
                 if let (Some(left), Some(right)) = (out.bar(a), incoming.bar(b)) {
                     alignment = Some((left - (right - cue) / speed, 4.0 * a.period));
                 }
@@ -531,10 +686,11 @@ fn plan_pair(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, sec
         let aligned = phase + ((start - phase) / beat).ceil() * beat;
         if end - aligned >= (intro + 0.5).max(length * 0.5) { start = aligned; }
     }
-    if let (Some(a), Some((phase, _)), Some(ratio)) = (outgoing, alignment, ratio) {
-        if range.contains(&ratio) && limit >= a.period * 4.0 {
-            let boundary = if file_end - end > 0.35 { end } else { out.phrase_exit(a, end, limit) };
-            let bar = a.period * 4.0;
+    if let (Some(a), Some((phase, aligned_step)), Some(ratio)) = (outgoing, alignment, ratio) {
+        let meter = ga.map_or(4.0,|g| g.meter as f32);
+        if range.contains(&ratio) && limit >= a.period * meter {
+            let boundary = if file_end - end > 0.35 || meter != 4.0 { end } else { out.phrase_exit(a, end, limit) };
+            let bar = aligned_step.max(a.period*meter);
             let aligned = phase + ((boundary - limit - phase) / bar).ceil() * bar;
             if boundary - aligned >= (limit * 0.50).max(intro + a.period * 2.0) {
                 end = boundary;
@@ -583,7 +739,7 @@ fn plan_pair(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, sec
     let mut swap = pivot;
     let mut width = 0.25;
     if let Some(beat) = outgoing {
-        let bar = out.bar(beat);
+        let bar = ga.map_or_else(|| out.bar(beat), |g| g.downbeat);
         let origin = start + lead_in;
         let first = ((origin + active * 0.18 - beat.phase) / beat.period).ceil() as i32;
         let last = ((origin + active * 0.82 - beat.phase) / beat.period).floor() as i32;
@@ -600,7 +756,7 @@ fn plan_pair(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, sec
                 + 0.32 * ((before - after) / left.mid.max(0.025)).clamp(-1.0, 1.0)
                 + 0.24 * (opens / right.mid.max(0.025)).clamp(-1.0, 1.0);
             if let Some(bar) = bar {
-                let phase = (hit - bar) / (4.0 * beat.period);
+                let phase = (hit - bar) / (ga.map_or(4.0,|g|g.meter as f32) * beat.period);
                 if (phase - phase.round()).abs() < 0.04 { score += 0.30; }
             }
             if score > high_score { swap = at; high_score = score; }
@@ -618,7 +774,7 @@ fn plan_pair(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, sec
         } else { (period*4.0).clamp(1.2,3.0) };
         Some(Tempo { ratio, end_ratio: 1.0, hold: length, release })
     } else { None };
-    Some(Plan { start, end, lead_in, cue, beat: outgoing.map(|p| p.period), incoming_beat: next.map(|p| p.period), tempo_mismatch, key_clash: clash == Some(true), tempo, outgoing_tempo: None,
+    Some(Plan { start, end, lead_in, cue, beat: outgoing.map(|p| p.period), incoming_beat: next.map(|p| p.period), meter: ga.map_or(4, |g| g.meter), tempo_mismatch, key_clash: clash == Some(true), tempo, outgoing_tempo: None,
         mix: Mix { bass, dense: loud(left) && loud(right), bands: outgoing.is_some() && next.is_some() || mids && (clash == Some(true) || bass || left.high.min(right.high) > 0.018),
             tight_mid: echo_ms > 0 || mids && clash.unwrap_or(left.mid > left.rms * 0.68 && right.mid > right.rms * 0.68),
             hats: left.high.max(right.high) > 0.012, swap, width, echo_ms, trim: [0; 8] } })
@@ -825,5 +981,23 @@ mod tests {
         plan.tempo = Some(Tempo { ratio: 0.8, end_ratio: 1.0, hold: 0.0, release: 8.0 });
         refine(&a,&a,&mut plan);
         assert!(plan.tempo.is_none() && plan.tempo_mismatch);
+    }
+
+    #[test]
+    fn corrects_local_grid_error_and_recognizes_triple_and_common_time() {
+        for meter in [3_usize,4] {
+            let track=recording(16000,16.0,|t| {
+                let t=t-0.18;
+                if t<0.0 { return 0.0; }
+                let beat=t%0.501;
+                let gain=if ((t/0.501) as usize).is_multiple_of(meter) { 0.95 } else { 0.3 };
+                gain*(-beat*22.0).exp()*(beat*65.0*std::f32::consts::TAU).sin()
+            });
+            let g=track.grid(Pulse { period:0.500,phase:0.18 },0.0,15.95);
+            assert!(g.confidence>0.7 && g.drift<0.02);
+            assert_eq!(g.meter,meter);
+            assert!((g.pulse.period-0.501).abs()<0.00055,"{}",g.pulse.period);
+            assert!((g.downbeat.unwrap()-0.18).abs()<0.035);
+        }
     }
 }
