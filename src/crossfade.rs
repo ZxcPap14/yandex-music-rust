@@ -1,6 +1,7 @@
 pub(crate) mod analysis;
 pub(crate) mod advanced;
 mod song_map;
+mod arrangement;
 mod bridge;
 mod harmony;
 pub(crate) mod models;

@@ -362,6 +362,106 @@ pub(crate) fn plan(out: &Edge, incoming: &Edge, duration: f32, next_duration: f3
     plan_pair(out,incoming,duration,next_duration,seconds,false)
 }
 
+#[derive(Clone, Copy, Default)]
+struct Attack {
+    low: f32,
+    high: f32,
+}
+
+impl Attack {
+    fn dot(self, other: Self) -> f32 {
+        self.low * other.low + self.high * other.high
+    }
+}
+
+impl Edge {
+    fn attacks(&self, from: f32, step: f32, n: usize) -> Vec<Attack> {
+        let level = |time: f32| {
+            let at = ((time - self.start) / self.hop).round() as usize;
+            self.bins[at.min(self.bins.len() - 1)]
+        };
+        (0..n).map(|i| {
+            let t = from + step * i as f32;
+            let a = level(t - 0.025);
+            let b = level(t);
+            Attack {
+                low: ((b.kick - a.kick) * 1.5 + (b.bass - a.bass) * 0.5).clamp(0.0, 0.22),
+                high: ((b.high - a.high) * 2.0 + (b.mid - a.mid) * 0.4).clamp(0.0, 0.17),
+            }
+        }).collect()
+    }
+}
+
+fn correlation(a: &[Attack], b: &[Attack]) -> f32 {
+    let (mut aa, mut ab, mut bb) = (0.0, 0.0, 0.0);
+    for (&x, &y) in a.iter().zip(b) {
+        aa += x.dot(x);
+        ab += x.dot(y);
+        bb += y.dot(y);
+    }
+    ab / (aa * bb).sqrt().max(0.0001)
+}
+
+pub(super) fn refine(out: &Edge, incoming: &Edge, plan: &mut Plan) -> f32 {
+    let (Some(period), Some(_)) = (plan.beat, plan.incoming_beat) else { return 0.0 };
+    if plan.tempo_mismatch { return 0.0; }
+    let ratio = plan.tempo.map_or(1.0, |tempo| tempo.ratio);
+    let length = plan.end - plan.start;
+    let n = (length * 100.0) as usize;
+    if n < 180 { return 0.0; }
+    let a = out.attacks(plan.start, 0.01, n);
+    let b = incoming.attacks(plan.cue, 0.01 * ratio, n);
+    let agreement = |offset: i32| {
+        let left = offset.max(0) as usize;
+        let right = (-offset).max(0) as usize;
+        let span = n - left - right;
+        let parts: [f32; 3] = std::array::from_fn(|i| {
+            let l = i * span / 3;
+            let r = (i + 1) * span / 3;
+            correlation(&a[left+l..left+r], &b[right+l..right+r])
+        });
+        0.25 * (parts[0] + parts[2]) + 0.5 * parts[1] + 0.25 * parts[0].min(parts[2])
+    };
+    let mut best = agreement(0);
+    let mut offset = 0;
+    for lag in -5_i32..=5 {
+        let score = agreement(lag) - 0.012 * lag.abs() as f32;
+        if score > best + 0.025 {
+            best = score;
+            offset = lag;
+        }
+    }
+    if best > 0.32 {
+        let cut = plan.lead_in + (length - plan.lead_in) * plan.mix.swap;
+        let shift = 0.01 * offset.max(0) as f32;
+        plan.start += shift;
+        plan.cue += 0.01 * (-offset).max(0) as f32 * ratio;
+        plan.lead_in = (plan.lead_in - shift).max(0.0);
+        plan.mix.swap = ((cut - shift - plan.lead_in) / (length - shift - plan.lead_in).max(0.1)).clamp(0.15, 0.85);
+    }
+    let mut clashes = 0;
+    for i in 0..4 {
+        let t = length * i as f32 * 0.25;
+        let start = plan.start - out.start + t;
+        let cue = plan.cue + ratio * t;
+        if out.harmony.clashes(start, start + length * 0.25, &incoming.harmony, cue, cue + ratio * length * 0.25) == Some(true) {
+            clashes += 1;
+        }
+    }
+    plan.key_clash |= clashes >= 2;
+    let lag = (period * 100.0).round() as usize;
+    let stability = |v: &[Attack]| {
+        [lag, lag * 2, lag * 4].into_iter().filter(|&k| k < n / 2)
+            .map(|k| correlation(&v[k..], &v[..n-k])).fold(0.0_f32, f32::max)
+    };
+    let stable = stability(&a).min(stability(&b));
+    if stable < 0.20 && best < 0.24 {
+        plan.tempo = None;
+        plan.tempo_mismatch = true;
+    }
+    -0.12 * clashes as f32 + (best - 0.24) * 1.5 + (stable - 0.32) * 0.9
+}
+
 pub(super) fn plan_advanced(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, seconds: u8) -> Option<Plan> {
     plan_pair(out,incoming,duration,next_duration,seconds,true)
 }
@@ -422,7 +522,7 @@ fn plan_pair(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, sec
         }
     }
     let loud = |v: Level| v.rms > 0.14;
-    if drop.is_none() && alignment.is_none() && loud(out.level(end - length, end)) && loud(incoming.level(cue + intro, cue + intro + length)) {
+    if !advanced && drop.is_none() && alignment.is_none() && loud(out.level(end - length, end)) && loud(incoming.level(cue + intro, cue + intro + length)) {
         length = length.min((limit * 0.65).max(1.0));
     }
     length = length.max(intro + 0.5).min(limit);
@@ -696,5 +796,34 @@ mod tests {
         assert!((gentle.end - gentle.start - 6.0).abs() < 0.01);
         let silent = recording(44_100, 4.0, |_| 0.0);
         assert!(plan(&silent, &incoming, 4.0, 14.0, 6).is_none());
+    }
+
+    #[test]
+    fn measured_attacks_repair_phase_in_both_directions() {
+        for (x,y) in [(0.23,0.19),(0.14,0.17)] {
+            let a = drums(44_100,120.0,x);
+            let b = drums(48_000,120.0,y);
+            let mut plan = Plan::basic(10,24.0,24.0);
+            plan.start = 0.0;
+            plan.end = 10.0;
+            plan.beat = Some(0.5);
+            plan.incoming_beat = Some(0.5);
+            plan.mix.swap = 0.5;
+            let fit = refine(&a,&b,&mut plan);
+            assert!(fit > 0.5 && !plan.tempo_mismatch);
+            assert!(((x-plan.start)-(y-plan.cue)).abs()<0.011);
+            assert!((plan.start + plan.mix.swap * (plan.end-plan.start)-5.0).abs()<0.001);
+        }
+    }
+
+    #[test]
+    fn a_grid_without_attacks_does_not_force_time_stretching() {
+        let a = recording(44_100,12.0, |_| 0.1);
+        let mut plan = Plan::basic(8,16.0,16.0);
+        plan.beat = Some(0.5);
+        plan.incoming_beat = Some(0.4);
+        plan.tempo = Some(Tempo { ratio: 0.8, end_ratio: 1.0, hold: 0.0, release: 8.0 });
+        refine(&a,&a,&mut plan);
+        assert!(plan.tempo.is_none() && plan.tempo_mismatch);
     }
 }

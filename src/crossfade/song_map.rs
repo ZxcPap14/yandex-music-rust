@@ -80,10 +80,59 @@ pub(super) fn read(buffer: &Arc<Buf>, duration: f32, active: &impl Fn() -> bool)
     Ok(result)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Passage {
+    energy: [f32; 8],
+    voice: [f32; 8],
+    drums: [f32; 8],
+}
+
+impl Passage {
+    pub fn compare(&self, next: &Self) -> f32 {
+        let mut imbalance = 0.0;
+        let mut overlap = 0.0;
+        let mut gaps = 0.0;
+        let mut texture = 0.0;
+        for i in 0..8 {
+            let t = (i as f32 + 0.5) / 8.0;
+            let middle = 4.0 * t * (1.0 - t);
+            let a = self.energy[i];
+            let b = next.energy[i];
+            let power = ((1.0 - t) * a * a + t * b * b).sqrt();
+            let target = self.energy[0] * (1.0 - t) + next.energy[7] * t;
+            gaps += (1.0 - power / target.max(0.012)).max(0.0);
+            imbalance += ((a + 0.008) / (b + 0.008)).ln().abs().min(2.0) * middle;
+            overlap += (self.voice[i] * next.voice[i]).sqrt() * middle;
+            texture += (self.drums[i].sqrt() - next.drums[i].sqrt()).abs() * middle;
+        }
+        let edge = self.energy[0].min(next.energy[7]).min(next.energy[6]);
+        let landing = ((self.energy[0] + 0.008) / (next.energy[7] + 0.008)).ln().abs();
+        -0.085 * imbalance - 0.15 * overlap - 0.24 * gaps - 0.07 * texture
+            - 0.24 * landing - (1.0 - edge / 0.035).max(0.0)
+    }
+}
+
 impl Map {
     pub fn window(&self, at: f32) -> &Window {
-        let i = self.windows.partition_point(|w| w.at < at);
-        &self.windows[i.min(self.windows.len()-1)]
+        let i = self.windows.partition_point(|w| w.at + 0.48 < at);
+        if i > 0 && (i == self.windows.len() || at - self.windows[i-1].at - 0.48 < self.windows[i].at + 0.48 - at) {
+            &self.windows[i-1]
+        } else { &self.windows[i] }
+    }
+
+    pub fn passage(&self, start: f32, media: impl Fn(f32) -> f32) -> Passage {
+        let mut section = Passage { energy: [0.0; 8], voice: [0.0; 8], drums: [0.0; 8] };
+        for i in 0..8 {
+            for j in 0..3 {
+                let t = (i as f32 + (j as f32 + 0.5) / 3.0) / 8.0;
+                let w = self.window(start + media(t));
+                section.energy[i] += w.energy * w.energy / 3.0;
+                section.voice[i] += w.tags.voice / 3.0;
+                section.drums[i] += w.tags.drums / 3.0;
+            }
+            section.energy[i] = section.energy[i].sqrt();
+        }
+        section
     }
 
     pub fn candidates(&self, from: f32, until: f32) -> Vec<f32> {
@@ -122,5 +171,18 @@ mod tests {
         assert!(map.candidates(0.0, 70.0).iter().any(|at| *at > 30.0));
         assert_eq!(map.window(1000.0).at, map.windows.last().unwrap().at);
         assert!((similarity(&[0.0,1.0], &[0.0,2.0])-1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn passage_penalizes_a_hole_and_two_leads_away_from_the_midpoint() {
+        let baseline = Passage { energy: [0.2;8], voice: [0.0;8], drums: [0.2;8] };
+        let lead = Passage { voice: [0.8;8], ..baseline };
+        let mut clash = baseline;
+        clash.voice[1] = 0.9;
+        clash.voice[2] = 0.9;
+        let mut hole = baseline;
+        hole.energy[5..7].fill(0.001);
+        assert!(lead.compare(&clash) < lead.compare(&baseline)-0.1);
+        assert!(lead.compare(&hole) < lead.compare(&baseline)-0.4);
     }
 }

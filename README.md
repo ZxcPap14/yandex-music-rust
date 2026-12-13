@@ -8,7 +8,7 @@
 
 **[Скачать для Mac · DMG](https://github.com/rnqg/yandex-music-rust/releases/latest/download/music-rust-macos-arm64.dmg)**
 
-Apple Silicon · macOS 13 и новее · [Релиз 1.3.2](https://github.com/rnqg/yandex-music-rust/releases/tag/v1.3.2)
+Apple Silicon · macOS 13 и новее · [Релиз 1.3.3](https://github.com/rnqg/yandex-music-rust/releases/tag/v1.3.3)
 
 **[Скачать для Windows · ZIP](https://github.com/rnqg/yandex-music-rust/releases/latest/download/music-rust-windows-x64-portable.zip)** · Windows 10 и 11 x64
 
@@ -19,6 +19,14 @@ Apple Silicon · macOS 13 и новее · [Релиз 1.3.2](https://github.com
 <img src="docs/my-wave.webp" width="100%" alt="Моя волна играет Purosangue. Справа портрет MACAN и обложка трека, слева подборки по настроению и жанру.">
 
 </div>
+
+## Что нового в 1.3.3
+
+В расширенном автомиксе бас, ударные и вокал теперь могут переходить в разные моменты. Плеер ищет паузу в вокале и сравнивает ритм, гармонию и громкость по всему переходу. При неустойчивом ритме он может оставить исходный темп и использовать фильтр с эхом.
+
+- Меньше пропусков начала и конца песен при выборе фрагментов.
+- Более плавная смена громкости и защита от перегруза после сведения при одинаковом темпе.
+- Для длинных переходов выберите 12 или 24 секунды в настройках воспроизведения. Расширенный автомикс включается отдельно. Новые модели скачивать не нужно.
 
 ## Что нового в 1.3.2
 
@@ -134,11 +142,11 @@ Apple Silicon · macOS 13 и новее · [Релиз 1.3.2](https://github.com
 
 В готовых сборках и исходниках уже настроен способ входа из версии 1.2.0. Дополнительные параметры для входа задавать не требуется.
 
-## Установка релиза 1.3.2
+## Установка релиза 1.3.3
 
 ### Windows
 
-Распакуйте ZIP и откройте **music-rust.exe**. Войдите по коду на **ya.ru/device**. Быстрые действия в плеере открываются по **Ctrl+K**. [EXE отдельно, исходники и все файлы релиза](https://github.com/rnqg/yandex-music-rust/releases/tag/v1.3.2)
+Распакуйте ZIP и откройте **music-rust.exe**. Войдите по коду на **ya.ru/device**. Быстрые действия в плеере открываются по **Ctrl+K**. [EXE отдельно, исходники и все файлы релиза](https://github.com/rnqg/yandex-music-rust/releases/tag/v1.3.3)
 
 ### Linux
 
@@ -159,7 +167,7 @@ Apple Silicon · macOS 13 и новее · [Релиз 1.3.2](https://github.com
 
 ### Если macOS блокирует первый запуск
 
-Сборка для Mac подписана локально. Если вы скачали DMG со страницы проекта и macOS сообщает, что Apple не удалось проверить приложение, разрешите открыть эту сборку. В релизе есть [SHA-256](https://github.com/rnqg/yandex-music-rust/releases/download/v1.3.2/SHA256SUMS.txt) для сверки файла. [Релиз 1.3.2](https://github.com/rnqg/yandex-music-rust/releases/tag/v1.3.2)
+Сборка для Mac подписана локально. Если вы скачали DMG со страницы проекта и macOS сообщает, что Apple не удалось проверить приложение, разрешите открыть эту сборку. В релизе есть [SHA-256](https://github.com/rnqg/yandex-music-rust/releases/download/v1.3.3/SHA256SUMS.txt) для сверки файла. [Релиз 1.3.3](https://github.com/rnqg/yandex-music-rust/releases/tag/v1.3.3)
 
 1. В предупреждении нажмите **«Готово»**.
 2. Откройте ** → Системные настройки → Конфиденциальность и безопасность**. Прокрутите до раздела **«Безопасность»**.
