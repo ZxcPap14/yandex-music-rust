@@ -781,6 +781,35 @@ fn plan_pair(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, sec
 
 }
 
+pub(super) fn continuity(out: &Edge, incoming: &Edge, plan: &Plan) -> f32 {
+    let length=plan.end-plan.start;
+    if length<1.6 { return 0.0; }
+    let frames=(length*10.0).floor() as usize;
+    let left=|t:f32| plan.start+plan.outgoing_tempo.map_or(t,|curve|curve.media_time(t));
+    let right=|t:f32| plan.cue+plan.tempo.map_or(t,|curve|curve.media_time(t));
+    let center=plan.lead_in+(length-plan.lead_in)*plan.mix.swap;
+    let power = |t:f32| {
+        let a=out.level(left(t),left((t+0.1).min(length)));
+        let b=incoming.level(right(t),right(t+0.1));
+        let phase=((t+0.05)/length).clamp(0.0,1.0);
+        let x=((t+0.05-center)/(length*0.40)+0.5).clamp(0.0,1.0);
+        let band=|v:Level| v.mid*v.mid+v.high*v.high+0.28*v.rms*v.rms;
+        let low=|v:Level| v.bass*v.bass;
+        let mix=|u:f32| u*u*(3.0-2.0*u);
+        (1.0-mix(phase))*band(a)+mix(phase)*band(b)+0.50*((1.0-mix(x))*low(a)+mix(x)*low(b))
+    };
+    let envelope:Vec<_>=(0..frames).map(|i|power(i as f32*0.1)).collect();
+    let levels:Vec<_>=envelope.windows(5).map(|w|10.0*(w.iter().sum::<f32>()*0.2+0.00015).log10()).collect();
+    let mut ranked=levels.clone();
+    ranked.sort_by(f32::total_cmp);
+    let median=ranked[ranked.len()/2];
+    let worst=levels.windows(6).map(|s|(s[5]-s[0]).abs()).fold(0.0_f32,f32::max);
+    let gap=(median-ranked[ranked.len()/12]-3.0).max(0.0);
+    let landing=(median-levels[levels.len()-1]).abs().max((median-levels[0]).abs());
+    let jump=(worst-3.0).max(0.0);
+    (0.13*jump+0.12*gap+0.09*(landing-2.0).max(0.0)).min(2.4)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -981,6 +1010,20 @@ mod tests {
         plan.tempo = Some(Tempo { ratio: 0.8, end_ratio: 1.0, hold: 0.0, release: 8.0 });
         refine(&a,&a,&mut plan);
         assert!(plan.tempo.is_none() && plan.tempo_mismatch);
+    }
+
+    #[test]
+    fn forecast_penalizes_a_sudden_ending_and_respects_the_actual_cue() {
+        let edge=|hole|recording(16000,15.0,|t| {
+            let gain=if hole && (7.2..8.2).contains(&t) {0.005} else {0.25};
+            gain*(t*std::f32::consts::TAU*330.0).sin()
+        });
+        let (a,b)=(edge(false),edge(true));
+        let mut plan=Plan::basic(8,16.0,18.0);
+        plan.mix.swap=0.5;
+        let score=continuity(&a,&b,&plan);
+        plan.cue=5.0;
+        assert!(score>continuity(&a,&b,&plan)+0.5);
     }
 
     #[test]

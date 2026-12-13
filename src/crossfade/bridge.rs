@@ -323,7 +323,12 @@ fn penalty(pcm: &[f32], rate: u32, channels: usize, left: &super::meter::Loudnes
             dip=dip.max((loss-2.5).max(0.0));
         }
     }
-    (total+peak_cost*1.6)/n as f32 + 0.055*worst + 0.015*dip*dip
+    let shock=band.windows(10).map(|p| {
+        let a=p[..5].iter().sum::<f32>();
+        let b=p[5..].iter().sum::<f32>();
+        (10.0*((a+0.001)/(b+0.001)).log10().abs()-3.0).max(0.0)
+    }).fold(0.0_f32,f32::max);
+    (total+peak_cost*1.6)/n as f32 + 0.055*worst + 0.015*dip*dip + 0.016*shock*shock
 }
 
 impl Bridge {

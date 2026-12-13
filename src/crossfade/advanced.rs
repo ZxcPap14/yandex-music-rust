@@ -148,6 +148,7 @@ pub(crate) fn prepare(current: &Arc<Buf>, next: &Arc<Buf>, duration: f32, next_d
         let Some(mut plan) = analysis::plan_advanced(out,entering,end,next_duration-base_cue,seconds) else { continue };
         let rhythm = analysis::refine(out,entering,&mut plan);
         shared_tempo(&mut plan,seconds);
+        let continuity=analysis::continuity(out,entering,&plan);
         plan.cue += base_cue;
         let length = plan.end-plan.start;
         if plan.start <= position || length < 0.5 { continue; }
@@ -159,11 +160,11 @@ pub(crate) fn prepare(current: &Arc<Buf>, next: &Arc<Buf>, duration: f32, next_d
             a.phrase_fit(plan.start+leaving(1.0),plan.beat.unwrap(),plan.meter)
                 + b.phrase_fit(plan.cue,plan.incoming_beat.unwrap(),plan.meter)
         } else { 0.0 };
-        let score = phrase * 0.24 + candidate.score * 0.65 + fit + rhythm + 1.3 * length / f32::from(seconds)
+        let score = -continuity + phrase * 0.24 + candidate.score * 0.65 + fit + rhythm + 1.3 * length / f32::from(seconds)
             + if locked { 0.55 } else { 0.0 }
             - if plan.key_clash { 0.75 } else { 0.0 }
             - plan.tempo.map_or(0.0,|tempo| tempo.ratio.ln().abs()*1.25)
-            - 0.012 * (plan.cue - 12.0).max(0.0)
+            - 0.032 * (plan.cue - 12.0).max(0.0)
             - 0.016 * (duration - plan.start - leaving(1.0) - 14.0).max(0.0);
         if score <= high { continue; }
         let left = a.window(plan.start+leaving(0.5));
