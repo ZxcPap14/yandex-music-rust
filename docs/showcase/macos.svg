@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="96" viewBox="0 0 320 96">
+  <rect x="1" y="1" width="318" height="94" rx="22" fill="#121216" stroke="#343439" stroke-width="2"/>
+  <circle cx="49" cy="48" r="29" fill="#fff500"/>
+  <path d="M49 32v24m-10-10 10 10 10-10M36 63h26" fill="none" stroke="#121216" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="97" y="46" font-weight="700" font-size="32" fill="#fff">macOS</text>
+    <text x="98" y="71" font-size="19" fill="#c6c6d0">DMG  /  Apple Silicon</text>
+  </g>
+</svg>
