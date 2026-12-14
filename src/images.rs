@@ -14,7 +14,7 @@ use std::time::Duration;
 /// В лёгком режиме вдвое меньше: обложки чаще качаются заново, зато памяти меньше.
 const BUDGET: [usize; 2] = [16 << 20, 8 << 20];
 const TRIMMED: [usize; 2] = [10 << 20, 4 << 20];
-const WORKERS: usize = 4;
+const WORKERS: usize = 8;
 
 /// (адрес, размер, можно отменить при уходе со страницы)
 type Queue = Arc<(Mutex<Vec<(String, u32, bool)>>, Condvar)>;
@@ -58,24 +58,80 @@ fn decode(bytes: &[u8], px: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
-/// SoundCloud CDN: i1 заблокирован, i2..i4 работают; при сбое пробуем другой хост, не ждём 30 с.
+/// SoundCloud CDN: i1 заблокирован, i2..i4 работают; провайдер рвёт соединение после 16 КБ,
+/// поэтому большие обложки тянем Range-частями по 16 КБ, хост на каждый запрос — по кругу.
+const SC_CHUNK: u64 = 16 * 1024;
+const SC_TIMEOUT: Duration = Duration::from_secs(4);
+
+fn sc_part(http: &Client, rest: &str, from: u64, to: u64, start: usize) -> Result<(Vec<u8>, Option<u64>), String> {
+    let mut last = String::new();
+    for k in 0..3 {
+        let host = ["i2", "i3", "i4"][(start + k) % 3];
+        let target = format!("https://{host}.sndcdn.com/{rest}");
+        match http
+            .get(&target)
+            .header(reqwest::header::RANGE, format!("bytes={from}-{to}"))
+            .timeout(SC_TIMEOUT)
+            .send()
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| crate::config::chain(&e))
+        {
+            Ok(resp) => {
+                let total = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|cr| cr.rsplit('/').next())
+                    .and_then(|t| t.trim().parse::<u64>().ok());
+                match resp.bytes() {
+                    Ok(b) => return Ok((b.to_vec(), total)),
+                    Err(e) => last = crate::config::chain(&e),
+                }
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 fn fetch_sc_image(http: &Client, src: &str, url: &str) -> Result<Vec<u8>, String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let rest = ["https://i1.sndcdn.com/", "https://i2.sndcdn.com/", "https://i3.sndcdn.com/", "https://i4.sndcdn.com/"]
         .iter()
         .find_map(|p| src.strip_prefix(p));
-    let mut last = String::new();
-    let candidates: Vec<String> = match rest {
-        Some(rest) => ["i2", "i3", "i4"].iter().map(|h| format!("https://{h}.sndcdn.com/{rest}")).collect(),
-        None => vec![src.to_string()],
+    let Some(rest) = rest else {
+        return match http.get(src).timeout(SC_TIMEOUT).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes()) {
+            Ok(b) => Ok(b.to_vec()),
+            Err(e) => {
+                let msg = crate::config::chain(&e);
+                log(format!("обложка {url}: {msg}"));
+                Err(msg)
+            }
+        };
     };
-    for c in &candidates {
-        match http.get(c).timeout(Duration::from_secs(6)).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes()) {
-            Ok(b) => return Ok(b.to_vec()),
-            Err(e) => last = crate::config::chain(&e),
-        }
+    let start = NEXT.fetch_add(1, Ordering::Relaxed) % 3;
+    let fail = |msg: String| -> String {
+        log(format!("обложка {url}: {msg}"));
+        msg
+    };
+    let (first, total) = sc_part(http, rest, 0, SC_CHUNK - 1, start).map_err(&fail)?;
+    let total = total.unwrap_or(first.len() as u64);
+    if total > (4 << 20) || first.len() as u64 >= total {
+        return Ok(first);
     }
-    log(format!("обложка {url}: {last}"));
-    Err(last)
+    let mut out = first;
+    let mut from = out.len() as u64;
+    while from < total {
+        let to = (from + SC_CHUNK - 1).min(total - 1);
+        let (part, _) = sc_part(http, rest, from, to, start).map_err(&fail)?;
+        if part.is_empty() {
+            break;
+        }
+        out.extend_from_slice(&part);
+        from += part.len() as u64;
+    }
+    Ok(out)
 }
 
 fn worker(http: Client, queue: Queue) {

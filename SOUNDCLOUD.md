@@ -327,7 +327,7 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
 - `src/gui/sc_ui.rs` — вся логика SC-страниц и подписка на колбэки `App`.
 - `src/gui.rs` — поля SC в `State`, ветки `navigate`, `like`, `sync_player`, старт в SC-режиме.
 - `src/gui/quick_actions.rs` — `Ctrl+Shift+S`.
-- `src/images.rs` — для обложек `i*.sndcdn.com` перебор `i2 → i3 → i4` с таймаутом 6 с.
+- `src/images.rs` — обложки `i*.sndcdn.com`: 8 потоков, каждая картинка качается Range-чанками по 16 КБ, хосты `i2/i3/i4` чередуются по кругу (round-robin по `NEXT`), таймаут 4 с на запрос; без этого один хост тормозил всю очередь.
 - `ui/sc.slint` — `ScNavbar` и 7 страниц; `ui/navbar.slint` — компактный переключатель сервиса; `ui/app.slint`, `ui/rows.slint`, `ui/playerbar.slint`, `ui/search.slint`, `ui/state.slint` — интеграция.
 
 **Скорость (замеры 2026-12-15, трек 4.37 МБ, 22 HLS-сегмента, хост `playback.media-streaming.soundcloud.cloud` → CloudFront):**
