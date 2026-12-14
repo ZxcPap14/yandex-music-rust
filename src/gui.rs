@@ -5150,9 +5150,21 @@ fn register_extra(app: &App) {
     });
     app.on_play_result(|i| {
         with_ctx(|c| {
-            let Some(track) = c.st.borrow().results.get(i.max(0) as usize).cloned() else { return };
+            let i = i.max(0) as usize;
+            let Some(track) = c.st.borrow().results.get(i).cloned() else { return };
             if c.player.state().track.as_ref().is_some_and(|current| current.id == track.id) {
                 c.player.send(Cmd::PlayPause);
+            } else if track.id.starts_with("sc:") {
+                // У трека SoundCloud нет волны в Яндексе: играем выдачу списком, по кругу.
+                let tracks = c.st.borrow().results.clone();
+                c.player.send(Cmd::PlayList {
+                    source: Source::List { kind: ListKind::Tracks, id: "scsearch".into(), title: "SoundCloud".into() },
+                    tracks: tracks.into(),
+                    start: i,
+                    selected: true,
+                    after: After::Loop,
+                });
+                c.start();
             } else {
                 c.player.send(Cmd::TrackWave(track));
                 c.start();
