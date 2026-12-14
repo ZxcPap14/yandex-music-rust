@@ -152,6 +152,37 @@ impl Buf {
         Arc::new(Buf { state: Mutex::new(state), ..Default::default() })
     }
 
+    /// Пустой буфер известной длины: сюда дозаписывает загрузчик (SoundCloud-стрим).
+    pub fn streaming(len: Option<u64>) -> io::Result<Arc<Buf>> {
+        let state = State { len, data: Storage::with_length(len)?, ..Default::default() };
+        Ok(Arc::new(Buf { state: Mutex::new(state), ..Default::default() }))
+    }
+
+    pub fn push(&self, bytes: &[u8]) -> io::Result<()> {
+        let mut st = self.state.lock().unwrap();
+        let r = st.receive(bytes, None);
+        drop(st);
+        self.cv.notify_all();
+        r
+    }
+
+    pub fn finish(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.done = true;
+        drop(st);
+        self.cv.notify_all();
+    }
+
+    pub fn fail(&self, msg: String) {
+        let mut st = self.state.lock().unwrap();
+        if st.err.is_none() {
+            st.err = Some(msg);
+        }
+        st.done = true;
+        drop(st);
+        self.cv.notify_all();
+    }
+
     #[cfg(test)]
     pub(crate) fn completed_bytes(bytes: Vec<u8>) -> Arc<Self> {
         let state = State { len: Some(bytes.len() as u64), done: true, data: Storage::Memory(bytes), ..Default::default() };

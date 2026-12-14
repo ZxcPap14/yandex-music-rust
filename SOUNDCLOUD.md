@@ -321,7 +321,9 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
 
 **Файлы:**
 
-- `src/sc.rs` — SoundCloud API, `sc.json`, локальные лайки/история, HLS-чанки, кэш аудио, `prefetch`.
+- `src/sc.rs` — SoundCloud API, `sc.json`, локальные лайки/история, HLS-чанки, `track_stream` (потоковый HLS через `stream::Buf`), кэш аудио, `prefetch`; зашифрованные потоки (DRM, `*-encrypted-hls`) отсеиваются в `pick_transcoding`/`encrypted_only`.
+- `src/stream.rs` — `Buf::streaming/push/finish/fail`: буфер с дозаписью, `Reader` блокируется до прихода следующих байт.
+- `src/player.rs` — `load_track` для `sc:` использует `sc::track_stream`.
 - `src/gui/sc_ui.rs` — вся логика SC-страниц и подписка на колбэки `App`.
 - `src/gui.rs` — поля SC в `State`, ветки `navigate`, `like`, `sync_player`, старт в SC-режиме.
 - `src/gui/quick_actions.rs` — `Ctrl+Shift+S`.
@@ -334,7 +336,8 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
 - 16 КБ-чанки: 13 параллельно = 1.3 с/сегмент 202 КБ; последовательно ~7.5 с/чанк.
 - Весь трек чанками 16 КБ, 32 потока, таймаут 4 с, 3 попытки → **3.0 с** (259/259 ок); 48 потоков хуже (6 с).
 - Через локальный Hiddify-прокси (`127.0.0.1:12334`): сегмент 202 КБ 0.54 с, через Worker+Hiddify 0.71 с, обложка 0.66 с.
-- В приложении после перехода на 32 потока + таймаут 4 с + prefetch: старт трека ~5–8 с вместо ~45 с.
+- Потоковый старт (2026-12-15): `track_stream` качает init + чанки 16 КБ в 32 потока и дописывает их в буфер по порядку; тест `stream_decodes_before_full_download`: буфер отдан через 1.39 с (`complete=false`), первые 4096 сэмплов декодируются через 2.95 с, весь трек (4.37 МБ) — 3.14 с. В приложении звук после клика — ~2 с (трек 4.37 МБ); после перехода на 32 потока + таймаут 4 с + prefetch: старт ~5–8 с → ~2–3 с.
+- Часть треков SoundCloud отдаётся только `cbc/ctr-encrypted-hls` (DRM, `playback.media-streaming.soundcloud.cloud/cbcs/...` — манифест обрывается/расшифровка недоступна): такие треки пропускаются автоматически (тост «трек в зашифрованном потоке (DRM) — пропускаю», плеер переходит к следующему).
 - Обложки: `i1.sndcdn.com` заблокирован, `i2/i3/i4` работают; большие (>16 КБ) могут обрываться.
 
 **Worker:** `C:\ai test\sc-relay\` (`wrangler.toml`, `worker.js`), деплой `node D:\projects\dnd\node_modules\wrangler\bin\wrangler.js deploy` из `C:\ai test\sc-relay`. Проксирует `*.sndcdn.com` и `*.soundcloud.cloud`, Range поддерживается. Напрямую `workers.dev` с провайдера не открывается (`000`), через Hiddify — `200`.

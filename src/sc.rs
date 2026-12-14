@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -862,17 +862,173 @@ pub fn track_audio(id: &str) -> Res<Vec<u8>> {
     let v = api_get(&format!("/tracks/{id}"), &[])?;
     let auth = v["track_authorization"].as_str().unwrap_or_default();
     let list = v["media"]["transcodings"].as_array().ok_or("SoundCloud: трек закрыт по региону или удалён")?;
-    let progressive = list.iter().find(|t| t["format"]["protocol"].as_str() == Some("progressive"));
-    let data = match progressive.or_else(|| list.first()) {
-        Some(t) if t["format"]["protocol"].as_str() == Some("progressive") => {
-            let url = resolve(t, auth)?;
-            fetch(&url)?
-        }
-        Some(t) => hls(t, auth)?,
-        None => return Err("SoundCloud: нет доступных транскодингов".into()),
+    let Some(t) = pick_transcoding(list) else {
+        return Err(if encrypted_only(list) {
+            "SoundCloud: трек в зашифрованном потоке (DRM) — пропускаю".into()
+        } else {
+            "SoundCloud: нет доступных транскодингов".into()
+        });
+    };
+    let data = if t["format"]["protocol"].as_str() == Some("progressive") {
+        let url = resolve(t, auth)?;
+        fetch(&url)?
+    } else {
+        hls(t, auth)?
     };
     remember_audio(id, data.clone());
     Ok(data)
+}
+
+/// Потоковый SoundCloud-трек (HLS fMP4): init-сегмент и чанки по 16 КБ качаются
+/// параллельно и строго по порядку дописываются в буфер, чтобы декодер заиграл
+/// сразу после первых чанков, а не после всего файла.
+pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
+    let id = bare_id(id);
+    if let Some(data) = cached_audio(id) {
+        return Ok(crate::stream::Buf::complete_bytes(data));
+    }
+    let v = api_get(&format!("/tracks/{id}"), &[])?;
+    let auth = v["track_authorization"].as_str().unwrap_or_default().to_string();
+    let list = v["media"]["transcodings"].as_array().ok_or("SoundCloud: трек закрыт по региону или удалён")?;
+    let Some(t) = pick_transcoding(list) else {
+        return Err(if encrypted_only(list) {
+            "SoundCloud: трек в зашифрованном потоке (DRM) — пропускаю".into()
+        } else {
+            "SoundCloud: нет доступных транскодингов".into()
+        });
+    };
+    if t["format"]["protocol"].as_str() != Some("hls") {
+        let url = resolve(t, &auth)?;
+        return Ok(crate::stream::Buf::complete_bytes(fetch(&url)?));
+    }
+    let manifest = resolve(t, &auth)?;
+    let body = fetch(&manifest)?;
+    let body = String::from_utf8_lossy(&body);
+    let mut init: Option<String> = None;
+    let mut segments: Vec<String> = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("#EXT-X-MAP:URI=\"") {
+            init = rest.split('"').next().map(str::to_string);
+        } else if line.starts_with("https://") {
+            segments.push(line.to_string());
+        }
+    }
+    if segments.is_empty() {
+        return Err("SoundCloud: плейлист без сегментов".into());
+    }
+    let mut urls = Vec::new();
+    if let Some(init) = init {
+        urls.push(init);
+    }
+    urls.extend(segments);
+    let heads = parallel_map(&urls, |u| fetch_part(u, 0, CHUNK - 1))?;
+    let mut parts: Vec<(usize, u64, u64)> = Vec::new();
+    let mut slots: Vec<Mutex<Option<Vec<u8>>>> = Vec::new();
+    let mut total = 0u64;
+    for (i, (data, tot)) in heads.iter().enumerate() {
+        let tot = tot.unwrap_or(data.len() as u64).max(data.len() as u64);
+        total += tot;
+        let mut from = 0u64;
+        loop {
+            let to = (from + CHUNK - 1).min(tot.saturating_sub(1));
+            parts.push((i, from, to));
+            slots.push(Mutex::new(if from == 0 { Some(data.clone()) } else { None }));
+            if to + 1 >= tot {
+                break;
+            }
+            from += CHUNK;
+        }
+    }
+    if total as usize > LIMIT {
+        return Err("SoundCloud: трек слишком длинный для буфера".into());
+    }
+    let buf = crate::stream::Buf::streaming(Some(total)).map_err(|e| format!("SoundCloud: {e}"))?;
+    let jobs: Arc<Vec<usize>> = Arc::new(parts.iter().enumerate().filter(|(_, p)| p.1 != 0).map(|(j, _)| j).collect());
+    let urls = Arc::new(urls);
+    let parts = Arc::new(parts);
+    let slots = Arc::new(slots);
+    let failed = Arc::new(AtomicBool::new(false));
+    let next = Arc::new(AtomicUsize::new(0));
+    // Писатель: строго по порядку отдаёт готовые части в буфер (и в кэш в конце).
+    {
+        let (buf, slots, failed) = (buf.clone(), slots.clone(), failed.clone());
+        let id = id.to_string();
+        std::thread::spawn(move || {
+            let mut all = Vec::new();
+            let mut err: Option<String> = None;
+            for slot in slots.iter() {
+                let data = loop {
+                    if let Some(d) = slot.lock().unwrap().take() {
+                        break Some(d);
+                    }
+                    if failed.load(Ordering::Relaxed) {
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                };
+                let Some(data) = data else {
+                    err = Some("SoundCloud: часть потока не загрузилась".into());
+                    break;
+                };
+                if all.len() + data.len() <= total as usize {
+                    all.extend_from_slice(&data);
+                }
+                if let Err(e) = buf.push(&data) {
+                    err = Some(format!("SoundCloud: {e}"));
+                    break;
+                }
+            }
+            match err {
+                Some(e) => buf.fail(e),
+                None => {
+                    buf.finish();
+                    if all.len() as u64 == total {
+                        remember_audio(&id, all);
+                    }
+                }
+            }
+        });
+    }
+    // Загрузчики: параллельно тянут все чанки, кроме уже скачанных первых по 16 КБ.
+    for _ in 0..PARALLEL.min(jobs.len()).max(1) {
+        let (buf, urls, parts, slots, failed, next, jobs) = (buf.clone(), urls.clone(), parts.clone(), slots.clone(), failed.clone(), next.clone(), jobs.clone());
+        std::thread::spawn(move || loop {
+            if failed.load(Ordering::Relaxed) {
+                return;
+            }
+            let k = next.fetch_add(1, Ordering::Relaxed);
+            if k >= jobs.len() {
+                return;
+            }
+            let j = jobs[k];
+            let (ui, from, to) = parts[j];
+            match retry(|| fetch_part(&urls[ui], from, to)) {
+                Ok((data, _)) => *slots[j].lock().unwrap() = Some(data),
+                Err(e) => {
+                    if !failed.swap(true, Ordering::Relaxed) {
+                        buf.fail(e);
+                    }
+                    return;
+                }
+            }
+        });
+    }
+    Ok(buf)
+}
+
+/// Обычный (не зашифрованный) транскодинг: HLS mp4 → любой HLS → progressive.
+fn pick_transcoding(list: &[Value]) -> Option<&Value> {
+    list.iter()
+        .find(|t| t["format"]["protocol"].as_str() == Some("hls") && t["format"]["mime_type"].as_str().is_some_and(|m| m.contains("mp4")))
+        .or_else(|| list.iter().find(|t| t["format"]["protocol"].as_str() == Some("hls")))
+        .or_else(|| list.iter().find(|t| t["format"]["protocol"].as_str() == Some("progressive")))
+}
+
+/// Часть треков SoundCloud отдаётся только зашифрованными потоками (cbcs/DRM).
+fn encrypted_only(list: &[Value]) -> bool {
+    pick_transcoding(list).is_none()
+        && list.iter().any(|t| t["format"]["protocol"].as_str().is_some_and(|p| p.contains("encrypted")))
 }
 
 /// Ссылку открывает `client_id`, а иногда ещё и `track_authorization`.
@@ -1151,6 +1307,21 @@ mod tests {
     }
 
     #[test]
+    fn picks_unencrypted_transcoding_only() {
+        let enc = serde_json::json!([{"format":{"protocol":"cbc-encrypted-hls","mime_type":"audio/mp4"}}]);
+        let list = enc.as_array().unwrap();
+        assert!(pick_transcoding(list).is_none());
+        assert!(encrypted_only(list));
+        let mixed = serde_json::json!([
+            {"format":{"protocol":"cbcs-encrypted-hls","mime_type":"audio/mp4"}},
+            {"format":{"protocol":"hls","mime_type":"audio/mp4; codecs=\"mp4a.40.2\""}}
+        ]);
+        let list = mixed.as_array().unwrap();
+        assert_eq!(pick_transcoding(list).unwrap()["format"]["protocol"], "hls");
+        assert!(!encrypted_only(list));
+    }
+
+    #[test]
     #[ignore]
     fn real_hls_track_decodes() {
         let data = track_audio("2398021050").expect("audio");
@@ -1160,5 +1331,20 @@ mod tests {
             Ok(_) => eprintln!("decode ok"),
             Err(e) => panic!("decode failed: {e}"),
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn stream_decodes_before_full_download() {
+        let t0 = std::time::Instant::now();
+        let buf = track_stream("2398021050").expect("stream");
+        eprintln!("stream buf after {:?}, complete={}", t0.elapsed(), buf.complete());
+        let mut dec = crate::audio_decoder::Decoder::new(buf.reader()).expect("decoder");
+        let first: Vec<f32> = dec.by_ref().take(4096).collect();
+        eprintln!("first samples {} after {:?}, complete={}", first.len(), t0.elapsed(), buf.complete());
+        assert!(!first.is_empty());
+        let rest = dec.count();
+        eprintln!("decoded rest {} after {:?}, complete={}", rest, t0.elapsed(), buf.complete());
+        assert!(buf.complete());
     }
 }

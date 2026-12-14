@@ -503,9 +503,9 @@ fn open_output() -> Result<(OutputStream, rodio::OutputStreamHandle), rodio::Str
 }
 
 fn load_track(api: &Api, t: &Track, enabled: bool, budget: Duration) -> Res<Audio> {
-    // SoundCloud отдаёт готовый файл целиком, Яндекс — поток, который качается по ходу.
+    // SoundCloud: fMP4-поток из чанков по 16 КБ (или готовый буфер из кэша) — декодер стартует, не дожидаясь конца файла.
     if let Some(id) = t.id.strip_prefix("sc:") {
-        let buf = Buf::complete_bytes(crate::sc::track_audio(id)?);
+        let buf = crate::sc::track_stream(id)?;
         let dec = Decoder::new(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
         return Ok((buf, dec));
     }
