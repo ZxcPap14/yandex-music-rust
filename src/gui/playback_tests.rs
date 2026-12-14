@@ -58,7 +58,8 @@ fn windows_wave_renders_continuously_and_accepts_native_mouse_clicks() {
         .output().unwrap();
     assert!(clipboard.status.success());
     assert_eq!(String::from_utf8(clipboard.stdout).unwrap().trim_end(), copied);
-    crate::windows_backend(slint::BackendSelector::new().backend_name("winit".into()), false).select().unwrap();
+    let software = std::env::var_os("MUSIC_TEST_SOFTWARE").is_some();
+    crate::windows_backend(slint::BackendSelector::new().backend_name("winit".into()), software).select().unwrap();
     let ui = AppWindow::new().unwrap();
     let app = ui.global::<App>();
     app.set_motion(false);
@@ -80,6 +81,7 @@ fn windows_wave_renders_continuously_and_accepts_native_mouse_clicks() {
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
     ui.show().unwrap();
     visual.show(&ui, true, true, Some([91, 144, 158]), 1.0);
+    let mut first_pixels = Vec::new();
     let started = Instant::now();
     let step = Rc::new(Cell::new(0));
     let status = step.clone();
@@ -91,7 +93,9 @@ fn windows_wave_renders_continuously_and_accepts_native_mouse_clicks() {
             panic!("wave did not produce a GPU frame: {} redraws", frames.get());
         }
         if status.get() == 0 {
-            if ui.global::<App>().get_wave_frame().size().width == 0 { return; }
+            let frame = ui.global::<App>().get_wave_frame();
+            if frame.size().width != if software { 112 } else { 448 } { return; }
+            if software { first_pixels = frame.to_rgba8().unwrap().as_bytes().to_vec(); }
             let scale = ui.window().scale_factor();
             ui.window().with_winit_window(|native| {
                 let RawWindowHandle::Win32(handle) = native.window_handle().unwrap().as_raw() else { panic!("not a Windows window") };
@@ -108,11 +112,17 @@ fn windows_wave_renders_continuously_and_accepts_native_mouse_clicks() {
         } else if status.get() == 1 && started.elapsed() > Duration::from_secs(3) {
             assert_eq!(clicked.get(), 0, "native Windows mouse input did not activate the wave card");
             assert!(frames.get() >= 3, "wave stopped redrawing after the first frame");
-            println!("Windows DX12: {} redraws, wave texture {}px, native card clicked", frames.get(), ui.global::<App>().get_wave_frame().size().width);
+            if software {
+                let current = ui.global::<App>().get_wave_frame().to_rgba8().unwrap();
+                assert!(first_pixels != current.as_bytes(), "software wave pixels did not change");
+            }
+            println!("Windows software={software}: {} redraws, wave texture {}px, native card clicked", frames.get(), ui.global::<App>().get_wave_frame().size().width);
             status.set(2);
             slint::quit_event_loop().unwrap();
         }
     });
     slint::run_event_loop().unwrap();
     assert_eq!(step.get(), 2);
+    visual.show(&ui, false, true, None, 1.0);
+    assert_eq!(ui.global::<App>().get_wave_frame().size().width, 0);
 }

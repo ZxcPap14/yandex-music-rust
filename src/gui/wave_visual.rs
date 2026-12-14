@@ -34,11 +34,40 @@ pub(super) struct WaveVisual {
     spectrum: Arc<Spectrum>,
     style: Cell<Style>,
     enabled: Cell<bool>,
+    #[cfg(windows)]
+    last_gpu: Cell<Option<Instant>>,
+    #[cfg(windows)]
+    fallback: slint::Timer,
 }
 
 impl WaveVisual {
     pub(super) fn attach(ui: &AppWindow, spectrum: Arc<Spectrum>) -> Rc<Self> {
-        let state = Rc::new(Self { spectrum, style: Cell::default(), enabled: Cell::new(false) });
+        let state = Rc::new(Self { spectrum, style: Cell::default(), enabled: Cell::new(false),
+            #[cfg(windows)]
+            last_gpu: Cell::default(),
+            #[cfg(windows)]
+            fallback: slint::Timer::default(),
+        });
+        #[cfg(windows)]
+        {
+            let weak = Rc::downgrade(&state);
+            let window = ui.as_weak();
+            let mut animation = Animation::new();
+            state.fallback.start(slint::TimerMode::Repeated, Duration::from_millis(400), move || {
+                let (Some(wave), Some(ui)) = (weak.upgrade(), window.upgrade()) else { return };
+                let style = wave.style.get();
+                if !wave.enabled.get() || !style.playing { return; }
+                let gpu = wave.last_gpu.get().is_some_and(|at| at.elapsed() < Duration::from_millis(350));
+                let interval = Duration::from_millis(if gpu { 400 } else { 40 });
+                if wave.fallback.interval() != interval { wave.fallback.set_interval(interval); }
+                if !gpu {
+                    wave.spectrum.active.store(true, Ordering::Relaxed);
+                    let frame = software_frame(&animation.advance(style, &wave.spectrum));
+                    ui.global::<App>().set_wave_frame(Image::from_rgba8(frame));
+                }
+            });
+            state.fallback.stop();
+        }
         let wave = state.clone();
         let window = ui.as_weak();
         let mut renderer = Renderer::New;
@@ -85,8 +114,13 @@ impl WaveVisual {
                 wave.spectrum.active.store(style.playing, Ordering::Relaxed);
                 let uniforms = animation.advance(style, &wave.spectrum);
                 painter.draw(device, queue, &uniforms);
-                if app.get_wave_frame().size().width == 0 {
+                if app.get_wave_frame().size().width != SIDE {
                     app.set_wave_frame(Image::try_from(painter.texture.clone()).expect("RGBA8 wave texture"));
+                }
+                #[cfg(windows)]
+                wave.last_gpu.set(Some(Instant::now()));
+                if !style.playing && !style.liked_at.is_some_and(|at| at.elapsed() < Duration::from_millis(1650)) {
+                    return;
                 }
                 #[cfg(windows)]
                 {
@@ -107,11 +141,18 @@ impl WaveVisual {
         let app = ui.global::<App>();
         let enabled = enabled && !app.get_wave_fact_open();
         let liked_at = self.style.get().liked_at.filter(|at| enabled && at.elapsed() < Duration::from_millis(1650));
-        self.style.set(Style { color, playing, volume, liked_at });
+        let previous = self.style.replace(Style { color, playing, volume, liked_at });
+        #[cfg(windows)]
+        if enabled && playing {
+            if !self.fallback.running() { self.fallback.restart(); }
+        } else {
+            self.fallback.stop();
+            self.last_gpu.set(None);
+        }
         if !enabled || !playing {
             self.spectrum.active.store(false, Ordering::Relaxed);
         }
-        if self.enabled.replace(enabled) != enabled {
+        if self.enabled.replace(enabled) != enabled || (enabled && (previous.playing != playing || previous.color != color)) {
             if !enabled {
                 app.set_wave_frame(Image::default());
             }
@@ -124,6 +165,46 @@ impl WaveVisual {
             self.style.set(Style { liked_at: Some(Instant::now()), ..self.style.get() });
         }
     }
+}
+
+#[cfg(any(windows, test))]
+fn software_frame(u: &[[f32; 4]; 14]) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    const N: u32 = 112;
+    let mut buffer = slint::SharedPixelBuffer::new(N, N);
+    let phase = u[0][2];
+    let lobes = [0, 1, 2].map(|i| {
+        let angle = phase * (1.0 + i as f32 * 0.21) + i as f32 * 2.094;
+        let radius = 0.32 + 0.12 * u[11][i].clamp(0.0, 1.0) + 0.05 * u[12][i];
+        (angle.cos() * 0.28, angle.sin() * 0.28, 1.0 / (radius * radius))
+    });
+    for (i, pixel) in buffer.make_mut_bytes().chunks_exact_mut(4).enumerate() {
+        let x = (i as u32 % N) as f32 * (2.0 / N as f32) - 1.0;
+        let y = (i as u32 / N) as f32 * (2.0 / N as f32) - 1.0;
+        let mut rgb = [0.0; 3];
+        let mut total = 0.0;
+        for (j, (cx, cy, scale)) in lobes.iter().enumerate() {
+            let d = 1.0 + ((x - cx) * (x - cx) + (y - cy) * (y - cy)) * scale;
+            let w = 1.0 / (d * d);
+            total += w;
+            for (channel, color) in rgb.iter_mut().zip(u[j + 2]) { *channel += color * w; }
+        }
+        let edge = (1.0 - x * x - y * y).max(0.0);
+        let light = (total * 0.55).min(0.65);
+        for (channel, value) in pixel.iter_mut().zip(rgb) {
+            *channel = (255.0 * (value / total * (1.0 - light) + light)) as u8;
+        }
+        pixel[3] = (255.0 * (2.7 * total * edge * edge).min(1.0)) as u8;
+    }
+    buffer
+}
+
+#[test]
+fn software_wave_moves_and_responds_to_audio() {
+    let render = |phase, bass| software_frame(&uniforms(phase, &palette(None), &[bass, 0.0, 0.0], &[0.0; 3]));
+    let first = render(0.0, 0.0);
+    assert_eq!(first.as_bytes()[3], 0);
+    assert_ne!(first.as_bytes(), render(0.5, 0.0).as_bytes());
+    assert_ne!(first.as_bytes(), render(0.0, 1.0).as_bytes());
 }
 
 fn load_painter(device: &wgpu::Device) -> Result<Painter, String> {

@@ -85,6 +85,9 @@ jobs:
             $env:LOCALAPPDATA = Join-Path $profileDir 'local'
             cargo test --release --locked --target x86_64-pc-windows-msvc windows_wave_renders_continuously_and_accepts_native_mouse_clicks -- --ignored --nocapture --test-threads=1
             if ($LASTEXITCODE -ne 0) { throw "Windows rendering or mouse test failed" }
+            $env:MUSIC_TEST_SOFTWARE = "1"
+            cargo test --release --locked --target x86_64-pc-windows-msvc windows_wave_renders_continuously_and_accepts_native_mouse_clicks -- --ignored --nocapture --test-threads=1
+            if ($LASTEXITCODE -ne 0) { throw "Windows software rendering or mouse test failed" }
           } finally {
             Remove-Item -LiteralPath $profileDir.FullName -Recurse -Force
           }
@@ -261,6 +264,8 @@ jobs:
           assets=(music-rust-macos-arm64.dmg music-rust-windows-x64-portable.zip music-rust.exe music-rust-linux-x86_64.AppImage)
           cd dist
           for asset in "${assets[@]}"; do test -s "$asset"; done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          assets+=(SHA256SUMS.txt)
           if gh release view "$GITHUB_REF_NAME" --json tagName >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           else
