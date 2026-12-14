@@ -858,6 +858,11 @@ impl Engine {
     /// Фидбек волне. Пропуск, дизлайк и «дослушал» при `defer` ждут следующего запроса треков
     /// и уходят вместе с ним, как у оригинала; «назад» он отправляет сразу.
     fn send_feedback(&mut self, kind: &'static str, track: Option<&Track>, played: Option<f64>, defer: bool) {
+        // У треков SoundCloud нет станции в Яндексе: API отвечает 400 на `sc:`-id.
+        let is_sc = |t: &Track| t.id.starts_with("sc:");
+        if track.is_some_and(is_sc) || self.current.as_ref().is_some_and(is_sc) {
+            return;
+        }
         let Some(station) = self.source.station().map(String::from) else { return };
         let Some(api) = self.api.clone() else { return };
         if self.session.is_empty() && kind == "radioStarted" {
