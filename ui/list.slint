@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ArtistLinks } from "widgets.slint";
 import { T, App, TrackItem } from "state.slint";
+import { Shelf } from "shelf.slint";
 import { TrackRow, AlbumTrackRow } from "rows.slint";
 
 component HeaderButton inherits Rectangle {
@@ -43,7 +44,7 @@ export component ListPage inherits Rectangle {
     property <bool> likes: App.list-kind == "likes";
     property <bool> playlist: App.list-kind == "playlist";
     // Все популярные треки исполнителя: шапка как у «Мне нравится», без описания.
-    property <bool> artist: App.list-kind == "artist";
+    property <bool> artist: App.list-kind == "artist" || App.list-kind == "familiar";
     property <bool> short-head: likes || artist;
     property <length> pad: 25px;
     property <length> text-x: pad + 204px + 28px;
@@ -55,7 +56,9 @@ export component ListPage inherits Rectangle {
     // при правке описания под полем 120 px текста и кнопки «Сохранить» / «Отменить».
     property <length> edit-shift: App.list-edit == 1 ? 8px : 0px;
     property <length> buttons-y: album ? 219px : short-head ? 214px : App.list-edit == 2 ? 426px : 242px + desc-extra + edit-shift;
-    property <length> search-y: buttons-y + (short-head ? 90px : 79px);
+    property <bool> albums-only: App.list-kind == "familiar" && App.tracks.length == 0 && App.list-filter == "";
+    property <length> shelf-y: buttons-y + 74px;
+    property <length> search-y: App.familiar-albums.length > 0 ? shelf-y + 304px : buttons-y + (short-head ? 90px : 79px);
     property <length> rows-y: album ? buttons-y + 94px : search-y + 57px;
     property <length> row-x: playlist && App.list-own ? pad + 12px : pad;
     property <length> row-h: 56px;
@@ -315,7 +318,7 @@ export component ListPage inherits Rectangle {
             y: buttons-y;
             height: 40px;
             spacing: 12px;
-            HeaderButton { primary: true; icon: Icons.play-small; text: T.t("Слушать"); clicked => { App.play-list(-1); } }
+            if !albums-only: HeaderButton { primary: true; icon: Icons.play-small; text: T.t("Слушать"); clicked => { App.play-list(-1); } }
             if playlist: HeaderButton { icon: Icons.trailer-small; text: T.t("Трейлер"); clicked => { App.list-trailer(); } }
             if album: HeaderButton { icon: App.list-liked ? Icons.liked-small : Icons.like-small; text: App.list-likes; clicked => { App.list-like(); } }
             if playlist: HeaderButton { icon: App.list-liked ? Icons.liked-small : Icons.like-small; text: App.list-likes; clicked => { App.list-like(); } }
@@ -343,7 +346,16 @@ export component ListPage inherits Rectangle {
             up-ta := TouchArea { mouse-cursor: MouseCursor.pointer; }
         }
 
-        if !album: Rectangle {
+        if App.familiar-albums.length > 0: Shelf {
+            x: pad;
+            y: shelf-y;
+            width: parent.width - 2 * pad;
+            size: 160px;
+            title: T.t("Альбомы");
+            block: "familiar-albums";
+            items: App.familiar-albums;
+        }
+        if !album && !albums-only: Rectangle {
             x: pad;
             y: search-y;
             width: parent.width - pad - 47px;

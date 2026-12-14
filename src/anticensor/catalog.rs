@@ -129,102 +129,106 @@ fn add(
     Ok(())
 }
 
+fn add_source(catalog: &mut Catalog, index: usize, mut doc: Value) -> Res<()> {
+    let parse_error = |e: serde_json::Error| e.to_string();
+    let mut count = 0;
+    match index {
+        0 | 1 => {
+            let sources: Vec<Source> = serde_json::from_value(
+                doc.get_mut("sources")
+                    .ok_or("неверный формат каталога")?
+                    .take(),
+            )
+            .map_err(parse_error)?;
+            for source in sources {
+                for (id, patch) in source.tracks {
+                    let fields = catalog
+                        .tracks
+                        .entry(id)
+                        .or_insert_with(|| serde_json::json!({}));
+                    if let (Some(dst), Some(src)) = (fields.as_object_mut(), patch.as_object()) {
+                        for (key, value) in src {
+                            dst.entry(key).or_insert_with(|| value.clone());
+                        }
+                    }
+                }
+                for (id, album) in source.albums {
+                    let order = album
+                        .volumes
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|row| {
+                            let id = row.get("id")?;
+                            id.as_u64().or_else(|| id.as_str()?.parse().ok())
+                        })
+                        .collect::<Vec<_>>();
+                    if !order.is_empty() {
+                        catalog.albums.entry(id).or_default().push(order);
+                    }
+                }
+                for storage in source.storages {
+                    let mut template = storage.url_template;
+                    if !template.contains("://") {
+                        template.insert_str(0, "https://");
+                    }
+                    for entry in storage.track_ids {
+                        let (id, duration) = entry.parts()?;
+                        add(
+                            catalog,
+                            id.parse().map_err(|_| "неверный ID")?,
+                            &id,
+                            &template,
+                            duration,
+                        )?;
+                        count += 1;
+                    }
+                    for (id, entry) in storage.tracks {
+                        let (target, duration) = entry.parts()?;
+                        add(catalog, id, &target, &template, duration)?;
+                        count += 1;
+                    }
+                }
+            }
+        }
+        2 => {
+            let tracks: BTreeMap<u64, String> = serde_json::from_value(
+                doc.get_mut("tracks")
+                    .ok_or("неверный формат каталога")?
+                    .take(),
+            )
+            .map_err(parse_error)?;
+            for (id, url) in tracks {
+                add(catalog, id, &url, "", 0)?;
+                count += 1;
+            }
+        }
+        _ => {
+            let sources: BTreeMap<String, SafariSource> = serde_json::from_value(
+                doc.get_mut("sources")
+                    .ok_or("неверный формат каталога")?
+                    .take(),
+            )
+            .map_err(parse_error)?;
+            for (id, entry) in sources.into_values().flat_map(|s| s.replacements) {
+                let (url, duration) = entry.parts()?;
+                add(catalog, id, &url, "", duration)?;
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        return Err(format!("пустой источник {}", SOURCES[index].0));
+    }
+    Ok(())
+}
+
 fn merge(documents: Vec<Value>) -> Res<Catalog> {
     if documents.len() != SOURCES.len() {
         return Err("неполный каталог".into());
     }
     let mut catalog = Catalog::default();
-    for (index, mut doc) in documents.into_iter().enumerate() {
-        let parse_error = |e: serde_json::Error| e.to_string();
-        let mut count = 0;
-        match index {
-            0 | 1 => {
-                let sources: Vec<Source> = serde_json::from_value(
-                    doc.get_mut("sources")
-                        .ok_or("неверный формат каталога")?
-                        .take(),
-                )
-                .map_err(parse_error)?;
-                for source in sources {
-                    for (id, patch) in source.tracks {
-                        let fields = catalog
-                            .tracks
-                            .entry(id)
-                            .or_insert_with(|| serde_json::json!({}));
-                        if let (Some(dst), Some(src)) = (fields.as_object_mut(), patch.as_object())
-                        {
-                            for (key, value) in src {
-                                dst.entry(key).or_insert_with(|| value.clone());
-                            }
-                        }
-                    }
-                    for (id, album) in source.albums {
-                        let order = album
-                            .volumes
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|row| {
-                                let id = row.get("id")?;
-                                id.as_u64().or_else(|| id.as_str()?.parse().ok())
-                            })
-                            .collect::<Vec<_>>();
-                        if !order.is_empty() {
-                            catalog.albums.entry(id).or_default().push(order);
-                        }
-                    }
-                    for storage in source.storages {
-                        let mut template = storage.url_template;
-                        if !template.contains("://") {
-                            template.insert_str(0, "https://");
-                        }
-                        for entry in storage.track_ids {
-                            let (id, duration) = entry.parts()?;
-                            add(
-                                &mut catalog,
-                                id.parse().map_err(|_| "неверный ID")?,
-                                &id,
-                                &template,
-                                duration,
-                            )?;
-                            count += 1;
-                        }
-                        for (id, entry) in storage.tracks {
-                            let (target, duration) = entry.parts()?;
-                            add(&mut catalog, id, &target, &template, duration)?;
-                            count += 1;
-                        }
-                    }
-                }
-            }
-            2 => {
-                let tracks: BTreeMap<u64, String> = serde_json::from_value(
-                    doc.get_mut("tracks")
-                        .ok_or("неверный формат каталога")?
-                        .take(),
-                )
-                .map_err(parse_error)?;
-                for (id, url) in tracks {
-                    add(&mut catalog, id, &url, "", 0)?;
-                    count += 1;
-                }
-            }
-            _ => {
-                let sources: BTreeMap<String, SafariSource> = serde_json::from_value(
-                    doc.get_mut("sources")
-                        .ok_or("неверный формат каталога")?
-                        .take(),
-                )
-                .map_err(parse_error)?;
-                for (id, entry) in sources.into_values().flat_map(|s| s.replacements) {
-                    let (url, duration) = entry.parts()?;
-                    add(&mut catalog, id, &url, "", duration)?;
-                    count += 1;
-                }
-            }
-        }
-        if count == 0 {
-            return Err(format!("пустой источник {}", SOURCES[index].0));
-        }
+    for (index, doc) in documents.into_iter().enumerate() {
+        add_source(&mut catalog, index, doc)?;
     }
     for variants in catalog.albums.values() {
         let first = &variants[0];
@@ -256,13 +260,17 @@ fn merge(documents: Vec<Value>) -> Res<Catalog> {
     Ok(catalog)
 }
 
-fn unpack(bytes: &[u8]) -> Res<Catalog> {
+fn documents(bytes: &[u8]) -> Res<Vec<Value>> {
     let json = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
         bytes,
         MAX_MANIFEST * SOURCES.len(),
     )
     .map_err(|_| "повреждён архив каталога")?;
-    merge(serde_json::from_slice(&json).map_err(|e| e.to_string())?)
+    serde_json::from_slice(&json).map_err(|e| e.to_string())
+}
+
+fn unpack(bytes: &[u8]) -> Res<Catalog> {
+    merge(documents(bytes)?)
 }
 
 fn active() -> &'static RwLock<Catalog> {
@@ -362,7 +370,7 @@ pub(super) fn read_bounded(reader: impl Read, max: usize) -> Res<Vec<u8>> {
     Ok(bytes)
 }
 
-fn download() -> Res<Vec<Value>> {
+fn download() -> Res<Vec<Res<Value>>> {
     let http = Client::builder()
         .https_only(true)
         .timeout(Duration::from_secs(12))
@@ -385,21 +393,91 @@ fn download() -> Res<Vec<Value>> {
                 })
             })
             .collect();
-        requests
+        Ok(requests
             .into_iter()
-            .map(|r| r.join().map_err(|_| "загрузка прервана")?)
-            .collect()
+            .map(|r| r.join().unwrap_or_else(|_| Err("загрузка прервана".into())))
+            .collect())
     })
+}
+
+fn update(results: Vec<Res<Value>>, path: &Path) -> Res<Catalog> {
+    if results.len() != SOURCES.len() {
+        return Err("неполный каталог".into());
+    }
+    let results = if results.iter().all(Result::is_ok) {
+        let docs = results.into_iter().collect::<Res<Vec<_>>>()?;
+        let json = serde_json::to_vec(&docs).map_err(|e| e.to_string())?;
+        match merge(docs) {
+            Ok(catalog) => return persist(catalog, &json, path),
+            Err(_) => serde_json::from_slice::<Vec<Value>>(&json)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .map(Ok)
+                .collect(),
+        }
+    } else {
+        results
+    };
+    let mut cached = std::fs::File::open(path)
+        .ok()
+        .and_then(|f| read_bounded(f, MAX_MANIFEST * SOURCES.len()).ok())
+        .and_then(|bytes| documents(&bytes).ok())
+        .filter(|docs| docs.len() == SOURCES.len());
+    let mut seed = None;
+    let mut fresh = 0;
+    let mut next = Vec::with_capacity(SOURCES.len());
+    for (index, result) in results.into_iter().enumerate() {
+        let checked = result.and_then(|doc| {
+            add_source(&mut Catalog::default(), index, doc.clone())?;
+            Ok(doc)
+        });
+        let doc = match checked {
+            Ok(doc) => {
+                fresh += 1;
+                doc
+            }
+            Err(error) => {
+                crate::config::log(format!("{}: {error}", SOURCES[index].0));
+                if let Some(doc) = cached
+                    .as_mut()
+                    .map(|docs| docs[index].take())
+                    .filter(|doc| add_source(&mut Catalog::default(), index, doc.clone()).is_ok())
+                {
+                    doc
+                } else {
+                    seed.get_or_insert_with(|| documents(SEED).expect("embedded track catalog"))
+                        [index]
+                        .take()
+                }
+            }
+        };
+        next.push(doc);
+    }
+    if fresh == 0 {
+        return Err("ни один источник не обновился".into());
+    }
+    save(next, path)
 }
 
 fn save(documents: Vec<Value>, path: &Path) -> Res<Catalog> {
     let json = serde_json::to_vec(&documents).map_err(|e| e.to_string())?;
-    let catalog = merge(documents)?;
+    persist(merge(documents)?, &json, path)
+}
+
+fn persist(catalog: Catalog, json: &[u8], path: &Path) -> Res<Catalog> {
     let dir = path.parent().ok_or("нет папки каталога")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(json, 5);
+    if std::fs::File::open(path)
+        .ok()
+        .and_then(|f| read_bounded(f, compressed.len()).ok())
+        .as_ref()
+        == Some(&compressed)
+    {
+        return Ok(catalog);
+    }
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    file.write_all(&miniz_oxide::deflate::compress_to_vec_zlib(&json, 5))
-        .map_err(|e| e.to_string())?;
+    file.write_all(&compressed).map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
     file.persist(path).map_err(|e| e.to_string())?;
     Ok(catalog)
@@ -407,7 +485,7 @@ fn save(documents: Vec<Value>, path: &Path) -> Res<Catalog> {
 
 pub(crate) fn refresh() -> Res<usize> {
     let active = active();
-    let catalog = save(
+    let catalog = update(
         download()?,
         &crate::config::cache_dir().join("anticensor-v1.zlib"),
     )?;
@@ -421,6 +499,44 @@ pub(crate) fn refresh() -> Res<usize> {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn partial_updates_keep_good_sources_and_skip_identical_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalog");
+        let mut docs = documents(SEED).unwrap();
+        docs[2]["tracks"]["999900001"] =
+            serde_json::json!("https://raw.githubusercontent.com/test/test/main/song.mp3");
+        save(docs, &path).unwrap();
+        let original = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        original
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1700000000))
+            .unwrap();
+        let modified = original.metadata().unwrap().modified().unwrap();
+        drop(original);
+        let mut results: Vec<_> = documents(SEED).unwrap().into_iter().map(Ok).collect();
+        results[1] = Err("offline".into());
+        results[2] = Ok(serde_json::json!({"tracks":{}}));
+        let catalog = update(results, &path).unwrap();
+        assert!(catalog.audio.contains_key(&999900001));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            modified
+        );
+        assert!(update(vec![Err("offline".into()); SOURCES.len()], &path).is_err());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            modified
+        );
+        let mut results: Vec<_> = documents(SEED).unwrap().into_iter().map(Ok).collect();
+        results[0] = Err("offline".into());
+        results[2].as_mut().unwrap()["tracks"]["999900002"] =
+            serde_json::json!("https://raw.githubusercontent.com/test/test/main/song2.mp3");
+        assert!(update(results, &path)
+            .unwrap()
+            .audio
+            .contains_key(&999900002));
+    }
 
     #[test]
     fn seed_matches_four_source_snapshot() {
@@ -455,7 +571,9 @@ mod tests {
     fn refresh_roundtrip_preserves_last_good_copy() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("catalog");
-        let fresh = save(download().unwrap(), &path).unwrap();
+        let results = download().unwrap();
+        assert!(results.iter().all(Result::is_ok));
+        let fresh = update(results, &path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(unpack(&bytes).unwrap().audio.len(), fresh.audio.len());
         assert!(save(vec![], &path).is_err());

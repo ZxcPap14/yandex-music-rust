@@ -119,7 +119,7 @@ impl WaveVisual {
                 }
                 #[cfg(windows)]
                 wave.last_gpu.set(Some(Instant::now()));
-                if !style.playing && !style.liked_at.is_some_and(|at| at.elapsed() < Duration::from_millis(1650)) {
+                if !style.playing && style.liked_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(1650)) {
                     return;
                 }
                 #[cfg(windows)]
@@ -177,7 +177,7 @@ fn software_frame(u: &[[f32; 4]; 14]) -> slint::SharedPixelBuffer<slint::Rgba8Pi
         let radius = 0.32 + 0.12 * u[11][i].clamp(0.0, 1.0) + 0.05 * u[12][i];
         (angle.cos() * 0.28, angle.sin() * 0.28, 1.0 / (radius * radius))
     });
-    for (i, pixel) in buffer.make_mut_bytes().chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in buffer.make_mut_bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (i as u32 % N) as f32 * (2.0 / N as f32) - 1.0;
         let y = (i as u32 / N) as f32 * (2.0 / N as f32) - 1.0;
         let mut rgb = [0.0; 3];

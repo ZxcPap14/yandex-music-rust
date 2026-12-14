@@ -522,34 +522,10 @@ impl Ctx {
                 None => crate::config::log(format!("ссылка не открыта: {arg}")),
             },
             "concert" => sys::open_url(&format!("https://music.yandex.ru/concert/{arg}")),
-            "album" | "playlist" if play => self.play_target(target, title),
-            "artist" if play => {
-                if let Some(net) = self.st.borrow().net.clone() {
-                    net.play_artist(&self.player, arg, title, None);
-                    self.start();
-                }
-            }
+            "album" | "playlist" if play => self.request_list(target.to_owned(), None),
+            "artist" if play => self.request_list(format!("artist-tracks:{arg}"), None),
             _ => self.open_target(target, title),
         }
-    }
-
-    /// «Слушать» на карточке: альбом или плейлист целиком с первого трека.
-    fn play_target(self: &Rc<Self>, target: &str, title: &str) {
-        let Some(net) = self.st.borrow().net.clone() else { return };
-        let (target, title) = (target.to_string(), title.to_string());
-        std::thread::spawn(move || {
-            let res = match target.split(':').collect::<Vec<_>>().as_slice() {
-                ["album", id] => net.api.album(id).map(|(_, t)| (t, ListKind::Album, id.to_string())),
-                ["playlist", uid, kind] => net.api.playlist(uid, kind).map(|(_, t)| (t, ListKind::Playlist, format!("{uid}:{kind}"))),
-                _ => return,
-            };
-            let _ = slint::invoke_from_event_loop(move || {
-                with_ctx(|c| match res {
-                    Ok((tracks, kind, id)) => c.play_tracks(tracks, 0, kind, &id, &title),
-                    Err(e) => c.toast(format!("Не удалось включить: {e}")),
-                })
-            });
-        });
     }
 
     fn landing_open(self: &Rc<Self>, b: usize, i: usize, play: bool) {
@@ -627,16 +603,6 @@ impl Ctx {
     fn landing_like(self: &Rc<Self>, b: usize, i: usize) {
         let Some(t) = self.landing_track(&format!("L{b}"), i) else { return };
         self.like(t);
-        let Some(model) = LS.with(|l| l.borrow().model.clone()) else { return };
-        let Some(row) = model.row_data(b) else { return };
-        if let Some(mut r) = row.tracks.row_data(i) {
-            r.liked = !r.liked;
-            row.tracks.set_row_data(i, r);
-        }
-        if let Some(mut r) = row.chart.row_data(i) {
-            r.item.liked = !r.item.liked;
-            row.chart.set_row_data(i, r);
-        }
     }
 
     // ---------- чарт ----------
@@ -770,11 +736,6 @@ pub(super) fn register(app: &App) {
         with_ctx(|c| {
             let Some(t) = LS.with(|l| l.borrow().chart_tracks.get(i.max(0) as usize).cloned()) else { return };
             c.like(t);
-            let m = c.ui().global::<App>().get_chart_rows();
-            if let Some(mut r) = m.row_data(i as usize) {
-                r.item.liked = !r.item.liked;
-                m.set_row_data(i as usize, r);
-            }
         })
     });
 }

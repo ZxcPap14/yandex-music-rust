@@ -43,6 +43,33 @@ fn wave_cards_receive_mouse_clicks_on_each_desktop_platform() {
     }
 }
 
+#[test]
+fn familiar_card_and_heading_open_the_artist_collection() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().unwrap();
+    let app = ui.global::<App>();
+    app.set_windows(true);
+    app.set_motion(false);
+    app.set_page(Page::Artist);
+    app.set_ar_loading(false);
+    app.set_ar_familiar("2 трека • 1 альбом".into());
+    let clicks = Rc::new(Cell::new(0));
+    let count = clicks.clone();
+    app.on_artist_familiar(move || count.set(count.get() + 1));
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.show().unwrap();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(1));
+    slint::platform::update_timers_and_animations();
+    for x in [282.0, 380.0] {
+        let position = slint::LogicalPosition::new(x, 355.0);
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        ui.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    }
+    assert_eq!(clicks.get(), 2);
+    ui.hide().unwrap();
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "requires a Windows desktop and DX12"]

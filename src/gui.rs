@@ -6,6 +6,8 @@ mod history_ui;
 mod landing_ui;
 mod multivibe;
 mod quick_actions;
+mod track_rows;
+use track_rows::TrackRows;
 #[cfg(test)]
 mod playback_tests;
 #[cfg(any(windows, target_os = "macos"))]
@@ -41,6 +43,28 @@ fn show_playback_rules(app: &App<'_>, rules: &crate::playback_rules::PlaybackRul
     app.set_blocked_artists(ModelRc::from(Rc::new(VecModel::from(artists))));
 }
 
+impl State {
+    fn mark_entity(&mut self, kind: &str, key: String, liked: bool) {
+        let set = match kind {
+            "artists" => &mut self.liked_artists,
+            "albums" => &mut self.liked_albums,
+            _ => &mut self.liked_playlists,
+        };
+        if liked { set.insert(key); } else { set.remove(&key); }
+    }
+}
+
+fn sync_rows<T: Clone + 'static>(model: &ModelRc<T>, likes: &std::collections::HashSet<String>, item: fn(&mut T) -> &mut TrackItem) {
+    for (i, mut row) in model.iter().enumerate() {
+        let t = item(&mut row);
+        let liked = likes.contains(t.id.as_str());
+        if t.liked != liked {
+            t.liked = liked;
+            model.set_row_data(i, row);
+        }
+    }
+}
+
 struct State {
     cfg: Config,
     dark: bool,
@@ -64,7 +88,6 @@ struct State {
     album_tab: usize,
     list_key: Option<String>,
     list_shown: Option<Arc<Data>>,
-    view: Vec<usize>,
     history: Vec<(Page, Option<String>)>,
     forward: Vec<(Page, Option<String>)>,
     track_id: Option<String>,
@@ -101,7 +124,12 @@ struct State {
     lyric_target: i32,
     lyrics_wheel_timer: Option<Timer>,
     lyrics_mouse_timer: Option<Timer>,
-    queue_ids: Vec<String>,
+    queue_snapshot: Option<(Arc<[Track]>, Source)>,
+    pending_list: Option<(u64, String, Option<String>)>,
+    likes_revision: u64,
+    library_revision: u64,
+    pending_entities: std::collections::HashSet<String>,
+    entity_changes: HashMap<(String, String), bool>,
     blob_src: Option<SharedPixelBuffer<Rgba8Pixel>>,
     blob_requested: bool,
     vibe_key: Option<(bool, Option<[u8; 3]>)>,
@@ -137,7 +165,7 @@ struct Ctx {
     wave_visual: Rc<wave_visual::WaveVisual>,
     #[cfg(target_os = "macos")]
     window_occluded: Cell<bool>,
-    tracks: Rc<VecModel<TrackItem>>,
+    tracks: Rc<TrackRows>,
     st: RefCell<State>,
 }
 
@@ -248,10 +276,26 @@ impl Ctx {
             if !s.mix_transition.is_empty() && crate::crossfade::models::ready() { status = s.mix_transition.clone(); }
             app.set_automix_status(status.into());
         }
-        if s.status == Status::Ready && self.st.borrow().net.is_none() {
+        if s.status == Status::Ready && !app.get_logged_out() && self.st.borrow().net.is_none() && self.st.borrow().uid == s.uid {
             self.on_ready(&s.uid);
         }
 
+        if self.st.borrow().library_revision != s.library_revision {
+            self.st.borrow_mut().library_revision = s.library_revision;
+            let st = self.st.borrow();
+            if let Some(net) = st.net.as_ref() {
+                let viewing = app.get_page() == Page::List && st.list_key.as_deref() == Some("likes");
+                let pending = st.pending_list.as_ref().is_some_and(|(_, key, _)| key == "likes");
+                if viewing || pending { net.refresh("likes"); } else { net.invalidate_idle("likes"); }
+                net.refresh("collection");
+            }
+        }
+        if self.st.borrow().likes_revision != s.likes_revision {
+            self.st.borrow_mut().likes_revision = s.likes_revision;
+            self.sync_likes(&app);
+        }
+        if let Some((track, liked)) = self.player.take_like_notice() { self.like_notice(&track, liked); }
+        if let Some(message) = self.player.take_error() { self.toast(message); }
         let (started, volume) = {
             let st = self.st.borrow();
             (st.started, st.cfg.volume)
@@ -305,7 +349,11 @@ impl Ctx {
         }
 
         self.sync_trailer(&s);
-        self.sync_queue(&s);
+        if visible && app.get_fullscreen() && app.get_fs_mode() == 1 {
+            self.sync_queue(&s);
+        } else if self.st.borrow_mut().queue_snapshot.take().is_some() {
+            app.set_queue(ModelRc::default());
+        }
         let tid = s.track.as_ref().map(|t| t.id.clone());
         if self.st.borrow().lyrics_track != tid {
             self.st.borrow_mut().lyrics_track = tid;
@@ -334,9 +382,11 @@ impl Ctx {
             }
             return;
         };
-        if cfg!(target_os = "macos") && app.get_page() == Page::Wave {
-            self.load_wave_artwork(&t);
-            self.load_wave_words(&t, &s.source);
+        if visible && app.get_page() == Page::Wave && !app.get_mini() && !app.get_fullscreen() {
+            if cfg!(target_os = "macos") || (cfg!(windows) && app.get_motion()) {
+                self.load_wave_artwork(&t);
+            }
+            if cfg!(target_os = "macos") { self.load_wave_words(&t, &s.source); }
         }
         app.set_liked(self.player.is_liked(&t.id));
         let changed = self.st.borrow().track_id.as_deref() != Some(t.id.as_str());
@@ -431,12 +481,12 @@ impl Ctx {
         }
         if let Some(url) = &track.wave_cutout {
             self.set_wave_image(key, url, self.size_for(480.0), true);
-        } else if let Some(api) = self.st.borrow().net.as_ref().map(|net| net.api.clone()) {
+        } else if let Some(net) = self.st.borrow().net.clone() {
             let track = track.clone();
-            std::thread::spawn(move || {
-                if let Ok(Some(url)) = api.wave_cutout(&track) {
+            crate::net::background(move || {
+                if let Ok(Some(url)) = net.api.wave_cutout(&track) {
                     let _ = slint::invoke_from_event_loop(move || with_ctx(|ctx| {
-                        if ctx.st.borrow().wave_art_track.as_ref() == Some(&key) {
+                        if ctx.current_session(&net) && ctx.st.borrow().wave_art_track.as_ref() == Some(&key) {
                             ctx.set_wave_image(key, &url, ctx.size_for(480.0), true);
                         }
                     }));
@@ -471,7 +521,7 @@ impl Ctx {
             return;
         };
         let mut st = self.st.borrow_mut();
-        let Some(api) = st.net.as_ref().map(|net| net.api.clone()) else { return };
+        let Some(net) = st.net.clone() else { return };
         let seeds = source.explicit_seeds().map_or_else(|| vec![station.to_owned()], <[String]>::to_vec);
         let request = (track.id.clone(), seeds);
         if st.wave_words_for.as_ref() == Some(&request) {
@@ -480,12 +530,12 @@ impl Ctx {
         st.wave_words_for = Some(request.clone());
         drop(st);
         app.set_wave_message(WaveMessage::default());
-        std::thread::spawn(move || {
-            match api.wave_words(&request.0, &request.1) {
+        crate::net::background(move || {
+            match net.api.wave_words(&request.0, &request.1) {
                 Ok(Some(card)) => {
                     let (title, target) = card.action.unwrap_or_default();
                     let _ = slint::invoke_from_event_loop(move || with_ctx(|ctx| {
-                        if ctx.st.borrow().wave_words_for.as_ref() == Some(&request) {
+                        if ctx.current_session(&net) && ctx.st.borrow().wave_words_for.as_ref() == Some(&request) {
                             ctx.ui().global::<App>().set_wave_message(WaveMessage {
                                 text: card.text.into(),
                                 action_title: title.into(),
@@ -501,6 +551,10 @@ impl Ctx {
         });
     }
 
+    fn current_session(&self, net: &Net) -> bool {
+        self.st.borrow().net.as_ref().is_some_and(|active| active.same_session(net))
+    }
+
     fn on_ready(self: &Rc<Self>, uid: &str) {
         let token = self.st.borrow().cfg.token.clone().unwrap_or_default();
         let notify = notifier();
@@ -512,12 +566,28 @@ impl Ctx {
         let weak = self.ui.clone();
         let api = net.api.clone();
         let uid = uid.to_string();
-        std::thread::spawn(move || {
+        let library = net.clone();
+        crate::net::background(move || {
+            let artists = library.api.liked_artists(&library.uid);
+            let albums = library.api.liked_album_ids(&library.uid);
+            let playlists = library.api.liked_playlist_keys(&library.uid);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if !c.current_session(&library) { return; }
+                let mut st = c.st.borrow_mut();
+                if let Ok(artists) = artists { st.liked_artists = artists.into_iter().map(|a| a.id).collect(); }
+                if let Ok(ids) = albums { st.liked_albums = ids.into_iter().collect(); }
+                if let Ok(keys) = playlists { st.liked_playlists = keys.into_iter().collect(); }
+                for ((kind, key), liked) in std::mem::take(&mut st.entity_changes) {
+                    st.mark_entity(&kind, key, liked);
+                }
+                drop(st);
+                c.sync_entity_likes();
+            }));
+        });
+        crate::net::background(move || {
             let about = api.about();
             let pins = api.pins();
             let wheel = api.wheel();
-            let liked_albums = api.liked_album_ids(&uid);
-            let liked_playlists = api.liked_playlist_keys(&uid);
             let settings = api.account_settings().ok();
             let less_ai = settings.as_ref().and_then(|v| v.get("aiContentReductionEnabled")).and_then(|v| v.as_bool());
             let collection_hue = settings.as_ref().and_then(|v| v.get("userCollectionHue")).and_then(|v| v.as_f64());
@@ -525,13 +595,15 @@ impl Ctx {
                 with_ctx(|c| {
                     let Some(ui) = weak.upgrade() else { return };
                     let app = ui.global::<App>();
+                    if !c.current_session(&net) { return; }
                     match about {
                         Ok((name, avatar)) => {
                             app.set_login(name.into());
                             if let Some(url) = avatar {
                                 let w = weak.clone();
+                                let ctx = Rc::downgrade(c);
                                 c.images.get(&url, 100, move |img| {
-                                    if let Some(ui) = w.upgrade() {
+                                    if let Some(ui) = w.upgrade().filter(|_| ctx.upgrade().is_some_and(|c| c.current_session(&net))) {
                                         ui.global::<App>().set_avatar(img.clone());
                                     }
                                 });
@@ -542,14 +614,6 @@ impl Ctx {
                     match pins {
                         Ok(p) => c.set_pins(p),
                         Err(e) => log(format!("pins: {e}")),
-                    }
-                    match liked_albums {
-                        Ok(ids) => c.st.borrow_mut().liked_albums = ids.into_iter().collect(),
-                        Err(e) => log(format!("понравившиеся альбомы: {e}")),
-                    }
-                    match liked_playlists {
-                        Ok(keys) => c.st.borrow_mut().liked_playlists = keys.into_iter().collect(),
-                        Err(e) => log(format!("понравившиеся плейлисты: {e}")),
                     }
                     if let Some(on) = less_ai {
                         crate::api::LESS_AI.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -604,6 +668,14 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         let from = app.get_page();
+        if let Some(net) = self.st.borrow().net.clone() {
+            if let Some(k) = key.as_deref() { net.retry_failed(k); }
+            match page {
+                Page::Collection => net.retry_failed("collection"),
+                Page::Search => net.retry_failed("search-landing"),
+                _ => {}
+            }
+        }
         if remember {
             let cur = self.here();
             let mut st = self.st.borrow_mut();
@@ -639,9 +711,9 @@ impl Ctx {
                         let mut st = self.st.borrow_mut();
                         st.list_key = Some(k);
                         st.list_shown = None;
-                        st.view.clear();
                         drop(st);
-                        self.tracks.set_vec(Vec::new());
+                        self.tracks.clear();
+                        app.set_familiar_albums(ModelRc::default());
                         app.set_list_filter(SharedString::new());
                         app.set_list_edit(0);
                         app.set_list_desc_raw(SharedString::new());
@@ -711,7 +783,7 @@ impl Ctx {
         }
         let Some(net) = self.st.borrow().net.clone() else { return };
         let cached = self.st.borrow().cards.get(key.split(':').next().unwrap_or("")).cloned().unwrap_or_default();
-        std::thread::spawn(move || {
+        crate::net::background(move || {
             let (block, arg) = key.split_once(':').unwrap_or((key.as_str(), ""));
             let one = |r: Result<Vec<Card>, String>| r.map(|c| vec![(String::new(), c)]);
             let res = match block {
@@ -725,7 +797,7 @@ impl Ctx {
             };
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
-                    if c.ui().global::<App>().get_page() != Page::Grid || c.st.borrow().grid_key.as_deref() != Some(key.as_str()) {
+                    if !c.current_session(&net) || c.ui().global::<App>().get_page() != Page::Grid || c.st.borrow().grid_key.as_deref() != Some(key.as_str()) {
                         return;
                     }
                     match res {
@@ -768,11 +840,11 @@ impl Ctx {
         self.show_my_top();
         let Some(net) = self.st.borrow().net.clone() else { return };
         let uid = self.st.borrow().uid.clone();
-        std::thread::spawn(move || match net.api.liked_artists(&uid) {
+        crate::net::background(move || match net.api.liked_artists(&uid) {
             Ok(list) => {
                 let _ = slint::invoke_from_event_loop(move || {
                     with_ctx(|c| {
-                        if c.ui().global::<App>().get_page() != Page::Artists {
+                        if !c.current_session(&net) || c.ui().global::<App>().get_page() != Page::Artists {
                             return;
                         }
                         let cards: Vec<Card> = list
@@ -805,6 +877,7 @@ impl Ctx {
     }
 
     fn refresh(self: &Rc<Self>) {
+        self.resolve_list();
         self.refresh_quick();
         let said = self.st.borrow().net.as_ref().and_then(|n| n.toast.lock().unwrap().take());
         if let Some((msg, _)) = said {
@@ -970,6 +1043,10 @@ impl Ctx {
     }
 
     fn track_item(&self, t: &Track) -> TrackItem {
+        Self::make_track_item(&self.player, t)
+    }
+
+    fn make_track_item(player: &Player, t: &Track) -> TrackItem {
         TrackItem {
             id: t.id.clone().into(),
             title: t.title.clone().into(),
@@ -977,7 +1054,7 @@ impl Ctx {
             artists: t.artists.clone().into(),
             duration: mm_ss(t.duration_ms).into(),
             cover: Image::default(),
-            liked: self.player.is_liked(&t.id),
+            liked: player.is_liked(&t.id),
             explicit: t.explicit,
             available: true,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
@@ -1010,6 +1087,7 @@ impl Ctx {
                 }
                 self.st.borrow_mut().list_shown = Some(data.clone());
                 if let Data::List(l) = &*data {
+                    self.tracks.replace(l.tracks.clone());
                     self.show_list_header(l);
                     self.apply_filter();
                 }
@@ -1036,8 +1114,10 @@ impl Ctx {
                 app.set_list_tint(Color::from_rgb_u8(217, 217, 217));
             }
             ListKind::Artist => {
-                app.set_list_kind("artist".into());
-                app.set_list_kind_label(crate::i18n::tr("Популярные треки").into());
+                let familiar = self.st.borrow().list_key.as_ref().is_some_and(|k| k.starts_with("familiar:"));
+                app.set_list_kind(if familiar { "familiar" } else { "artist" }.into());
+                app.set_list_kind_label(crate::i18n::tr(if familiar { "Знакомое вам" } else { "Популярные треки" }).into());
+                app.set_familiar_albums(self.card_model("familiar-albums", &l.familiar_albums, 160.0));
                 app.set_list_meta(tracks_word(l.tracks.len() as u64).into());
                 if let Some(c) = l.artist.as_ref().and_then(|a| a.color) {
                     app.set_list_tint(soft(c));
@@ -1128,29 +1208,14 @@ impl Ctx {
     }
 
     fn apply_filter(self: &Rc<Self>) {
-        let Some(data) = self.list() else { return };
-        let Data::List(l) = &*data else { return };
-        let q = self.ui().global::<App>().get_list_filter().to_lowercase();
-        let view: Vec<usize> = l
-            .tracks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| q.is_empty() || t.title.to_lowercase().contains(&q) || t.artists.to_lowercase().contains(&q))
-            .map(|(i, _)| i)
-            .collect();
-        let items: Vec<TrackItem> = view
-            .iter()
-            .map(|&i| self.track_item(&l.tracks[i]))
-            .collect();
-        self.st.borrow_mut().view = view;
-        self.tracks.set_vec(items);
+        self.tracks.set_query(&self.ui().global::<App>().get_list_filter());
         self.update_list_current();
     }
 
     fn view_track(&self, i: usize) -> Option<Track> {
         let data = self.list()?;
         let Data::List(l) = &*data else { return None };
-        let idx = *self.st.borrow().view.get(i)?;
+        let idx = self.tracks.index(i)?;
         l.tracks.get(idx).cloned()
     }
 
@@ -1175,8 +1240,7 @@ impl Ctx {
                 return None;
             }
             let tid = &s.track.as_ref()?.id;
-            let st = self.st.borrow();
-            st.view.iter().position(|&i| l.tracks[i].id == *tid)
+            self.tracks.position(tid)
         })();
         app.set_list_current(cur.map(|i| i as i32).unwrap_or(-1));
     }
@@ -1202,6 +1266,44 @@ impl Ctx {
         });
     }
 
+    fn request_list(self: &Rc<Self>, key: String, selected: Option<String>) {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        net.retry_failed(&key);
+        self.st.borrow_mut().pending_list = Some((self.player.select(), key, selected));
+        self.resolve_list();
+    }
+
+    fn resolve_list(self: &Rc<Self>) {
+        let Some((request, key, selected)) = self.st.borrow().pending_list.clone() else { return };
+        if !self.player.selected(request) {
+            self.st.borrow_mut().pending_list = None;
+            return;
+        }
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let Some(result) = net.get(&key) else { return };
+        if net.is_loading(&key) { return; }
+        self.st.borrow_mut().pending_list = None;
+        let data = match result {
+            Ok(data) => data,
+            Err(e) => return self.toast(format!("Не удалось загрузить: {e}")),
+        };
+        let Data::List(list) = &*data else { return };
+        let start = match selected.as_ref() {
+            Some(id) => match list.tracks.iter().position(|t| t.id == *id) {
+                Some(index) => index,
+                None => return self.toast("Трек недоступен"),
+            },
+            None => 0,
+        };
+        if list.tracks.is_empty() { return self.toast("Нет доступных треков"); }
+        self.player.send(Cmd::PlayList {
+            source: Source::List { kind: list.kind, id: Self::list_id(list), title: list.title.clone() },
+            tracks: list.tracks.clone(), start, selected: selected.is_some(),
+            after: if list.kind == ListKind::Artist { After::Loop } else { After::Wave(Source::Wave) },
+        });
+        self.start();
+    }
+
     fn play_list(self: &Rc<Self>, row: i32) {
         let i = row.max(0) as usize;
         let Some(data) = self.list() else { return };
@@ -1213,7 +1315,7 @@ impl Ctx {
             self.player.send(Cmd::PlayPause);
             return;
         }
-        let start = self.st.borrow().view.get(i).copied().unwrap_or(0);
+        let start = self.tracks.index(i).unwrap_or(0);
         let wave = match (&l.playlist, &l.album, &l.artist) {
             (Some(p), _, _) => Source::Seed { station: p.seed(), header: "Моя волна по плейлисту".into(), title: p.title.clone() },
             (_, Some(a), _) => Source::Seed { station: format!("album:{}", a.id), header: "Моя волна по альбому".into(), title: a.title.clone() },
@@ -1888,7 +1990,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     let player = Player::spawn(notifier());
     player.send(Cmd::Volume(cfg.volume));
 
-    let tracks = Rc::new(VecModel::<TrackItem>::default());
+    let tracks = Rc::new(TrackRows::new(player.clone()));
     let app = ui.global::<App>();
     app.set_tracks(ModelRc::from(tracks.clone()));
     app.set_version(env!("CARGO_PKG_VERSION").into());
@@ -1976,7 +2078,6 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             album_tab: 0,
             list_key: None,
             list_shown: None,
-            view: Vec::new(),
             history: Vec::new(),
             forward: Vec::new(),
             track_id: None,
@@ -2011,7 +2112,12 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             lyric_target: -1,
             lyrics_wheel_timer: None,
             lyrics_mouse_timer: None,
-            queue_ids: Vec::new(),
+            queue_snapshot: None,
+            pending_list: None,
+            likes_revision: 0,
+            library_revision: 0,
+            pending_entities: Default::default(),
+            entity_changes: HashMap::new(),
             blob_src: None,
             blob_requested: false,
             vibe_key: None,
@@ -2117,13 +2223,14 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
         with_ctx(|c| {
             let Some(net) = c.st.borrow().net.clone() else { return };
             let title = crate::i18n::tr("Новый плейлист");
-            std::thread::spawn(move || match net.api.create_playlist(&net.uid, &title) {
+            crate::net::background(move || match net.api.create_playlist(&net.uid, &title) {
                 Ok(pl) => {
                     net.refresh("playlists");
                     net.refresh("collection");
                     let key = format!("playlist:{}:{}", pl.uid, pl.kind);
                     let _ = slint::invoke_from_event_loop(move || {
                         with_ctx(|c| {
+                            if !c.current_session(&net) { return; }
                             c.st.borrow_mut().rename_key = Some(key.clone());
                             c.navigate(Page::List, Some(key), true);
                         })
@@ -2140,24 +2247,11 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             let Some(t) = col.likes_preview.get(i as usize).cloned() else { return };
             let ui = c.ui();
             let app = ui.global::<App>();
-            if app.get_macos() && app.get_has_track() && app.get_track_id().as_str() == t.id {
+            if app.get_has_track() && app.get_track_id().as_str() == t.id {
                 c.player.send(Cmd::PlayPause);
                 return;
             }
-            let full = c.st.borrow().net.as_ref().and_then(|n| n.get("likes")).and_then(|r| r.ok());
-            let tracks = match full.as_deref() {
-                Some(Data::List(l)) => l.tracks.clone(),
-                _ => col.likes_preview.clone(),
-            };
-            let start = tracks.iter().position(|x| x.id == t.id).unwrap_or(0);
-            c.player.send(Cmd::PlayList {
-                source: Source::List { kind: ListKind::Likes, id: "likes".into(), title: "Мне нравится".into() },
-                tracks,
-                start,
-                selected: true,
-                after: After::Wave(Source::Wave),
-            });
-            c.start();
+            c.request_list("likes".into(), Some(t.id));
         })
     });
     app.on_like_preview(|i| {
@@ -2177,10 +2271,6 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
         with_ctx(|c| {
             let Some(t) = c.view_track(i as usize) else { return };
             c.like(t);
-            if let Some(mut row) = c.tracks.row_data(i as usize) {
-                row.liked = !row.liked;
-                c.tracks.set_row_data(i as usize, row);
-            }
         })
     });
     app.on_request_cover(|i| with_ctx(|c| c.request_cover(i as usize)));
@@ -2858,6 +2948,7 @@ impl Ctx {
         app.set_login_code(SharedString::new());
         match (account, token) {
             (Ok(account), Some(token)) => {
+                self.st.borrow_mut().uid = account.uid.clone();
                 app.set_logged_out(false);
                 self.player.send(Cmd::Login { token, account });
                 if cfg!(target_os = "macos") && !saved {
@@ -2915,6 +3006,30 @@ impl Ctx {
                 });
             }
             st.net = None;
+            st.pending_list = None;
+            st.liked_artists.clear();
+            st.liked_albums.clear();
+            st.liked_playlists.clear();
+            st.pending_entities.clear();
+            st.entity_changes.clear();
+            st.wheel.clear();
+            st.cards.clear();
+            st.grid.clear();
+            st.coll_shown = None;
+            st.search_timer = None;
+            st.search_shown = None;
+            st.results_key = None;
+            st.results_shown = None;
+            st.results.clear();
+            st.menu_track = None;
+            st.menu_playlists.clear();
+            st.trailer = None;
+            st.list_key = None;
+            st.artist_key = None;
+            st.playlists.clear();
+            st.albums.clear();
+            st.chart.clear();
+            st.artist_tracks.clear();
             st.started = false;
             st.uid.clear();
             st.wave_filter_request += 1;
@@ -2929,6 +3044,11 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_login(SharedString::new());
+        app.set_wheel(ModelRc::default());
+        app.set_search_text(SharedString::new());
+        app.set_menu_open(false);
+        app.set_less_ai(false);
+        crate::api::LESS_AI.store(false, Ordering::Relaxed);
         app.set_wave_filters_open(false);
         app.set_wave_rooms_open(false);
         app.set_wave_rooms_busy(false);
@@ -3125,13 +3245,16 @@ impl Ctx {
     fn search_now(self: &Rc<Self>, text: String) {
         let ui = self.ui();
         let app = ui.global::<App>();
+        self.st.borrow_mut().search_timer = None;
         let text = text.trim().to_string();
         app.set_searching(!text.is_empty());
         if text.is_empty() {
             self.st.borrow_mut().results_key = None;
             return;
         }
-        self.st.borrow_mut().results_key = Some(format!("search:all:{text}"));
+        let key = format!("search:all:{text}");
+        if let Some(net) = self.st.borrow().net.as_ref() { net.retry_failed(&key); }
+        self.st.borrow_mut().results_key = Some(key);
         self.st.borrow_mut().results_shown = None;
         self.refresh_results();
     }
@@ -3198,7 +3321,7 @@ impl Ctx {
                 app.set_ar_liked(self.st.borrow().liked_artists.contains(&a.id));
                 app.set_ar_pinned(self.st.borrow().pins.iter().any(|p| p.target == key));
                 app.set_ar_popular(self.track_model(&a.popular));
-                let fam = if a.familiar_tracks > 0 {
+                let fam = if a.familiar_tracks > 0 || a.familiar_albums > 0 {
                     let mut s = tracks_word(a.familiar_tracks);
                     if a.familiar_albums > 0 {
                         s.push_str(&format!(" • {} {}", a.familiar_albums, plural(a.familiar_albums, "альбом", "альбома", "альбомов")));
@@ -3256,7 +3379,7 @@ impl Ctx {
         }
         self.player.send(Cmd::PlayList {
             source: Source::List { kind, id: id.to_string(), title: title.to_string() },
-            tracks,
+            tracks: tracks.into(),
             start,
             selected: true,
             after: After::Wave(Source::Wave),
@@ -3461,7 +3584,7 @@ impl Ctx {
                 app.set_less_ai(on);
                 crate::api::LESS_AI.store(on, std::sync::atomic::Ordering::Relaxed);
                 let Some(net) = self.st.borrow().net.clone() else { return };
-                std::thread::spawn(move || {
+                crate::net::background(move || {
                     if let Err(e) = net.api.set_account_setting("aiContentReductionEnabled", if on { "true" } else { "false" }) {
                         net.say(format!("Не удалось сохранить настройку: {e}"));
                     }
@@ -3584,7 +3707,7 @@ impl Ctx {
         let st = self.st.borrow();
         match st.list_key.as_deref()? {
             "likes" => Some(format!("playlist:{}:3", st.uid)),
-            k => Some(k.strip_prefix("artist-tracks:").map_or_else(|| k.to_string(), |id| format!("artist:{id}"))),
+            k => Some(k.strip_prefix("artist-tracks:").or_else(|| k.strip_prefix("familiar:")).map_or_else(|| k.to_string(), |id| format!("artist:{id}"))),
         }
     }
 
@@ -3602,7 +3725,7 @@ impl Ctx {
         } else {
             app.set_pinned(pin);
         }
-        std::thread::spawn(move || {
+        crate::net::background(move || {
             if let Err(e) = net.api.pin(&target, pin) {
                 net.say(format!("Не удалось закрепить: {e}"));
             }
@@ -3651,7 +3774,7 @@ impl Ctx {
             let shown = if text.is_empty() { format!("{} ...", crate::i18n::tr("Добавить описание")) } else { text.clone() };
             app.set_list_desc(shown.into());
         }
-        std::thread::spawn(move || {
+        crate::net::background(move || {
             match net.api.set_playlist_field(&uid, &kind, field, &text) {
                 Ok(()) => {}
                 Err(e) => {
@@ -3666,7 +3789,10 @@ impl Ctx {
 
     fn reload_pins(net: &Net) {
         if let Ok(p) = net.api.pins() {
-            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_pins(p)));
+            let net = net.clone();
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if c.current_session(&net) { c.set_pins(p); }
+            }));
         }
     }
 
@@ -3675,7 +3801,7 @@ impl Ctx {
         let Some(net) = self.st.borrow().net.clone() else { return };
         let ui = self.ui();
         let Some(path) = sys::pick_image(ui.window(), &crate::i18n::tr("Изменить обложку")) else { return };
-        std::thread::spawn(move || {
+        crate::net::background(move || {
             let res = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| {
                 // Ограничение оригинала: файл до 20 МБ.
                 if bytes.len() > 20_000_000 {
@@ -3694,14 +3820,14 @@ impl Ctx {
     fn list_remove_track(self: &Rc<Self>, row: usize) {
         let Some((uid, kind, title)) = self.own_playlist() else { return };
         let Some(net) = self.st.borrow().net.clone() else { return };
-        let Some(at) = self.st.borrow().view.get(row).copied() else { return };
+        let Some(at) = self.tracks.index(row) else { return };
         let Some(t) = self.list().and_then(|d| match &*d {
             Data::List(l) => l.tracks.get(at).cloned(),
             _ => None,
         }) else {
             return;
         };
-        std::thread::spawn(move || {
+        crate::net::background(move || {
             match net.api.remove_from_playlist(&uid, &kind, &t) {
                 Ok(()) => net.say(format!("Трек «{}» удален из плейлиста «{title}»", t.title)),
                 Err(e) => net.say(format!("{}: {e}", crate::i18n::tr("Не удалось удалить трек из плейлиста"))),
@@ -3719,49 +3845,64 @@ impl Ctx {
             self.set_pins(p);
         }
         self.go_back();
-        std::thread::spawn(move || {
+        crate::net::background(move || {
             if let Err(e) = net.api.delete_playlist(&uid, &kind) {
                 net.say(format!("{}: {e}", crate::i18n::tr("Не удалось удалить плейлист")));
             }
             net.refresh("playlists");
             net.refresh("collection");
-            if let Ok(p) = net.api.pins() {
-                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_pins(p)));
+            Self::reload_pins(&net);
+        });
+    }
+
+    fn sync_entity_likes(&self) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let st = self.st.borrow();
+        if let Some((id, _)) = self.current_artist() {
+            app.set_ar_liked(st.liked_artists.contains(&id));
+        }
+        if let Some(Data::List(l)) = st.list_shown.as_deref() {
+            if let Some(a) = &l.album {
+                app.set_list_liked(st.liked_albums.contains(&a.id));
+            } else if let Some(p) = &l.playlist {
+                app.set_list_liked(st.liked_playlists.contains(&format!("playlist:{}:{}", p.uid, p.kind)));
             }
+        }
+    }
+
+    fn like_entity(&self, kind: &'static str, id: String, key: String, title: String, liked: bool) {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let request = format!("{kind}:{id}");
+        if !self.st.borrow_mut().pending_entities.insert(request.clone()) { return; }
+        crate::net::background(move || {
+            let result = net.api.like_entity(&net.uid, kind, &id, !liked);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if !c.current_session(&net) { return; }
+                c.st.borrow_mut().pending_entities.remove(&request);
+                if let Err(e) = result { return c.toast(format!("Не удалось сохранить: {e}")); }
+                {
+                    let mut st = c.st.borrow_mut();
+                    st.entity_changes.insert((kind.to_owned(), key.clone()), liked);
+                    st.mark_entity(kind, key, liked);
+                }
+                c.sync_entity_likes();
+                net.refresh("collection");
+                if kind == "playlists" { net.refresh("playlists"); }
+                c.toast(if liked { format!("«{title}» в коллекции") } else { format!("«{title}» удалён из коллекции") });
+            }));
         });
     }
 
     fn list_like(self: &Rc<Self>) {
         let Some(data) = self.list() else { return };
         let Data::List(l) = &*data else { return };
-        let Some(net) = self.st.borrow().net.clone() else { return };
-        let uid = self.st.borrow().uid.clone();
-        let ui = self.ui();
-        let app = ui.global::<App>();
         let (kind, id, key) = match (&l.playlist, &l.album) {
             (Some(p), _) => ("playlists", format!("{}:{}", p.uid, p.kind), format!("playlist:{}:{}", p.uid, p.kind)),
             (_, Some(a)) => ("albums", a.id.clone(), a.id.clone()),
             _ => return,
         };
-        let liked = !app.get_list_liked();
-        app.set_list_liked(liked);
-        {
-            let st = &mut *self.st.borrow_mut();
-            let set = if kind == "albums" { &mut st.liked_albums } else { &mut st.liked_playlists };
-            if liked {
-                set.insert(key);
-            } else {
-                set.remove(&key);
-            }
-        }
-        let title = l.title.clone();
-        std::thread::spawn(move || {
-            net.say(match net.api.like_entity(&uid, kind, &id, !liked) {
-                Ok(()) if liked => format!("«{title}» в коллекции"),
-                Ok(()) => format!("«{title}» удалён из коллекции"),
-                Err(e) => format!("Не удалось сохранить: {e}"),
-            });
-        });
+        self.like_entity(kind, id, key, l.title.clone(), !self.ui().global::<App>().get_list_liked());
     }
 
     /// Ссылка на открытый список или код для вставки на сайт.
@@ -3901,7 +4042,7 @@ impl Ctx {
                 let enabled = crate::anticensor::enabled();
                 let audio = self.player.current_audio().filter(|(id, _)| id == &t.id).map(|(_, buf)| buf);
                 self.toast(format!("Скачиваем «{}»", t.title));
-                std::thread::spawn(move || {
+                crate::net::background(move || {
                     let res = save_track(&api, &dir, &t, flac, audio, enabled);
                     net.say(match res {
                         Ok(p) => format!("Сохранено: {}", p.display()),
@@ -3968,7 +4109,7 @@ impl Ctx {
         let Some(data) = self.list() else { return };
         let Data::List(l) = &*data else { return };
         if !l.tracks.is_empty() {
-            net.add_to_playlist(&pl, l.tracks.clone(), l.title.clone());
+            net.add_to_playlist(&pl, l.tracks.to_vec(), l.title.clone());
         }
     }
 
@@ -3982,6 +4123,7 @@ impl Ctx {
         }
         app.set_fs_mode(mode);
         app.set_fullscreen(true);
+        if mode == 1 { self.sync_queue(&self.player.state()); }
         app.set_menu_open(false);
         self.load_cover_big();
         self.sync_lyrics();
@@ -4160,12 +4302,26 @@ impl Ctx {
         self.st.borrow_mut().lyrics_mouse_timer = Some(t);
     }
 
-    fn sync_queue(self: &Rc<Self>, s: &crate::player::Shared) {
-        let ids: Vec<String> = s.upcoming.iter().map(|t| t.id.clone()).collect();
-        if self.st.borrow().queue_ids == ids {
-            return;
+    fn sync_likes(&self, app: &App) {
+        let likes = self.player.liked_ids();
+        self.tracks.update_likes(&likes);
+        let tracks = |model: ModelRc<TrackItem>| sync_rows(&model, &likes, |r| r);
+        let chart = |model: ModelRc<ChartRow>| sync_rows(&model, &likes, |r| &mut r.item);
+        for m in [app.get_queue(), app.get_likes_preview(), app.get_ar_popular(), app.get_sr_tracks()] { tracks(m); }
+        chart(app.get_chart_rows());
+        chart(app.get_search_chart());
+        sync_rows(&app.get_hist_rows(), &likes, |r| &mut r.item);
+        for block in app.get_landing_blocks().iter() {
+            tracks(block.tracks);
+            chart(block.chart);
         }
-        self.st.borrow_mut().queue_ids = ids;
+    }
+
+    fn sync_queue(self: &Rc<Self>, s: &crate::player::Shared) {
+        if self.st.borrow().queue_snapshot.as_ref().is_some_and(|(tracks, source)| {
+            Arc::ptr_eq(tracks, &s.upcoming) && *source == s.source
+        }) { return; }
+        self.st.borrow_mut().queue_snapshot = Some((s.upcoming.clone(), s.source.clone()));
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_queue(self.track_model(&s.upcoming));
@@ -4296,9 +4452,9 @@ impl Ctx {
         match page {
             Page::List => {
                 st.list_shown = None;
-                st.view.clear();
+                app.set_familiar_albums(ModelRc::default());
                 drop(st);
-                self.tracks.set_vec(Vec::new());
+                self.tracks.clear();
                 app.set_list_cover(Image::default());
                 app.set_list_artist_cover(Image::default());
             }
@@ -4342,6 +4498,13 @@ impl Ctx {
                 drop(st);
                 self.release_history();
             }
+            Page::Grid => {
+                st.grid.clear();
+                st.cards.remove("grid");
+                drop(st);
+                app.set_grid_cards(ModelRc::default());
+                app.set_grid_tabs(ModelRc::default());
+            }
             Page::Artists => {
                 drop(st);
                 app.set_top_artists(ModelRc::default());
@@ -4356,12 +4519,14 @@ impl Ctx {
     }
 
     fn like(self: &Rc<Self>, t: Track) {
-        let now = !self.player.is_liked(&t.id);
         #[cfg(any(windows, target_os = "macos"))]
-        if now && self.st.borrow().track_id.as_deref() == Some(t.id.as_str()) {
+        if !self.player.is_liked(&t.id) && self.st.borrow().track_id.as_deref() == Some(t.id.as_str()) {
             self.wave_visual.like();
         }
-        self.player.send(Cmd::LikeTrack(t.clone()));
+        self.player.send(Cmd::LikeTrack(t));
+    }
+
+    fn like_notice(self: &Rc<Self>, t: &Track, now: bool) {
         let msg = if now {
             format!("Трек «{}» добавлен в плейлист «Мне нравится»", t.title)
         } else {
@@ -4403,10 +4568,14 @@ impl Ctx {
     fn play_trailer(self: &Rc<Self>, path: String) {
         let Some(net) = self.st.borrow().net.clone() else { return };
         let api = net.api.clone();
-        std::thread::spawn(move || {
+        let player = self.player.clone();
+        let request = player.select();
+        crate::net::background(move || {
             let res = api.trailer(&path);
+            if !player.selected(request) { return; }
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| match res {
+                    _ if !c.player.selected(request) => (),
                     Ok((title, tracks)) => {
                         c.st.borrow_mut().trailer = Some(Trailer {
                             ids: tracks.iter().map(|t| t.id.clone()).collect(),
@@ -4418,7 +4587,7 @@ impl Ctx {
                         });
                         c.player.send(Cmd::PlayList {
                             source: Source::List { kind: ListKind::Tracks, id: format!("trailer:{path}"), title },
-                            tracks,
+                            tracks: tracks.into(),
                             start: 0,
                             selected: false,
                             after: After::Wave(Source::Wave),
@@ -4512,7 +4681,7 @@ impl Ctx {
             for (i, t) in tracks.iter().enumerate() {
                 let audio = playing.as_ref().filter(|(id, _)| id == &t.id).map(|(_, buf)| buf.clone())
                     .or_else(|| player.current_audio().filter(|(id, _)| id == &t.id).map(|(_, buf)| buf));
-                if audio.is_none() && !t.catalog_only && !crate::anticensor::has_recording(&t.id) && saved_already(&dir, t) {
+                if audio.is_none() && !t.catalog_only && !crate::anticensor::has_recording(&t.id) && saved_already(&dir, t, flac) {
                     ok += 1;
                     continue;
                 }
@@ -4558,14 +4727,21 @@ fn audio_ext(b: &[u8]) -> &'static str {
 }
 
 fn track_file_stem(t: &Track) -> String {
-    file_name_max(&format!("{} — {}", t.artists, t.title), 120)
+    let version = if t.version.is_empty() { String::new() } else { format!(" ({})", t.version) };
+    let mut name = file_name_max(&format!("{} — {}{version}", t.artists, t.title), 120);
+    let id = file_name_max(&t.id, 32);
+    let suffix = format!(" [{id}]");
+    while name.len() + suffix.len() + " (без цензуры).flac".len() > 255 {
+        name.pop();
+    }
+    name + &suffix
 }
 
 /// Трек уже скачан: готовый файл (не `.part`) с ненулевым размером.
-fn saved_already(dir: &std::path::Path, t: &Track) -> bool {
+fn saved_already(dir: &std::path::Path, t: &Track, flac: bool) -> bool {
     let stem = track_file_stem(t);
-    ["mp3", "m4a", "aac", "flac"]
-        .iter()
+    ["flac", "mp3", "m4a", "aac", "wav", "ogg"]
+        .iter().take(if flac { 1 } else { 6 })
         .any(|e| std::fs::metadata(dir.join(format!("{stem}.{e}"))).is_ok_and(|m| m.len() > 0))
 }
 
@@ -4583,18 +4759,31 @@ fn save_buffer(buf: &Arc<crate::stream::Buf>, dir: &std::path::Path, stem: &str)
     Ok(path)
 }
 
+fn reusable_audio(buf: &Arc<crate::stream::Buf>, flac: bool, catalog_only: bool) -> bool {
+    use std::io::Read;
+    let mut header = [0; 4];
+    !flac || catalog_only || (buf.reader().read_exact(&mut header).is_ok() && &header == b"fLaC")
+}
+
+#[test]
+fn lossy_stream_does_not_override_lossless_download() {
+    let buf = crate::stream::Buf::completed_bytes(b"ID3_sample_bytes_123".to_vec());
+    assert!(!reusable_audio(&buf, true, false));
+    assert!(reusable_audio(&buf, true, true));
+    assert!(reusable_audio(&buf, false, false));
+}
+
 /// Скачать трек: сначала в `.part`, теги — в mp3 и FLAC, и только после этого переименовать в
 /// готовое имя. Обрыв оставит лишь `.part`, который следующая попытка перезапишет.
 fn save_track(api: &Api, dir: &std::path::Path, t: &Track, flac: bool, audio: Option<Arc<crate::stream::Buf>>, enabled: bool) -> Result<std::path::PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stem = track_file_stem(t);
-    if let Some(buf) = audio.filter(|b| !b.replacement || enabled) {
-        return save_buffer(&buf, dir, &stem);
-    }
-    if enabled {
-        if let Some((buf, _)) = crate::anticensor::replacement_audio(&t.id, Duration::from_secs(2)) {
-            return save_buffer(&buf, dir, &stem);
-        }
+    let audio = audio.filter(|b| !b.replacement || enabled).or_else(|| {
+        if !enabled { return None; }
+        crate::anticensor::replacement_audio(&t.id, Duration::from_secs(2)).map(|(buf, _)| buf)
+    });
+    if let Some(buf) = audio.as_ref() {
+        if reusable_audio(buf, flac, t.catalog_only) { return save_buffer(buf, dir, &stem); }
     }
     if t.catalog_only { return Err("Запись недоступна в каталоге".into()); }
     let parts = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
@@ -4604,17 +4793,17 @@ fn save_track(api: &Api, dir: &std::path::Path, t: &Track, flac: bool, audio: Op
         if attempt > 0 {
             std::thread::sleep(Duration::from_secs(2 * attempt));
         }
-        let url = || {
-            if flac {
-                match api.flac_url(&t.id) {
-                    Ok(Some(u)) => return Ok(u),
-                    Ok(None) => {}
-                    Err(e) => log(format!("flac {}: {e}", t.id)),
-                }
+        let url = if flac {
+            match api.flac_url(&t.id) {
+                Ok(Some(url)) => Ok(url),
+                Ok(None) => match audio.as_ref() {
+                    Some(buf) => return save_buffer(buf, dir, &stem),
+                    None => api.stream_url(&t.id),
+                },
+                Err(e) => Err(e),
             }
-            api.stream_url(&t.id)
-        };
-        match url().and_then(|u| api.download_to(&u, &part)) {
+        } else { api.stream_url(&t.id) };
+        match url.and_then(|u| api.download_to(&u, &part)) {
             Ok(n) if n > 0 => {
                 last.clear();
                 break;
@@ -4684,6 +4873,23 @@ fn save_track(api: &Api, dir: &std::path::Path, t: &Track, flac: bool, audio: Op
     finish().inspect_err(|_| {
         let _ = std::fs::remove_file(&part);
     })
+}
+
+#[test]
+fn downloads_distinguish_versions_ids_and_quality() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut track = crate::api::parse_track(&serde_json::json!({"id":4,"title":"Песня"})).unwrap();
+    let name = track_file_stem(&track);
+    std::fs::write(dir.path().join(format!("{name}.mp3")), b"mp3").unwrap();
+    assert!(saved_already(dir.path(), &track, false));
+    assert!(!saved_already(dir.path(), &track, true));
+    track.version = "Live".into();
+    assert_ne!(name, track_file_stem(&track));
+    track.title = "🎵".repeat(150);
+    let first = track_file_stem(&track);
+    assert!(first.len() + " (без цензуры).flac".len() <= 255);
+    track.id = "5".into();
+    assert_ne!(first, track_file_stem(&track));
 }
 
 #[cfg(test)]
@@ -4924,11 +5130,6 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(t) = c.st.borrow().chart.get(i.max(0) as usize).cloned() else { return };
             c.like(t);
-            let m = c.ui().global::<App>().get_search_chart();
-            if let Some(mut r) = m.row_data(i as usize) {
-                r.item.liked = !r.item.liked;
-                m.set_row_data(i as usize, r);
-            }
         })
     });
     app.on_play_result(|i| {
@@ -4946,33 +5147,24 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(t) = c.st.borrow().results.get(i.max(0) as usize).cloned() else { return };
             c.like(t);
-            let m = c.ui().global::<App>().get_sr_tracks();
-            if let Some(mut r) = m.row_data(i as usize) {
-                r.liked = !r.liked;
-                m.set_row_data(i as usize, r);
-            }
         })
     });
 
     app.on_artist_play(|| {
         with_ctx(|c| {
-            let Some((id, name)) = c.current_artist() else { return };
-            if let Some(net) = c.st.borrow().net.clone() {
-                net.play_artist(&c.player, &id, &name, None);
+            if let Some((id, _)) = c.current_artist() {
+                c.request_list(format!("artist-tracks:{id}"), None);
             }
-            c.start();
         })
     });
     app.on_artist_play_track(|i| {
         with_ctx(|c| {
-            let Some((id, name)) = c.current_artist() else { return };
+            let Some((id, _)) = c.current_artist() else { return };
             let Some(track) = c.st.borrow().artist_tracks.get(i.max(0) as usize).cloned() else { return };
             if c.player.state().track.as_ref().is_some_and(|current| current.id == track.id) {
                 c.player.send(Cmd::PlayPause);
             } else {
-                let Some(net) = c.st.borrow().net.clone() else { return };
-                net.play_artist(&c.player, &id, &name, Some(track.id));
-                c.start();
+                c.request_list(format!("artist-tracks:{id}"), Some(track.id));
             }
         })
     });
@@ -4980,31 +5172,13 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(t) = c.st.borrow().artist_tracks.get(i.max(0) as usize).cloned() else { return };
             c.like(t);
-            let m = c.ui().global::<App>().get_ar_popular();
-            if let Some(mut r) = m.row_data(i as usize) {
-                r.liked = !r.liked;
-                m.set_row_data(i as usize, r);
-            }
         })
     });
     app.on_artist_like(|| {
         with_ctx(|c| {
             let Some((id, name)) = c.current_artist() else { return };
             let liked = !c.st.borrow().liked_artists.contains(&id);
-            if liked {
-                c.st.borrow_mut().liked_artists.insert(id.clone());
-            } else {
-                c.st.borrow_mut().liked_artists.remove(&id);
-            }
-            c.ui().global::<App>().set_ar_liked(liked);
-            let Some(net) = c.st.borrow().net.clone() else { return };
-            std::thread::spawn(move || {
-                match net.api.like_entity(&net.uid, "artists", &id, !liked) {
-                    Ok(()) if liked => net.say(format!("{name} в коллекции")),
-                    Ok(()) => net.say(format!("{name} удалён из коллекции")),
-                    Err(e) => net.say(format!("Не удалось сохранить: {e}")),
-                }
-            });
+            c.like_entity("artists", id.clone(), id, name, liked);
         })
     });
     app.on_artist_pin(|| {
@@ -5016,9 +5190,9 @@ fn register_extra(app: &App) {
     });
     app.on_artist_familiar(|| {
         with_ctx(|c| {
-            let Some((id, name)) = c.current_artist() else { return };
-            c.player.send(Cmd::Wave(Source::Seed { station: format!("artist:{id}"), header: "Моя волна по исполнителю".into(), title: name }));
-            c.start();
+            if let Some((id, _)) = c.current_artist() {
+                c.navigate(Page::List, Some(format!("familiar:{id}")), true);
+            }
         })
     });
 
@@ -5145,7 +5319,7 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(data) = c.list() else { return };
             let Data::List(l) = &*data else { return };
-            c.download_tracks(l.title.clone(), l.tracks.clone());
+            c.download_tracks(l.title.clone(), l.tracks.to_vec());
         })
     });
     app.set_eq_presets(ModelRc::from(Rc::new(VecModel::from(

@@ -42,15 +42,17 @@ pub struct Named {
     pub name: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct PlaylistSlot {
     revision: u64,
     index: usize,
     album: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Track {
+    pub queue_index: Option<usize>,
+    pub revisiting: bool,
     /// Ревизия и серверная позиция строки, выбранной пользователем.
     playlist_slot: Option<Box<PlaylistSlot>>,
     pub user_requested: bool,
@@ -481,6 +483,8 @@ pub(crate) fn parse_track(v: &Value) -> Option<Track> {
     let flag = |k: &str| li.and_then(|l| l.get(k)).and_then(|x| x.as_bool()).unwrap_or(false);
     Some(Track {
         playlist_slot: None,
+        queue_index: None,
+        revisiting: false,
         user_requested: false,
         catalog_only: false,
         id,
@@ -1284,6 +1288,30 @@ pub struct ArtistFull {
     pub release: Option<Card>,
 }
 
+fn parse_familiar(data: &Value) -> Res<(Vec<Track>, Vec<Card>)> {
+    let v = data.get("result").unwrap_or(data);
+    let mut seen = std::collections::HashSet::new();
+    let tracks: Vec<_> = ["/collection/tracks", "/wave/tracks"].iter()
+        .filter_map(|path| v.pointer(path)?.as_array()).flatten()
+        .filter_map(|row| crate::anticensor::list_track(row.get("track").unwrap_or(row), crate::anticensor::enabled()))
+        .filter(|t| seen.insert(t.id.clone())).collect();
+    let albums: Vec<_> = v.pointer("/collection/albums").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|row| parse_album(row.get("album").unwrap_or(row))).map(|album| album_card(&album)).collect();
+    if tracks.is_empty() && albums.is_empty() { return Err("нет знакомых треков и альбомов".into()); }
+    Ok((tracks, albums))
+}
+
+#[test]
+fn familiar_collects_both_sources_and_album_links() {
+    let v = json!({"collection":{"tracks":[{"id":1,"title":"A"}],"albums":[{"id":99,"title":"Record"}]},
+        "wave":{"tracks":[{"id":1,"title":"A"},{"track":{"id":2,"title":"B"}}]}});
+    let (tracks, albums) = parse_familiar(&v).unwrap();
+    assert_eq!(tracks.iter().map(|t| &*t.id).collect::<Vec<_>>(), ["1", "2"]);
+    assert_eq!(albums[0].target, "album:99");
+    assert!(parse_familiar(&json!({"collection":{"albums":[{"id":1,"title":"Only"}]}})).is_ok());
+    assert!(parse_familiar(&Value::Null).is_err());
+}
+
 fn tabs<T>(v: &Value, key: &str, f: fn(&Value) -> Option<T>) -> Vec<(String, Vec<T>)> {
     v.get("tabs")
         .and_then(|t| t.as_array())
@@ -1430,7 +1458,7 @@ impl Api {
     }
 
     fn parse_result(status: reqwest::StatusCode, text: &str) -> Res<Value> {
-        let v: Value = serde_json::from_str(text).map_err(|_| format!("HTTP {status}: {}", short(text)))?;
+        let mut v: Value = serde_json::from_str(text).map_err(|_| format!("HTTP {status}: {}", short(text)))?;
         if !status.is_success() {
             let msg = v
                 .pointer("/error/message")
@@ -1442,7 +1470,7 @@ impl Api {
             }
             return Err(format!("HTTP {status}: {msg}"));
         }
-        Ok(v.get("result").cloned().unwrap_or(Value::Null))
+        Ok(v.get_mut("result").map(Value::take).unwrap_or(Value::Null))
     }
 
     fn get(&self, path: &str, query: &[(&str, &str)]) -> Res<Value> {
@@ -1490,8 +1518,8 @@ impl Api {
         if !status.is_success() {
             return Err(format!("HTTP {status}: {}", short(&text)));
         }
-        let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        Ok(v.get("result").cloned().unwrap_or(v))
+        let mut v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        Ok(v.get_mut("result").map(Value::take).unwrap_or(v))
     }
 
     /// Трейлер исполнителя, альбома или плейлиста: заголовок и несколько треков.
@@ -1565,12 +1593,26 @@ impl Api {
         })
     }
 
+    pub fn familiar(&self, id: &str) -> Res<(Vec<Track>, Vec<Card>)> {
+        let v = self.get_raw(&format!("/artists/{id}/familiar-you?waveTracksLimit=100&collectionTracksLimit=100&collectionAlbumsLimit=20"))?;
+        parse_familiar(&v)
+    }
+
     pub fn artist_full(&self, id: &str) -> Res<ArtistFull> {
         let info = self.get_raw(&format!("/artists/{id}/info"))?;
         let a = info.get("artist").and_then(parse_artist).ok_or("нет данных об исполнителе")?;
-        let tracks = self.get_raw(&format!("/artists/{id}/tracks")).unwrap_or_default();
-        let fam = self.get_raw(&format!("/artists/{id}/familiar-you/info?withWaveInfo=true&withCollectionInfo=true")).unwrap_or_default();
-        let block = |b: &str| cards(&self.get_raw(&format!("/artists/{id}/blocks/{b}")).unwrap_or_default());
+        let (tracks, fam, studio, albums, playlists, compilations, similar, release) = std::thread::scope(|scope| {
+            let get = move |path: &str| self.get_raw(&format!("/artists/{id}/{path}")).unwrap_or_default();
+            let block = move |name: &str| cards(&get(&format!("blocks/{name}")));
+            let tracks = scope.spawn(move || (get("tracks"), get("familiar-you/info?withWaveInfo=true&withCollectionInfo=true")));
+            let albums = scope.spawn(move || (block("artist-studio-albums"), block("artist-albums"), block("artist-compilations")));
+            let playlists = block("artist-playlists");
+            let similar = block("similar-artists");
+            let release = release_card(&get("blocks/artist-release"));
+            let (studio, albums, compilations) = albums.join().map_err(|_| "не удалось загрузить альбомы")?;
+            let (tracks, fam) = tracks.join().map_err(|_| "не удалось загрузить треки")?;
+            Ok::<_, String>((tracks, fam, studio, albums, playlists, compilations, similar, release))
+        })?;
         Ok(ArtistFull {
             id: a.id.clone(),
             name: a.name.clone(),
@@ -1581,12 +1623,7 @@ impl Api {
             familiar_tracks: fam.pointer("/collection/trackCount").and_then(|x| x.as_u64()).unwrap_or(0)
                 + fam.pointer("/wave/trackCount").and_then(|x| x.as_u64()).unwrap_or(0),
             familiar_albums: fam.pointer("/collection/albumCount").and_then(|x| x.as_u64()).unwrap_or(0),
-            studio: block("artist-studio-albums"),
-            albums: block("artist-albums"),
-            playlists: block("artist-playlists"),
-            compilations: block("artist-compilations"),
-            similar: block("similar-artists"),
-            release: self.get_raw(&format!("/artists/{id}/blocks/artist-release")).ok().and_then(|v| release_card(&v)),
+            studio, albums, playlists, compilations, similar, release,
         })
     }
 
@@ -1935,10 +1972,10 @@ impl Api {
 
     pub fn liked_tracks(&self, uid: &str) -> Res<Vec<Track>> {
         let ids = self.liked_ids(uid)?;
-        let found: std::collections::HashMap<_, _> = self.tracks(&ids)?.into_iter().map(|t| (t.id.clone(), t)).collect();
+        let mut found: std::collections::HashMap<_, _> = self.tracks(&ids)?.into_iter().map(|t| (t.id.clone(), t)).collect();
         let enabled = crate::anticensor::enabled();
         Ok(ids.into_iter().filter_map(|id| {
-            found.get(&id).cloned().or_else(|| crate::anticensor::list_track(&json!({"id":id}), enabled))
+            found.remove(&id).or_else(|| crate::anticensor::list_track(&json!({"id":id}), enabled))
         }).collect())
     }
 
