@@ -43,7 +43,7 @@ pub struct Named {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct PlaylistSlot {
+pub(crate) struct PlaylistSlot {
     revision: u64,
     index: usize,
     album: Option<String>,
@@ -54,7 +54,7 @@ pub struct Track {
     pub queue_index: Option<usize>,
     pub revisiting: bool,
     /// Ревизия и серверная позиция строки, выбранной пользователем.
-    playlist_slot: Option<Box<PlaylistSlot>>,
+    pub(crate) playlist_slot: Option<Box<PlaylistSlot>>,
     pub user_requested: bool,
     pub catalog_only: bool,
     pub id: String,

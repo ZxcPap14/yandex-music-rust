@@ -27,6 +27,7 @@ mod net;
 mod palette;
 mod player;
 mod playback_rules;
+mod sc;
 #[cfg(not(target_os = "macos"))]
 mod secret;
 #[cfg(target_os = "macos")]

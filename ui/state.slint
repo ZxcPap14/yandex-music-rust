@@ -389,6 +389,9 @@ export global App {
     // Поиск
     in-out property <string> search-text;
     in-out property <int> search-tab;
+    // Поиск в SoundCloud вместо Яндекса: лайки и волна остаются яндексовыми.
+    in-out property <bool> sc-search;
+    callback sc-toggle();
     in property <bool> search-loading: true;
     in property <[string]> search-suggest;
     in property <bool> search-suggest-loading;

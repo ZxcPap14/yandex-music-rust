@@ -127,6 +127,10 @@ pub fn listeners_word(n: u64) -> String {
 fn fetch(api: &Api, uid: &str, key: &str, track: Option<&Track>) -> Res<Data> {
     let (kind, arg) = key.split_once(':').unwrap_or((key, ""));
     match kind {
+        "scsearch" => {
+            let (_, text) = arg.split_once(':').unwrap_or(("all", arg));
+            crate::sc::search(text).map(Data::Search)
+        }
         "search" => {
             let (t, text) = arg.split_once(':').unwrap_or(("all", arg));
             api.search(text, t).map(Data::Search)

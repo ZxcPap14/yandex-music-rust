@@ -146,6 +146,12 @@ impl Buf {
         Ok(buf)
     }
 
+    /// Уже целиком лежащие в памяти данные (SoundCloud отдаёт готовый fMP4).
+    pub fn complete_bytes(bytes: Vec<u8>) -> Arc<Buf> {
+        let state = State { len: Some(bytes.len() as u64), done: true, data: Storage::Memory(bytes), ..Default::default() };
+        Arc::new(Buf { state: Mutex::new(state), ..Default::default() })
+    }
+
     #[cfg(test)]
     pub(crate) fn completed_bytes(bytes: Vec<u8>) -> Arc<Self> {
         let state = State { len: Some(bytes.len() as u64), done: true, data: Storage::Memory(bytes), ..Default::default() };

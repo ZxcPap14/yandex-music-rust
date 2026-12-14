@@ -3252,7 +3252,8 @@ impl Ctx {
             self.st.borrow_mut().results_key = None;
             return;
         }
-        let key = format!("search:all:{text}");
+        let key = if app.get_sc_search() { "scsearch" } else { "search" };
+        let key = format!("{key}:all:{text}");
         if let Some(net) = self.st.borrow().net.as_ref() { net.retry_failed(&key); }
         self.st.borrow_mut().results_key = Some(key);
         self.st.borrow_mut().results_shown = None;
@@ -4776,6 +4777,10 @@ fn lossy_stream_does_not_override_lossless_download() {
 /// Скачать трек: сначала в `.part`, теги — в mp3 и FLAC, и только после этого переименовать в
 /// готовое имя. Обрыв оставит лишь `.part`, который следующая попытка перезапишет.
 fn save_track(api: &Api, dir: &std::path::Path, t: &Track, flac: bool, audio: Option<Arc<crate::stream::Buf>>, enabled: bool) -> Result<std::path::PathBuf, String> {
+    // shortcut: SoundCloud не скачивается — у него fMP4 без тегов; добавить, если попросят.
+    if t.id.starts_with("sc:") {
+        return Err("треки SoundCloud пока не скачиваются".into());
+    }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stem = track_file_stem(t);
     let audio = audio.filter(|b| !b.replacement || enabled).or_else(|| {
@@ -5106,6 +5111,17 @@ fn register_extra(app: &App) {
             let t = Timer::default();
             t.start(TimerMode::SingleShot, Duration::from_millis(350), move || with_ctx(|c| c.search_now(text.clone())));
             c.st.borrow_mut().search_timer = Some(t);
+        })
+    });
+    app.on_sc_toggle(|| {
+        with_ctx(|c| {
+            let ui = c.ui();
+            let app = ui.global::<App>();
+            app.set_sc_search(!app.get_sc_search());
+            let text = app.get_search_text().to_string();
+            if !text.trim().is_empty() {
+                c.search_now(text);
+            }
         })
     });
     app.on_reload_search_suggest(|| with_ctx(|c| c.reload_search_suggestions()));

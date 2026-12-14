@@ -503,6 +503,12 @@ fn open_output() -> Result<(OutputStream, rodio::OutputStreamHandle), rodio::Str
 }
 
 fn load_track(api: &Api, t: &Track, enabled: bool, budget: Duration) -> Res<Audio> {
+    // SoundCloud отдаёт готовый файл целиком, Яндекс — поток, который качается по ходу.
+    if let Some(id) = t.id.strip_prefix("sc:") {
+        let buf = Buf::complete_bytes(crate::sc::track_audio(id)?);
+        let dec = Decoder::new(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
+        return Ok((buf, dec));
+    }
     crate::anticensor::resolve(&t.id, enabled && crate::api::allow_explicit(), budget, || load_original(api, t))
 }
 
@@ -1560,6 +1566,10 @@ impl Engine {
     }
 
     fn toggle_like(&mut self, t: Track) {
+        // Лайки живут в Яндексе: id SoundCloud там смысла не имеет.
+        if t.id.starts_with("sc:") {
+            return;
+        }
         let Some(api) = self.api.clone() else { return };
         if !self.pending_likes.insert(t.id.clone()) { return; }
         let remove = self.likes.lock().unwrap().contains(&t.id);
