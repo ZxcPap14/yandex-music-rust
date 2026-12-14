@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>SoundCloud mode — mockup</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0b0b0d;
+    --side: #08080a;
+    --panel: #131316;
+    --card: #17171a;
+    --card2: #1e1e22;
+    --line: rgba(255,255,255,.08);
+    --text: #f4f4f5;
+    --dim: #8d8d95;
+    --dim2: #6a6a72;
+    --y: #ffdb4d;
+    --o: #ff5500;
+    --o2: #ff7a1a;
+  }
+  body {
+    width: 1960px;
+    background: #141416;
+    color: var(--text);
+    font-family: "Segoe UI", Arial, sans-serif;
+    padding: 36px 40px 48px;
+  }
+  .sheet-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 24px; }
+  .sheet-head h1 { font-size: 34px; font-weight: 800; letter-spacing: -.5px; }
+  .sheet-head h1 span { color: var(--o); }
+  .sheet-head p { color: var(--dim); font-size: 15px; margin-top: 6px; }
+  .badge { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+
+  .row { display: flex; gap: 28px; align-items: flex-start; margin-bottom: 32px; }
+  .col-notes { width: 590px; flex: none; }
+  .col-win { flex: 1; }
+
+  .note-card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 22px 24px; margin-bottom: 18px; }
+  .note-card h3 { font-size: 15px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin-bottom: 12px; }
+  .note-card ul { list-style: none; display: flex; flex-direction: column; gap: 9px; }
+  .note-card li { font-size: 14px; line-height: 1.45; color: #cfcfd6; padding-left: 18px; position: relative; }
+  .note-card li::before { content: ""; position: absolute; left: 0; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--o); }
+  .note-card li b { color: var(--text); font-weight: 600; }
+  .note-card li.y::before { background: var(--y); }
+
+  /* ---------- SIDEBAR FRAGMENTS ---------- */
+  .side-frags { display: flex; gap: 18px; }
+  .side-frag-wrap { flex: 1; position: relative; }
+  .side-frag-label { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 8px; font-weight: 700; }
+  .sidebar { width: 252px; background: var(--side); border: 1px solid var(--line); border-radius: 16px; padding: 20px 16px 18px; min-height: 748px; display: flex; flex-direction: column; }
+  .side-frag .sidebar { width: 100%; min-height: 680px; }
+  .logo { display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px; }
+  .logo .ym { display: flex; flex-direction: column; line-height: 1.05; }
+  .logo .ym b { font-size: 17px; color: var(--y); font-weight: 800; }
+  .logo .ym i { font-style: normal; font-size: 9px; color: var(--dim); letter-spacing: .04em; }
+  .logo.sc .word { font-size: 21px; font-weight: 800; letter-spacing: -.4px; }
+  .logo.sc .word em { font-style: normal; color: var(--o); }
+  .logo.sc .sub { font-size: 9px; color: var(--dim); margin-left: 2px; }
+
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav-item { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 10px; border-radius: 10px; font-size: 14.5px; font-weight: 600; color: #a7a7b0; }
+  .nav-item svg { width: 20px; height: 20px; flex: none; }
+  .nav-item.active { color: var(--text); }
+  .nav-item.active svg { color: var(--y); }
+  .nav-item.sc-active svg { color: var(--o); }
+  .nav-item .kbd { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--dim2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+  .nav-item .dot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--o); }
+
+  .side-div { height: 1px; background: var(--line); margin: 14px 4px 12px; }
+  .sec-label { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim2); padding: 0 10px 8px; }
+
+  /* switcher */
+  .switcher { display: flex; gap: 4px; background: #111114; border: 1px solid var(--line); border-radius: 12px; padding: 4px; position: relative; }
+  .switcher.hl { outline: 2px solid var(--o); outline-offset: 4px; }
+  .seg { flex: 1; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: #9a9aa3; }
+  .seg svg { width: 15px; height: 15px; }
+  .seg.on-y { background: var(--y); color: #1a1600; }
+  .seg.on-o { background: var(--o); color: #fff; }
+  .sw-hint { font-size: 11px; color: var(--dim2); padding: 7px 6px 0; display: flex; justify-content: space-between; }
+  .sw-hint kbd { font-family: inherit; font-size: 10.5px; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; color: var(--dim); }
+
+  .col-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+  .col-item { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-radius: 10px; }
+  .col-thumb { width: 36px; height: 36px; border-radius: 9px; flex: none; display: grid; place-items: center; }
+  .col-thumb.round { border-radius: 50%; }
+  .col-item .t { display: flex; flex-direction: column; min-width: 0; }
+  .col-item .t b { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .col-item .t span { font-size: 10.5px; color: var(--dim); }
+  .side-spacer { flex: 1; }
+  .profile { display: flex; align-items: center; gap: 10px; padding: 6px 8px 0; }
+  .avatar { width: 38px; height: 38px; border-radius: 50%; flex: none; }
+  .profile .t { display: flex; flex-direction: column; }
+  .profile .t b { font-size: 12.5px; }
+  .profile .t span { font-size: 10.5px; color: var(--dim); }
+  .plus { display: inline-block; margin-top: 3px; font-size: 9.5px; font-weight: 800; color: #fff; background: linear-gradient(90deg,#ff3b9a,#a259ff); padding: 2px 8px; border-radius: 999px; width: fit-content; }
+  .sc-tag { display: inline-block; margin-top: 3px; font-size: 9.5px; font-weight: 700; color: var(--o); background: rgba(255,85,0,.14); padding: 2px 8px; border-radius: 999px; width: fit-content; }
+
+  .callout { position: absolute; right: -150px; top: 250px; width: 138px; font-size: 12px; color: var(--o); font-weight: 700; line-height: 1.3; }
+  .callout::before { content: ""; position: absolute; left: -44px; top: 8px; width: 38px; height: 2px; background: var(--o); }
+  .callout::after { content: ""; position: absolute; left: -50px; top: 3px; border: 6px solid transparent; border-right-color: var(--o); }
+
+  /* ---------- APP WINDOW ---------- */
+  .win { width: 1280px; height: 800px; background: var(--bg); border: 1px solid rgba(255,255,255,.1); border-radius: 14px; overflow: hidden; position: relative; display: flex; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+  .win .side { width: 236px; flex: none; background: var(--side); padding: 22px 14px 16px; display: flex; flex-direction: column; border-right: 1px solid rgba(255,255,255,.04); }
+  .win .main { flex: 1; position: relative; overflow: hidden; }
+  .win .titlebar { position: absolute; top: 0; right: 0; left: 0; height: 44px; display: flex; justify-content: flex-end; align-items: center; gap: 16px; padding: 0 18px; color: #8a8a90; font-size: 12px; z-index: 5; }
+  .win .titlebar span { width: 28px; text-align: center; opacity: .7; }
+
+  /* SC main (home) */
+  .sc-home { position: absolute; inset: 0; overflow: hidden; background:
+      radial-gradient(720px 420px at 82% 8%, rgba(255,85,0,.28), transparent 62%),
+      radial-gradient(560px 360px at 55% 0%, rgba(255,0,128,.14), transparent 65%),
+      #0b0b0d; }
+  .sc-home .inner { padding: 66px 40px 0 38px; }
+  .search-pill { height: 54px; border-radius: 27px; background: #1a1a1e; border: 1px solid rgba(255,255,255,.09); display: flex; align-items: center; gap: 12px; padding: 0 18px; }
+  .search-pill svg { width: 20px; height: 20px; color: var(--dim); flex: none; }
+  .search-pill .ph { font-size: 15px; color: #9b9ba3; font-weight: 500; flex: 1; }
+  .search-pill .kbd { font-size: 11px; color: var(--dim2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
+  .chips { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .chip { font-size: 12.5px; font-weight: 600; color: #cfcfd6; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.07); padding: 7px 14px; border-radius: 999px; }
+  .chip.first { background: rgba(255,85,0,.18); border-color: rgba(255,85,0,.45); color: #ffb188; }
+  .sc-home h2 { font-size: 27px; font-weight: 800; letter-spacing: -.4px; margin: 34px 0 16px; }
+  .genre-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .genre { height: 142px; border-radius: 18px; padding: 14px 16px; position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  .genre b { font-size: 17px; font-weight: 800; text-shadow: 0 2px 10px rgba(0,0,0,.35); }
+  .genre span { font-size: 11.5px; opacity: .82; font-weight: 600; }
+  .genre::after { content: ""; position: absolute; right: -20px; top: -20px; width: 110px; height: 110px; border-radius: 50%; background: rgba(255,255,255,.16); }
+  .g1 { background: linear-gradient(135deg,#ff8a00,#ff3d00); }
+  .g2 { background: linear-gradient(135deg,#7c3aed,#db2777); }
+  .g3 { background: linear-gradient(135deg,#0ea5e9,#2563eb); }
+  .g4 { background: linear-gradient(135deg,#10b981,#0d9488); }
+  .g5 { background: linear-gradient(135deg,#f43f5e,#be123c); }
+  .g6 { background: linear-gradient(135deg,#f59e0b,#b45309); }
+  .g7 { background: linear-gradient(135deg,#6366f1,#312e81); }
+  .g8 { background: linear-gradient(135deg,#ec4899,#9d174d); }
+  .home-foot { display: flex; gap: 12px; margin-top: 22px; align-items: center; color: var(--dim); font-size: 12.5px; }
+  .home-foot b { color: #ffb188; font-weight: 600; }
+
+  /* player bar */
+  .player { position: absolute; left: 14px; right: 14px; bottom: 12px; height: 78px; border-radius: 20px; background: rgba(20,20,23,.94); border: 1px solid rgba(255,255,255,.08); display: flex; align-items: center; padding: 0 18px; gap: 16px; backdrop-filter: blur(10px); z-index: 6; }
+  .player .cover { width: 52px; height: 52px; border-radius: 10px; flex: none; }
+  .player .meta { width: 200px; min-width: 0; }
+  .player .meta b { display: block; font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .player .meta span { font-size: 11.5px; color: var(--dim); }
+  .player .heart { color: var(--o); margin-left: 4px; width: 18px; height: 18px; }
+  .player .controls { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .player .btns { display: flex; align-items: center; gap: 20px; color: #d7d7dd; }
+  .player .btns svg { width: 18px; height: 18px; }
+  .playbtn { width: 42px; height: 42px; border-radius: 50%; background: var(--o); display: grid; place-items: center; color: #fff; }
+  .playbtn.y { background: var(--y); color: #161300; }
+  .playbtn svg { width: 18px; height: 18px; }
+  .progress { width: 440px; display: flex; align-items: center; gap: 10px; font-size: 10.5px; color: var(--dim); }
+  .bar { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); position: relative; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 28%; border-radius: 2px; background: var(--o); }
+  .player .right { display: flex; align-items: center; gap: 16px; color: #a7a7b0; }
+  .player .right svg { width: 18px; height: 18px; }
+  .off { opacity: .28; }
+
+  /* search results screen */
+  .sc-search { position: absolute; inset: 0; background: #0b0b0d; }
+  .sc-search .inner { padding: 22px 40px 0 38px; }
+  .sc-search .search-pill { height: 50px; }
+  .sc-search .search-pill .q { font-size: 15px; font-weight: 600; color: var(--text); flex: 1; }
+  .sc-search .search-pill .q i { display: inline-block; width: 2px; height: 18px; background: var(--o); vertical-align: middle; margin-left: 2px; }
+  .tabs { display: flex; gap: 8px; margin-top: 18px; }
+  .tab { height: 34px; padding: 0 16px; border-radius: 17px; display: flex; align-items: center; font-size: 13px; font-weight: 700; color: #a7a7b0; background: transparent; }
+  .tab.on { background: rgba(255,85,0,.18); color: #ffb188; box-shadow: inset 0 0 0 1px rgba(255,85,0,.45); }
+  .res-head { display: flex; align-items: baseline; gap: 10px; margin: 22px 0 10px; }
+  .res-head h2 { font-size: 22px; font-weight: 800; }
+  .res-head span { font-size: 12.5px; color: var(--dim); }
+  .grid-tracks { display: grid; grid-template-columns: 1fr 1fr; column-gap: 26px; row-gap: 2px; }
+  .trow { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 10px; border-radius: 12px; }
+  .trow.playing { background: rgba(255,255,255,.06); }
+  .trow .cv { width: 40px; height: 40px; border-radius: 9px; flex: none; position: relative; }
+  .trow .cv .ov { position: absolute; inset: 0; border-radius: 9px; background: rgba(0,0,0,.45); display: grid; place-items: center; color: #fff; }
+  .trow .cv .ov svg { width: 14px; height: 14px; }
+  .trow .tx { flex: 1; min-width: 0; }
+  .trow .tx b { display: block; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .trow.playing .tx b { color: #ff9d6b; }
+  .trow .tx span { font-size: 11.5px; color: var(--dim); }
+  .trow .dur { font-size: 11.5px; color: var(--dim); }
+  .trow .hrt { width: 16px; height: 16px; color: #74747c; }
+  .trow .hrt.on { color: var(--o); }
+  .shelf-artists { display: flex; gap: 22px; margin-top: 8px; }
+  .artist-card { width: 108px; text-align: center; }
+  .artist-card .av { width: 108px; height: 108px; border-radius: 50%; margin-bottom: 8px; }
+  .artist-card b { display: block; font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .artist-card span { font-size: 10.5px; color: var(--dim); }
+
+  .screen-caption { display: flex; align-items: center; gap: 10px; margin: 0 0 10px 4px; font-size: 13px; font-weight: 700; color: var(--dim); letter-spacing: .04em; text-transform: uppercase; }
+  .screen-caption em { font-style: normal; color: var(--o); }
+
+  .flow { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  .flow .step { font-size: 12px; color: #cfcfd6; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 7px 11px; }
+  .flow .step b { color: var(--o); }
+</style>
+</head>
+<body>
+
+<div class="sheet-head">
+  <div>
+    <h1>SoundCloud в Яндекс Музыке Rust — <span>режим сервиса и переключатель</span></h1>
+    <p>Макет на одобрение · Яндекс-версия остаётся как есть, SoundCloud — второй полноценный режим приложения с той же навигацией, плеером и очередью</p>
+  </div>
+  <div class="badge">Макет · без реализации</div>
+</div>
+
+<!-- ROW 1: sidebar fragments + switcher + main SC screen -->
+<div class="row">
+
+  <div class="col-notes">
+    <div class="note-card">
+      <h3>Переключатель сервиса</h3>
+      <div class="side-frags">
+        <div class="side-frag-wrap">
+          <div class="side-frag-label">Яндекс · как сейчас</div>
+          <div class="side-frag">
+            <div class="sidebar" style="min-height:auto">
+              <div class="logo">
+                <svg width="34" height="34" viewBox="0 0 40 40"><g fill="#ffdb4d"><polygon points="20,2 24,14 36,10 28,20 38,28 25,27 22,39 18,27 5,32 13,21 2,13 15,14"/></g></svg>
+                <div class="ym"><b>Яндекс Музыка</b><i>Rust</i></div>
+                <span class="kbd" style="margin-left:auto;font-size:10px;color:#777">☰</span>
+              </div>
+              <div class="nav">
+                <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Поиск<span class="kbd">Ctrl+K</span></div>
+                <div class="nav-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/></svg>Моя волна</div>
+                <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Для вас и Тренды</div>
+                <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v14H4z"/><path d="M9 9l6 3-6 3z"/></svg>Концерты</div>
+                <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h10v14H4zM14 9h6v10h-6"/></svg>Книги и подкасты</div>
+                <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>Коллекция</div>
+              </div>
+              <div class="side-div"></div>
+              <div class="sec-label">Сервис</div>
+              <div class="switcher hl">
+                <div class="seg on-y"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,1 14.6,8.6 22,8.4 16,13.2 18.4,21 12,16.4 5.6,21 8,13.2 2,8.4 9.4,8.6"/></svg>Яндекс</div>
+                <div class="seg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg>SoundCloud</div>
+              </div>
+              <div class="sw-hint"><span>Переключить режим</span><kbd>Ctrl+Shift+S</kbd></div>
+              <div class="side-div"></div>
+              <div class="sec-label">Плейлисты</div>
+              <div class="col-list">
+                <div class="col-item"><div class="col-thumb" style="background:linear-gradient(135deg,#f5c2c7,#e11d48)"></div><div class="t"><b>тасан &lt;3 и е…</b><span>Плейлист</span></div></div>
+                <div class="col-item"><div class="col-thumb" style="background:linear-gradient(135deg,#ff7a59,#7c3aed)"></div><div class="t"><b>Мне нравится</b><span>Плейлист</span></div></div>
+              </div>
+              <div class="side-spacer"></div>
+              <div class="profile"><div class="avatar" style="background:linear-gradient(135deg,#f0abfc,#7c3aed)"></div><div class="t"><b>Денис Дыркин</b><span class="plus">Плюс</span></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="side-frag-wrap">
+          <div class="side-frag-label" style="color:#ffb188">SoundCloud · новый режим</div>
+          <div class="side-frag">
+            <div class="sidebar" style="min-height:auto;background:#08080a">
+              <div class="logo sc">
+                <svg width="36" height="30" viewBox="0 0 36 30"><path d="M0 18 3 18 3 11 6 11 6 20 9 20 9 8 12 8 12 21 29 21a6 6 0 001.5-11.8A9 9 0 0012.5 6 7 7 0 000 15z" fill="#ff5500"/></svg>
+                <div class="word">Sound<em>Cloud</em></div>
+              </div>
+              <div class="nav">
+                <div class="nav-item sc-active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Поиск<span class="kbd">Ctrl+K</span></div>
+                <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/></svg>Главная</div>
+                <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>Мне нравится</div>
+                <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>История</div>
+              </div>
+              <div class="side-div"></div>
+              <div class="sec-label">Сервис</div>
+              <div class="switcher">
+                <div class="seg"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,1 14.6,8.6 22,8.4 16,13.2 18.4,21 12,16.4 5.6,21 8,13.2 2,8.4 9.4,8.6"/></svg>Яндекс</div>
+                <div class="seg on-o"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg>SoundCloud</div>
+              </div>
+              <div class="sw-hint"><span>Переключить режим</span><kbd>Ctrl+Shift+S</kbd></div>
+              <div class="side-div"></div>
+              <div class="sec-label">Коллекция</div>
+              <div class="col-list">
+                <div class="col-item"><div class="col-thumb round" style="background:linear-gradient(135deg,#ff5500,#ff8a00)"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg></div><div class="t"><b>Мне нравится</b><span>Локальные лайки</span></div></div>
+                <div class="col-item"><div class="col-thumb round" style="background:linear-gradient(135deg,#3b82f6,#8b5cf6)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></div><div class="t"><b>Недавно играли</b><span>История</span></div></div>
+              </div>
+              <div class="side-spacer"></div>
+              <div class="profile"><div class="avatar" style="background:linear-gradient(135deg,#ff5500,#c026d3);display:grid;place-items:center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg></div><div class="t"><b>SoundCloud</b><span class="sc-tag">без аккаунта</span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <ul style="margin-top:16px">
+        <li>Стоит <b>ровно там, где пометка на скриншоте</b>: под главным меню, над списком коллекции, во всю ширину сайдбара.</li>
+        <li><b>Два сегмента с логотипами</b>: активный залит акцентом сервиса (жёлтый у Яндекса, оранжевый у SoundCloud), неактивный — серый.</li>
+        <li>В режиме SoundCloud активный сегмент подсвечен <b>оранжевым</b>, а логотип сверху и акценты приложения меняются на SoundCloud.</li>
+      </ul>
+    </div>
+
+    <div class="note-card">
+      <h3>Как переключается</h3>
+      <ul>
+        <li><b>Клик по сегменту</b> или <b>Ctrl+Shift+S</b> — мгновенная смена режима, плавное появление контента (как переход между страницами).</li>
+        <li><b>Музыка не останавливается</b>: играющий трек и очередь общие для обоих режимов, меняется только мир вокруг (навигация, страницы, акценты).</li>
+        <li>Текущая страница, чужая для выбранного сервиса, заменяется на стартовую: у Яндекса — «Моя волна», у SoundCloud — «Главная».</li>
+        <li>Выбор запоминается: при следующем запуске приложение откроется в последнем режиме.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="col-win">
+    <div class="screen-caption">Режим SoundCloud · <em>Главная</em></div>
+    <div class="win">
+      <div class="side">
+        <div class="logo sc">
+          <svg width="34" height="28" viewBox="0 0 36 30"><path d="M0 18 3 18 3 11 6 11 6 20 9 20 9 8 12 8 12 21 29 21a6 6 0 001.5-11.8A9 9 0 0012.5 6 7 7 0 000 15z" fill="#ff5500"/></svg>
+          <div class="word">Sound<em>Cloud</em></div>
+        </div>
+        <div class="nav">
+          <div class="nav-item sc-active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Поиск<span class="kbd">Ctrl+K</span></div>
+          <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/></svg>Главная</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>Мне нравится</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>История</div>
+        </div>
+        <div class="side-div"></div>
+        <div class="sec-label">Сервис</div>
+        <div class="switcher">
+          <div class="seg"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,1 14.6,8.6 22,8.4 16,13.2 18.4,21 12,16.4 5.6,21 8,13.2 2,8.4 9.4,8.6"/></svg>Яндекс</div>
+          <div class="seg on-o"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg>SoundCloud</div>
+        </div>
+        <div class="sw-hint"><span>Переключить режим</span><kbd>Ctrl+Shift+S</kbd></div>
+        <div class="side-div"></div>
+        <div class="sec-label">Коллекция</div>
+        <div class="col-list">
+          <div class="col-item"><div class="col-thumb round" style="background:linear-gradient(135deg,#ff5500,#ff8a00)"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg></div><div class="t"><b>Мне нравится</b><span>Локальные лайки</span></div></div>
+          <div class="col-item"><div class="col-thumb round" style="background:linear-gradient(135deg,#3b82f6,#8b5cf6)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></div><div class="t"><b>Недавно играли</b><span>История</span></div></div>
+        </div>
+        <div class="side-spacer"></div>
+        <div class="profile"><div class="avatar" style="background:linear-gradient(135deg,#ff5500,#c026d3);display:grid;place-items:center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg></div><div class="t"><b>SoundCloud</b><span class="sc-tag">без аккаунта</span></div></div>
+      </div>
+
+      <div class="main">
+        <div class="titlebar"><span>—</span><span>□</span><span>×</span></div>
+        <div class="sc-home">
+          <div class="inner">
+            <div class="search-pill">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+              <div class="ph">Исполнитель, трек или жанр — ищем прямо в SoundCloud</div>
+              <div class="kbd">Ctrl+K</div>
+            </div>
+            <div class="chips">
+              <div class="chip first">Lo-Fi</div><div class="chip">Phonk</div><div class="chip">House</div><div class="chip">Hip-Hop</div><div class="chip">Electronic</div><div class="chip">Chill</div><div class="chip">Ambient</div><div class="chip">Jazz</div><div class="chip">Rock</div>
+            </div>
+
+            <h2>Жанры и настроения</h2>
+            <div class="genre-grid">
+              <div class="genre g1"><b>Lo-Fi</b><span>спокойный фон</span></div>
+              <div class="genre g2"><b>Phonk</b><span>ночные биты</span></div>
+              <div class="genre g3"><b>House</b><span>танцпол</span></div>
+              <div class="genre g4"><b>Chill</b><span>расслабиться</span></div>
+              <div class="genre g5"><b>Hip-Hop</b><span>рэп и биты</span></div>
+              <div class="genre g6"><b>Electronic</b><span>электроника</span></div>
+              <div class="genre g7"><b>Ambient</b><span>фон и сон</span></div>
+              <div class="genre g8"><b>Jazz</b><span>джаз и соул</span></div>
+            </div>
+
+            <div class="home-foot">Клик по жанру открывает выдачу SoundCloud · <b>всё без VPN и аккаунта</b></div>
+          </div>
+        </div>
+
+        <div class="player">
+          <div class="cover" style="background:linear-gradient(135deg,#f59e0b,#ef4444)"></div>
+          <div class="meta" style="display:flex;align-items:center;gap:8px">
+            <div style="min-width:0"><b>Nếu Ngày Ấy (Lofi)</b><span>Soobin Hoàng Sơn</span></div>
+            <svg class="heart" viewBox="0 0 24 24" fill="currentColor"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+          </div>
+          <div class="controls">
+            <div class="btns">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14l-11-7z"/></svg>
+              <div class="playbtn"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></svg></div>
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"/></svg>
+            </div>
+            <div class="progress"><span>1:12</span><div class="bar"><i></i></div><span>4:50</span></div>
+          </div>
+          <div class="right">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10v4h4l5 4V6l-5 4zM17 9a4 4 0 010 6"/></svg>
+            <svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M8 12h8M11 18h2"/></svg>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ROW 2: search results screen + notes -->
+<div class="row">
+  <div class="col-win" style="flex:none">
+    <div class="screen-caption">Режим SoundCloud · <em>Поиск: «lofi»</em></div>
+    <div class="win" style="width:1280px">
+      <div class="side">
+        <div class="logo sc">
+          <svg width="34" height="28" viewBox="0 0 36 30"><path d="M0 18 3 18 3 11 6 11 6 20 9 20 9 8 12 8 12 21 29 21a6 6 0 001.5-11.8A9 9 0 0012.5 6 7 7 0 000 15z" fill="#ff5500"/></svg>
+          <div class="word">Sound<em>Cloud</em></div>
+        </div>
+        <div class="nav">
+          <div class="nav-item sc-active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Поиск<span class="kbd">Ctrl+K</span></div>
+          <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/></svg>Главная</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>Мне нравится</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>История</div>
+        </div>
+        <div class="side-div"></div>
+        <div class="sec-label">Сервис</div>
+        <div class="switcher">
+          <div class="seg"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,1 14.6,8.6 22,8.4 16,13.2 18.4,21 12,16.4 5.6,21 8,13.2 2,8.4 9.4,8.6"/></svg>Яндекс</div>
+          <div class="seg on-o"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg>SoundCloud</div>
+        </div>
+        <div class="sw-hint"><span>Переключить режим</span><kbd>Ctrl+Shift+S</kbd></div>
+        <div class="side-div"></div>
+        <div class="sec-label">Коллекция</div>
+        <div class="col-list">
+          <div class="col-item"><div class="col-thumb round" style="background:linear-gradient(135deg,#ff5500,#ff8a00)"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg></div><div class="t"><b>Мне нравится</b><span>Локальные лайки</span></div></div>
+          <div class="col-item"><div class="col-thumb round" style="background:linear-gradient(135deg,#3b82f6,#8b5cf6)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></div><div class="t"><b>Недавно играли</b><span>История</span></div></div>
+        </div>
+        <div class="side-spacer"></div>
+        <div class="profile"><div class="avatar" style="background:linear-gradient(135deg,#ff5500,#c026d3);display:grid;place-items:center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg></div><div class="t"><b>SoundCloud</b><span class="sc-tag">без аккаунта</span></div></div>
+      </div>
+
+      <div class="main">
+        <div class="titlebar"><span>—</span><span>□</span><span>×</span></div>
+        <div class="sc-search">
+          <div class="inner">
+            <div class="search-pill">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+              <div class="q">lofi<i></i></div>
+              <svg style="color:#8d8d95" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </div>
+            <div class="tabs">
+              <div class="tab on">Треки</div><div class="tab">Плейлисты</div><div class="tab">Исполнители</div><div class="tab">Всё</div>
+            </div>
+
+            <div class="res-head"><h2>Треки</h2><span>50 результатов</span></div>
+            <div class="grid-tracks">
+              <div class="trow playing">
+                <div class="cv" style="background:linear-gradient(135deg,#f59e0b,#ef4444)"><div class="ov"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></svg></div></div>
+                <div class="tx"><b>Nếu Ngày Ấy (Lofi) — Soobin Hoàng Sơn</b><span>Thanh Định</span></div>
+                <svg class="hrt on" viewBox="0 0 24 24" fill="currentColor"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+                <div class="dur">4:50</div>
+              </div>
+              <div class="trow">
+                <div class="cv" style="background:linear-gradient(135deg,#0ea5e9,#1e3a8a)"></div>
+                <div class="tx"><b>Đóa Tường Vi Vẫn Nở (Lofi Remake)</b><span>nguuyenanh</span></div>
+                <svg class="hrt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+                <div class="dur">4:29</div>
+              </div>
+              <div class="trow">
+                <div class="cv" style="background:linear-gradient(135deg,#f59e0b,#ef4444)"></div>
+                <div class="tx"><b>Giá Như Anh Là Em | Lofi | - Lệ Quyên</b><span>Olise</span></div>
+                <svg class="hrt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+                <div class="dur">3:36</div>
+              </div>
+              <div class="trow">
+                <div class="cv" style="background:linear-gradient(135deg,#10b981,#065f46)"></div>
+                <div class="tx"><b>Trò Đùa (Lofi Ver.) - Quang Đăng Trần</b><span>Zeeplee Official</span></div>
+                <svg class="hrt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+                <div class="dur">4:18</div>
+              </div>
+              <div class="trow">
+                <div class="cv" style="background:linear-gradient(135deg,#6366f1,#1e1b4b)"></div>
+                <div class="tx"><b>Đâu Hào Món Lofi</b><span>Đây Bình</span></div>
+                <svg class="hrt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+                <div class="dur">4:04</div>
+              </div>
+              <div class="trow">
+                <div class="cv" style="background:linear-gradient(135deg,#ec4899,#831843)"></div>
+                <div class="tx"><b>bông hoa đẹp nhất // Quan AP | Lofi ver.</b><span>4KAI</span></div>
+                <svg class="hrt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+                <div class="dur">5:22</div>
+              </div>
+              <div class="trow">
+                <div class="cv" style="background:linear-gradient(135deg,#f97316,#7c2d12)"></div>
+                <div class="tx"><b>Night Drive Lofi Session</b><span>mellowtape</span></div>
+                <svg class="hrt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+                <div class="dur">2:58</div>
+              </div>
+              <div class="trow">
+                <div class="cv" style="background:linear-gradient(135deg,#14b8a6,#134e4a)"></div>
+                <div class="tx"><b>rainy window (lofi hip hop)</b><span>sleepybeats</span></div>
+                <svg class="hrt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+                <div class="dur">3:12</div>
+              </div>
+            </div>
+
+            <div class="res-head" style="margin-top:16px"><h2>Исполнители</h2><span>по запросу «lofi»</span></div>
+            <div class="shelf-artists">
+              <div class="artist-card"><div class="av" style="background:linear-gradient(135deg,#ff5500,#c026d3)"></div><b>Lofi Girl</b><span>1.2M подписчиков</span></div>
+              <div class="artist-card"><div class="av" style="background:linear-gradient(135deg,#0ea5e9,#312e81)"></div><b>Chillhop Music</b><span>840K подписчиков</span></div>
+              <div class="artist-card"><div class="av" style="background:linear-gradient(135deg,#10b981,#064e3b)"></div><b>mellowtape</b><span>12K подписчиков</span></div>
+              <div class="artist-card"><div class="av" style="background:linear-gradient(135deg,#f59e0b,#7c2d12)"></div><b>sleepybeats</b><span>38K подписчиков</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="player">
+          <div class="cover" style="background:linear-gradient(135deg,#f59e0b,#ef4444)"></div>
+          <div class="meta" style="display:flex;align-items:center;gap:8px">
+            <div style="min-width:0"><b>Nếu Ngày Ấy (Lofi)</b><span>Soobin Hoàng Sơn</span></div>
+            <svg class="heart" viewBox="0 0 24 24" fill="currentColor"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>
+          </div>
+          <div class="controls">
+            <div class="btns">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14l-11-7z"/></svg>
+              <div class="playbtn"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></svg></div>
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"/></svg>
+            </div>
+            <div class="progress"><span>1:12</span><div class="bar"><i></i></div><span>4:50</span></div>
+          </div>
+          <div class="right">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10v4h4l5 4V6l-5 4zM17 9a4 4 0 010 6"/></svg>
+            <svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M8 12h8M11 18h2"/></svg>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-notes" style="flex:1">
+    <div class="note-card">
+      <h3>Что меняется в режиме SoundCloud</h3>
+      <ul>
+        <li><b>Логотип</b> в шапке сайдбара: жёлтая звезда → оранжевое облако SoundCloud, подпись «SoundCloud».</li>
+        <li><b>Меню слева</b>: Поиск · Главная · Мне нравится · История. Пункты Яндекса (Моя волна, Тренды, Концерты, Книги, Коллекция) скрываются, на их месте — коллекция SoundCloud.</li>
+        <li><b>Акцентный цвет</b> всего приложения: жёлтый → оранжевый <span style="color:#ff5500">#FF5500</span> (кнопка Play, активные вкладки, прогресс, лайки).</li>
+        <li><b>Сайдбар-профиль</b>: вместо аккаунта Яндекса и бейджа «Плюс» — «SoundCloud · без аккаунта» (лайки хранятся локально).</li>
+      </ul>
+    </div>
+    <div class="note-card">
+      <h3>Страницы SoundCloud</h3>
+      <ul>
+        <li><b>Главная</b> — строка поиска, быстрые жанры-чипсы и плитки «Жанры и настроения» (Lo-Fi, Phonk, House, Chill…), клик открывает поиск по жанру.</li>
+        <li><b>Поиск</b> — вкладки Треки · Плейлисты · Исполнители · Всё; треки сеткой в 2 колонки как в Яндекс-поиске; плейлисты и исполнители — полками.</li>
+        <li><b>Исполнитель</b> — аватар, имя, подписчики, треки, плейлисты (клик по имени в строке трека).</li>
+        <li><b>Плейлист</b> — обложка, название, автор, список треков.</li>
+        <li><b>Мне нравится / История</b> — локальные: понравившиеся и недавно игранные треки SoundCloud.</li>
+      </ul>
+    </div>
+    <div class="note-card">
+      <h3>Плеер и очередь</h3>
+      <ul>
+        <li>Полоса плеера <b>та же</b>; кнопка Play и прогресс — оранжевые. Кроссфейд и автомикс выключены для SC-треков.</li>
+        <li><b>Лайк</b> — локальный (сердце оранжевое); <b>скачивание, текст песни, «волна», шейзам</b> — скрыты.</li>
+        <li>Клик по треку в выдаче играет <b>всю выдачу как очередь</b> (по кругу), а не запускает волну Яндекса.</li>
+        <li>Трек сначала скачивается кусками (обход DPI ~16 КБ), поэтому при старте — тонкая оранжевая полоса загрузки; дальше перемотка мгновенная (буфер в памяти).</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- ROW 3: switch states -->
+<div class="row" style="margin-bottom:0">
+  <div class="col-notes" style="width:auto;flex:1">
+    <div class="note-card" style="margin:0">
+      <h3>Переключатель — два состояния</h3>
+      <div class="side-frags" style="max-width:760px">
+        <div class="side-frag-wrap">
+          <div class="side-frag-label">Яндекс активен</div>
+          <div class="switcher hl" style="width:100%">
+            <div class="seg on-y"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,1 14.6,8.6 22,8.4 16,13.2 18.4,21 12,16.4 5.6,21 8,13.2 2,8.4 9.4,8.6"/></svg>Яндекс</div>
+            <div class="seg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg>SoundCloud</div>
+          </div>
+          <div class="sw-hint"><span>клик по SoundCloud →</span><kbd>Ctrl+Shift+S</kbd></div>
+        </div>
+        <div class="side-frag-wrap">
+          <div class="side-frag-label" style="color:#ffb188">SoundCloud активен</div>
+          <div class="switcher" style="width:100%">
+            <div class="seg"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,1 14.6,8.6 22,8.4 16,13.2 18.4,21 12,16.4 5.6,21 8,13.2 2,8.4 9.4,8.6"/></svg>Яндекс</div>
+            <div class="seg on-o"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg>SoundCloud</div>
+          </div>
+          <div class="sw-hint"><span>← клик по Яндекс возвращает</span><kbd>Ctrl+Shift+S</kbd></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-notes" style="width:660px">
+    <div class="note-card" style="margin:0">
+      <h3>Что нужно решить до реализации</h3>
+      <ul>
+        <li><b>Аккаунт SoundCloud</b> — пока без входа: поиск, воспроизведение, плейлисты и исполнители работают анонимно; лайки и история — локальные. Вход (OAuth) можно добавить вторым этапом.</li>
+        <li><b>Акцентные цвета</b> — менять всю тему приложения на оранжевую или только ключевые элементы (Play, вкладки, прогресс, лайк)? В макете — оранжевый акцент.</li>
+        <li><b>Поведение при переключении во время трека</b> — музыка продолжает играть (в макете так). Ок?</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

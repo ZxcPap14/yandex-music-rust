@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>SoundCloud — все страницы</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0b0b0d; --side: #08080a; --panel: #131316; --card: #17171a; --line: rgba(255,255,255,.08);
+    --text: #f4f4f5; --dim: #8d8d95; --dim2: #6a6a72; --y: #ffdb4d; --o: #ff5500;
+  }
+  body { width: 2096px; background: #141416; color: var(--text); font-family: "Segoe UI", Arial, sans-serif; padding: 34px 36px 52px; }
+  .sheet-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 26px; }
+  .sheet-head h1 { font-size: 32px; font-weight: 800; letter-spacing: -.5px; }
+  .sheet-head h1 span { color: var(--o); }
+  .sheet-head p { color: var(--dim); font-size: 14px; margin-top: 6px; }
+  .badge { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+  .grid { display: grid; grid-template-columns: repeat(2, 1000px); gap: 26px 28px; }
+  .cell { width: 1000px; }
+  .cap { display: flex; align-items: center; gap: 8px; margin: 0 0 8px 4px; font-size: 13px; font-weight: 700; color: var(--dim); letter-spacing: .05em; text-transform: uppercase; }
+  .cap em { font-style: normal; color: var(--o); }
+  .cap b { color: #cfcfd6; font-weight: 600; letter-spacing: 0; text-transform: none; margin-left: auto; font-size: 12px; }
+  .frame { width: 1000px; height: 625px; overflow: hidden; border-radius: 12px; }
+  .win { width: 1280px; height: 800px; background: var(--bg); border: 1px solid rgba(255,255,255,.1); border-radius: 14px; overflow: hidden; position: relative; display: flex; transform: scale(0.78125); transform-origin: top left; }
+  .win .side { width: 236px; flex: none; background: var(--side); padding: 22px 14px 16px; display: flex; flex-direction: column; border-right: 1px solid rgba(255,255,255,.04); }
+  .win .main { flex: 1; position: relative; overflow: hidden; }
+  .titlebar { position: absolute; top: 0; right: 0; left: 0; height: 40px; display: flex; justify-content: flex-end; align-items: center; gap: 14px; padding: 0 16px; color: #8a8a90; font-size: 12px; z-index: 5; }
+  .titlebar span { width: 26px; text-align: center; opacity: .7; }
+
+  .logo { display: flex; align-items: center; gap: 9px; padding: 4px 8px 18px; }
+  .logo .word { font-size: 21px; font-weight: 800; letter-spacing: -.4px; }
+  .logo .word em { font-style: normal; color: var(--o); }
+  .logo .sub { font-size: 9px; color: var(--dim); margin-left: 2px; }
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav-item { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 10px; border-radius: 10px; font-size: 14.5px; font-weight: 600; color: #a7a7b0; }
+  .nav-item svg { width: 20px; height: 20px; flex: none; }
+  .nav-item.active { color: var(--text); }
+  .nav-item.active svg { color: var(--o); }
+  .nav-item .kbd { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--dim2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+  .nav-item .dot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--o); }
+  .side-div { height: 1px; background: var(--line); margin: 14px 4px 12px; }
+  .sec-label { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim2); padding: 0 10px 8px; }
+  .switcher { display: flex; gap: 4px; background: #111114; border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+  .seg { flex: 1; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: #9a9aa3; }
+  .seg svg { width: 15px; height: 15px; }
+  .seg.on-o { background: var(--o); color: #fff; }
+  .sw-hint { font-size: 11px; color: var(--dim2); padding: 7px 6px 0; display: flex; justify-content: space-between; }
+  .sw-hint kbd { font-family: inherit; font-size: 10.5px; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; color: var(--dim); }
+  .col-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+  .col-item { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-radius: 10px; }
+  .col-thumb { width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid; place-items: center; }
+  .col-item .t { display: flex; flex-direction: column; min-width: 0; }
+  .col-item .t b { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .col-item .t span { font-size: 10.5px; color: var(--dim); }
+  .side-spacer { flex: 1; }
+  .profile { display: flex; align-items: center; gap: 10px; padding: 6px 8px 0; position: relative; }
+  .avatar { width: 38px; height: 38px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #fff; }
+  .profile .t { display: flex; flex-direction: column; min-width: 0; }
+  .profile .t b { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+  .sc-tag { display: inline-block; margin-top: 3px; font-size: 9.5px; font-weight: 700; color: var(--o); background: rgba(255,85,0,.14); padding: 2px 8px; border-radius: 999px; width: fit-content; }
+  .profile .more { margin-left: auto; color: var(--dim2); font-size: 16px; letter-spacing: 1px; }
+  .acct-pop { position: absolute; left: 14px; right: 14px; bottom: 56px; background: #16161a; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 8px; box-shadow: 0 18px 40px rgba(0,0,0,.5); z-index: 9; }
+  .acct-pop .row { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; font-size: 12.5px; color: #d7d7dd; }
+  .acct-pop .row svg { width: 16px; height: 16px; color: var(--dim); }
+  .acct-pop .row.danger { color: #ff8d7a; }
+  .acct-pop .hr { height: 1px; background: var(--line); margin: 4px 6px; }
+  .acct-pop .who { padding: 8px 8px 6px; }
+  .acct-pop .who b { display: block; font-size: 13px; }
+  .acct-pop .who span { font-size: 11px; color: var(--dim); }
+
+  /* content shells */
+  .content { position: absolute; inset: 0; overflow: hidden; }
+  .pad { padding: 22px 34px 0 32px; }
+  .sc-home { background: radial-gradient(720px 420px at 82% 8%, rgba(255,85,0,.28), transparent 62%), radial-gradient(560px 360px at 55% 0%, rgba(255,0,128,.14), transparent 65%), #0b0b0d; }
+  .sc-home .inner { padding: 64px 40px 0 38px; }
+  .search-pill { height: 52px; border-radius: 26px; background: #1a1a1e; border: 1px solid rgba(255,255,255,.09); display: flex; align-items: center; gap: 12px; padding: 0 18px; }
+  .search-pill svg { width: 20px; height: 20px; color: var(--dim); flex: none; }
+  .search-pill .ph { font-size: 15px; color: #9b9ba3; font-weight: 500; flex: 1; }
+  .search-pill .q { font-size: 15px; font-weight: 600; color: var(--text); flex: 1; }
+  .search-pill .q i { display: inline-block; width: 2px; height: 18px; background: var(--o); vertical-align: middle; margin-left: 2px; }
+  .search-pill .kbd { font-size: 11px; color: var(--dim2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
+  .chips { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .chip { font-size: 12.5px; font-weight: 600; color: #cfcfd6; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.07); padding: 7px 14px; border-radius: 999px; }
+  .chip.first { background: rgba(255,85,0,.18); border-color: rgba(255,85,0,.45); color: #ffb188; }
+  .sc-home h2 { font-size: 27px; font-weight: 800; letter-spacing: -.4px; margin: 32px 0 15px; }
+  .genre-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; }
+  .genre { height: 138px; border-radius: 18px; padding: 14px 16px; position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  .genre b { font-size: 17px; font-weight: 800; text-shadow: 0 2px 10px rgba(0,0,0,.35); }
+  .genre span { font-size: 11.5px; opacity: .82; font-weight: 600; }
+  .genre::after { content: ""; position: absolute; right: -20px; top: -20px; width: 110px; height: 110px; border-radius: 50%; background: rgba(255,255,255,.16); }
+  .g1 { background: linear-gradient(135deg,#ff8a00,#ff3d00); } .g2 { background: linear-gradient(135deg,#7c3aed,#db2777); }
+  .g3 { background: linear-gradient(135deg,#0ea5e9,#2563eb); } .g4 { background: linear-gradient(135deg,#10b981,#0d9488); }
+  .g5 { background: linear-gradient(135deg,#f43f5e,#be123c); } .g6 { background: linear-gradient(135deg,#f59e0b,#b45309); }
+  .g7 { background: linear-gradient(135deg,#6366f1,#312e81); } .g8 { background: linear-gradient(135deg,#ec4899,#9d174d); }
+  .g9 { background: linear-gradient(135deg,#14b8a6,#134e4a); } .g10 { background: linear-gradient(135deg,#64748b,#1e293b); }
+  .home-foot { display: flex; gap: 10px; margin-top: 20px; align-items: center; color: var(--dim); font-size: 12.5px; }
+  .home-foot b { color: #ffb188; font-weight: 600; }
+
+  .tabs { display: flex; gap: 8px; margin-top: 16px; }
+  .tab { height: 34px; padding: 0 16px; border-radius: 17px; display: flex; align-items: center; font-size: 13px; font-weight: 700; color: #a7a7b0; }
+  .tab.on { background: rgba(255,85,0,.18); color: #ffb188; box-shadow: inset 0 0 0 1px rgba(255,85,0,.45); }
+  .res-head { display: flex; align-items: baseline; gap: 10px; margin: 20px 0 10px; }
+  .res-head h2 { font-size: 22px; font-weight: 800; }
+  .res-head span { font-size: 12.5px; color: var(--dim); }
+  .res-head a { margin-left: auto; font-size: 12px; color: #ffb188; font-weight: 600; }
+
+  .grid-tracks { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; row-gap: 2px; }
+  .trow { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 10px; border-radius: 12px; }
+  .trow.playing { background: rgba(255,255,255,.06); }
+  .trow .cv { width: 40px; height: 40px; border-radius: 9px; flex: none; position: relative; }
+  .trow .cv .ov { position: absolute; inset: 0; border-radius: 9px; background: rgba(0,0,0,.45); display: grid; place-items: center; color: #fff; }
+  .trow .cv .ov svg { width: 14px; height: 14px; }
+  .trow .tx { flex: 1; min-width: 0; }
+  .trow .tx b { display: block; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .trow.playing .tx b { color: #ff9d6b; }
+  .trow .tx span { font-size: 11.5px; color: var(--dim); }
+  .trow .plays { font-size: 11px; color: var(--dim2); display: flex; align-items: center; gap: 4px; }
+  .trow .plays svg { width: 12px; height: 12px; }
+  .trow .dur { font-size: 11.5px; color: var(--dim); }
+  .trow .hrt { width: 16px; height: 16px; color: #74747c; flex: none; }
+  .trow .hrt.on { color: var(--o); }
+
+  /* playlists grid */
+  .pl-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .pl-card .cover { height: 158px; border-radius: 16px; position: relative; overflow: hidden; }
+  .pl-card .cover .pbtn { position: absolute; right: 10px; bottom: 10px; width: 38px; height: 38px; border-radius: 50%; background: var(--o); display: grid; place-items: center; color: #fff; box-shadow: 0 6px 16px rgba(0,0,0,.4); }
+  .pl-card .cover .pbtn svg { width: 15px; height: 15px; }
+  .pl-card .badge-n { position: absolute; left: 10px; top: 10px; font-size: 10px; font-weight: 700; background: rgba(0,0,0,.45); padding: 3px 8px; border-radius: 999px; color: #fff; }
+  .pl-card b { display: block; font-size: 13.5px; font-weight: 700; margin-top: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pl-card span { font-size: 11.5px; color: var(--dim); }
+
+  /* artists grid */
+  .art-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .art-card { text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px 10px 13px; }
+  .art-card .av { width: 104px; height: 104px; border-radius: 50%; margin: 0 auto 10px; display: grid; place-items: center; font-size: 24px; font-weight: 800; color: rgba(255,255,255,.85); }
+  .art-card b { display: block; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .art-card span { font-size: 11px; color: var(--dim); }
+  .art-card .follow { margin-top: 9px; height: 28px; border-radius: 14px; display: inline-flex; align-items: center; gap: 5px; padding: 0 12px; font-size: 11.5px; font-weight: 700; color: #ffb188; background: rgba(255,85,0,.14); border: 1px solid rgba(255,85,0,.35); }
+  .art-card .follow svg { width: 12px; height: 12px; }
+
+  /* artist page */
+  .hero { height: 148px; border-radius: 20px; background: linear-gradient(120deg,#ff5500 0%,#ff2d78 45%,#6d28d9 100%); position: relative; overflow: hidden; }
+  .hero::after { content: ""; position: absolute; right: -40px; top: -70px; width: 260px; height: 260px; border-radius: 50%; background: rgba(255,255,255,.14); }
+  .hero .grain { position: absolute; inset: 0; background: radial-gradient(300px 180px at 20% 90%, rgba(0,0,0,.28), transparent 70%); }
+  .artist-head { display: flex; align-items: flex-end; gap: 20px; margin-top: -44px; padding: 0 22px; position: relative; z-index: 2; }
+  .artist-head .av { width: 112px; height: 112px; border-radius: 50%; border: 4px solid #0b0b0d; background: linear-gradient(135deg,#ff8a00,#c026d3); display: grid; place-items: center; font-size: 28px; font-weight: 800; color: #fff; flex: none; }
+  .artist-head .info { padding-bottom: 4px; min-width: 0; flex: 1; }
+  .artist-head .info .nm { display: flex; align-items: center; gap: 8px; font-size: 27px; font-weight: 800; letter-spacing: -.4px; }
+  .artist-head .info .nm svg { width: 20px; height: 20px; color: var(--o); }
+  .artist-head .info .st { font-size: 12.5px; color: var(--dim); margin-top: 4px; }
+  .artist-actions { display: flex; gap: 10px; align-items: center; margin-left: auto; padding-bottom: 6px; }
+  .btn-o { height: 40px; padding: 0 20px; border-radius: 20px; background: var(--o); color: #fff; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; }
+  .btn-o svg { width: 14px; height: 14px; }
+  .btn-ghost { height: 40px; padding: 0 16px; border-radius: 20px; border: 1px solid rgba(255,255,255,.18); color: #e4e4e8; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; }
+  .btn-ghost svg { width: 15px; height: 15px; }
+  .btn-ghost.on { border-color: rgba(255,85,0,.55); color: #ffb188; background: rgba(255,85,0,.12); }
+  .icon-btn { width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,.14); display: grid; place-items: center; color: #cfcfd6; }
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  /* playlist page */
+  .pl-head { display: flex; gap: 24px; align-items: flex-end; }
+  .pl-head .bigcover { width: 168px; height: 168px; border-radius: 20px; flex: none; background: linear-gradient(135deg,#ff8a00,#ff2d78 55%,#7c3aed); position: relative; overflow: hidden; }
+  .pl-head .bigcover::after { content: ""; position: absolute; right: -30px; top: -30px; width: 160px; height: 160px; border-radius: 50%; background: rgba(255,255,255,.16); }
+  .pl-head .bigcover .cloud { position: absolute; left: 18px; bottom: 16px; color: rgba(255,255,255,.92); }
+  .pl-head .meta { flex: 1; min-width: 0; padding-bottom: 2px; }
+  .pl-head .kind { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #ffb188; }
+  .pl-head .meta h2 { font-size: 30px; font-weight: 800; letter-spacing: -.5px; margin: 6px 0 8px; }
+  .pl-head .meta .sub { font-size: 12.5px; color: var(--dim); }
+  .pl-head .meta .sub b { color: #e4e4e8; font-weight: 600; }
+  .pl-head .actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+
+  /* likes / history */
+  .likes-head { display: flex; gap: 24px; align-items: flex-end; }
+  .likes-head .tile { width: 150px; height: 150px; border-radius: 22px; background: linear-gradient(135deg,#ff8a00,#ff5500 55%,#c026d3); display: grid; place-items: center; flex: none; position: relative; overflow: hidden; }
+  .likes-head .tile::after { content: ""; position: absolute; right: -24px; top: -24px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,255,255,.15); }
+  .likes-head .tile svg { width: 60px; height: 60px; color: #fff; }
+  .likes-head .meta { flex: 1; min-width: 0; }
+  .likes-head .meta h2 { font-size: 30px; font-weight: 800; letter-spacing: -.5px; margin-bottom: 6px; }
+  .likes-head .meta .sub { font-size: 12.5px; color: var(--dim); }
+  .likes-head .meta .actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+
+  .hist-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 6px; }
+  .hist-head h2 { font-size: 28px; font-weight: 800; letter-spacing: -.4px; }
+  .hist-head p { font-size: 12.5px; color: var(--dim); margin-top: 5px; }
+  .hist-clear { font-size: 12px; font-weight: 700; color: var(--dim); border: 1px solid var(--line); border-radius: 16px; padding: 7px 14px; }
+  .day-label { font-size: 12px; font-weight: 700; color: var(--dim); margin: 14px 4px 4px; display: flex; align-items: center; gap: 8px; }
+  .day-label em { font-style: normal; font-size: 11px; font-weight: 500; color: var(--dim2); }
+
+  /* login page */
+  .login-wrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(620px 380px at 50% 30%, rgba(255,85,0,.2), transparent 70%), #0b0b0d; padding-bottom: 60px; }
+  .login-card { width: 640px; background: rgba(22,22,26,.92); border: 1px solid rgba(255,255,255,.1); border-radius: 24px; padding: 30px 34px 26px; text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+  .login-card .cloud { margin: 0 auto 10px; width: 62px; height: 50px; }
+  .login-card h2 { font-size: 24px; font-weight: 800; letter-spacing: -.3px; }
+  .login-card p { font-size: 13px; color: #b9b9c2; line-height: 1.5; margin: 10px auto 0; max-width: 500px; }
+  .login-card .btn-o { height: 46px; padding: 0 28px; border-radius: 23px; font-size: 14px; margin-top: 18px; }
+  .login-steps { display: flex; gap: 10px; margin-top: 18px; }
+  .login-step { flex: 1; background: #111114; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; text-align: left; font-size: 11.5px; color: #c9c9d1; line-height: 1.4; }
+  .login-step b { display: block; font-size: 10px; font-weight: 800; color: var(--o); letter-spacing: .08em; margin-bottom: 3px; }
+  .login-status { margin-top: 16px; display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 12.5px; color: #ffb188; }
+  .login-status .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,85,0,.3); border-top-color: var(--o); }
+  .login-alt { margin-top: 12px; font-size: 12px; color: var(--dim2); }
+  .login-alt u { color: #cfcfd6; text-decoration: none; border-bottom: 1px dashed #6a6a72; }
+  .login-side { margin-top: 14px; display: flex; gap: 8px; justify-content: center; font-size: 11px; color: var(--dim); }
+  .login-side span { background: rgba(255,255,255,.05); border: 1px solid var(--line); padding: 4px 10px; border-radius: 999px; }
+
+  /* player */
+  .player { position: absolute; left: 14px; right: 14px; bottom: 12px; height: 78px; border-radius: 20px; background: rgba(20,20,23,.94); border: 1px solid rgba(255,255,255,.08); display: flex; align-items: center; padding: 0 18px; gap: 16px; z-index: 6; }
+  .player .cover { width: 52px; height: 52px; border-radius: 10px; flex: none; }
+  .player .meta { width: 200px; min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .player .meta .tx { min-width: 0; }
+  .player .meta b { display: block; font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .player .meta span { font-size: 11.5px; color: var(--dim); }
+  .player .heart { color: var(--o); width: 18px; height: 18px; margin-left: 4px; flex: none; }
+  .player .controls { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .player .btns { display: flex; align-items: center; gap: 20px; color: #d7d7dd; }
+  .player .btns svg { width: 18px; height: 18px; }
+  .playbtn { width: 42px; height: 42px; border-radius: 50%; background: var(--o); display: grid; place-items: center; color: #fff; }
+  .playbtn svg { width: 18px; height: 18px; }
+  .progress { width: 440px; display: flex; align-items: center; gap: 10px; font-size: 10.5px; color: var(--dim); }
+  .bar { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); position: relative; overflow: hidden; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--o); }
+  .bar.load i { background: repeating-linear-gradient(90deg,#ff5500 0 12px,#ff8a3d 12px 24px); }
+  .player .right { display: flex; align-items: center; gap: 16px; color: #a7a7b0; }
+  .player .right svg { width: 18px; height: 18px; }
+  .off { opacity: .28; }
+  .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.35); border-top-color: #fff; }
+
+  /* states panel */
+  .states { width: 2028px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .state-card { background: #0d0d10; border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .state-card .lbl { font-size: 10.5px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--dim2); }
+  .toast { display: flex; align-items: center; gap: 10px; background: #1c1c21; border: 1px solid rgba(255,255,255,.1); border-radius: 12px; padding: 10px 12px; font-size: 12px; color: #e4e4e8; }
+  .toast .ic { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; background: rgba(255,85,0,.18); color: var(--o); font-weight: 800; font-size: 13px; }
+  .toast small { display: block; color: var(--dim); font-size: 10.5px; margin-top: 2px; }
+  .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; color: var(--dim); font-size: 12px; padding: 6px; }
+  .empty .big { width: 42px; height: 42px; border-radius: 50%; background: rgba(255,85,0,.14); display: grid; place-items: center; color: var(--o); }
+  .empty .big svg { width: 20px; height: 20px; }
+  .empty b { color: #e4e4e8; font-size: 13px; }
+  .empty .mini-btn { margin-top: 4px; font-size: 11px; font-weight: 700; color: #ffb188; border: 1px solid rgba(255,85,0,.35); border-radius: 12px; padding: 5px 12px; }
+  .mini-player { border-radius: 16px; border: 1px solid var(--line); background: #141418; padding: 10px 12px; display: flex; align-items: center; gap: 10px; }
+  .mini-player .cv { width: 36px; height: 36px; border-radius: 8px; flex: none; }
+  .mini-player .tx { flex: 1; min-width: 0; font-size: 11.5px; }
+  .mini-player .tx b { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-player .tx span { color: #ffb188; }
+  .mini-player .bar { width: 120px; flex: none; }
+  .mini-player .playbtn { width: 32px; height: 32px; }
+  .mini-player .playbtn svg { width: 14px; height: 14px; }
+  .acct-demo { position: relative; padding: 12px; }
+  .acct-demo .acct-pop { position: static; width: 230px; margin-left: 6px; }
+  .notes { width: 1000px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; }
+  .notes h3 { font-size: 14px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin-bottom: 12px; }
+  .notes ul { list-style: none; display: flex; flex-direction: column; gap: 9px; }
+  .notes li { font-size: 13.5px; line-height: 1.45; color: #cfcfd6; padding-left: 18px; position: relative; }
+  .notes li::before { content: ""; position: absolute; left: 0; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--o); }
+  .notes li b { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="sheet-head">
+  <div>
+    <h1>SoundCloud — <span>все страницы режима</span></h1>
+    <p>Яндекс Музыка Rust · утверждённая навигация и плеер, акцент #FF5500, аккаунт SoundCloud подключён · листай вниз: Главная, Поиск (4 вкладки), Исполнитель, Плейлист, Мне нравится, История, Вход, Состояния</p>
+  </div>
+  <div class="badge">Дизайн всех страниц · макет</div>
+</div>
+<div class="grid" id="grid"></div>
+
+<script>
+const I = {
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>',
+  heartFill: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 20s-7-4.5-7-10a4 4 0 017-2.5A4 4 0 0119 10c0 5.5-7 10-7 10z"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l11 7-11 7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14l-11-7z"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
+  repeat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"/></svg>',
+  queue: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
+  volume: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10v4h4l5 4V6l-5 4zM17 9a4 4 0 010 6"/></svg>',
+  eq: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M8 12h8M11 18h2"/></svg>',
+  cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18h11a4 4 0 000-8 6 6 0 00-11.5 2A3.5 3.5 0 006 18z"/></svg>',
+  cloudFill: '<svg viewBox="0 0 36 30"><path d="M0 18 3 18 3 11 6 11 6 20 9 20 9 8 12 8 12 21 29 21a6 6 0 001.5-11.8A9 9 0 0012.5 6 7 7 0 000 15z" fill="currentColor"/></svg>',
+  star: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,1 14.6,8.6 22,8.4 16,13.2 18.4,21 12,16.4 5.6,21 8,13.2 2,8.4 9.4,8.6"/></svg>',
+  verified: '<svg viewBox="0 24 0 0 24 24" fill="currentColor"><path d="M12 2l2.4 2.1 3.1-.4 1.2 2.9 2.8 1.5-.6 3.1L22 14l-1.6 2.7.6 3.1-2.8 1.5-1.2 2.9-3.1-.4L12 22l-2.4-2.1-3.1.4-1.2-2.9-2.8-1.5.6-3.1L2 14l1.6-2.7-.6-3.1 2.8-1.5 1.2-2.9 3.1.4z"/><path d="M8.5 12.2l2.3 2.3 4.7-4.9" fill="none" stroke="#0b0b0d" stroke-width="2"/></svg>',
+  playcount: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 15v3h3l8 3V6L8 9H5z"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg>',
+  out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg>',
+  user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L20 8l-4-4L4 16z"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12l5 5 9-10"/></svg>',
+  note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+};
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+
+function sidebar(active){
+  const item = (id, icon, label, extra='') => '<div class="nav-item'+(active===id?' active':'')+'">'+I[icon]+esc(label)+extra+'</div>';
+  return '<div class="side">'
+    + '<div class="logo"><span style="width:34px;height:28px;color:#ff5500;display:inline-block">'+I.cloudFill+'</span><div class="word">Sound<em>Cloud</em></div></div>'
+    + '<div class="nav">'+item('search','search','Поиск','<span class="kbd">Ctrl+K</span>')+item('home','home','Главная')+item('likes','heart','Мне нравится')+item('history','clock','История')+'</div>'
+    + '<div class="side-div"></div>'
+    + '<div class="sec-label">Сервис</div>'
+    + '<div class="switcher"><div class="seg">'+I.star+'Яндекс</div><div class="seg on-o">'+I.cloud+'SoundCloud</div></div>'
+    + '<div class="sw-hint"><span>Переключить режим</span><kbd>Ctrl+Shift+S</kbd></div>'
+    + '<div class="side-div"></div>'
+    + '<div class="sec-label">Коллекция</div>'
+    + '<div class="col-list">'
+    + '<div class="col-item"><div class="col-thumb" style="background:linear-gradient(135deg,#ff5500,#ff8a00)">'+I.heartFill.replace('<svg','<svg width="16" height="16"')+'</div><div class="t"><b>Мне нравится</b><span>128 треков</span></div></div>'
+    + '<div class="col-item"><div class="col-thumb" style="background:linear-gradient(135deg,#3b82f6,#8b5cf6)">'+I.clock.replace('<svg','<svg width="16" height="16"')+'</div><div class="t"><b>Недавно играли</b><span>История</span></div></div>'
+    + '</div>'
+    + '<div class="side-spacer"></div>'
+    + '<div class="profile"><div class="avatar" style="background:linear-gradient(135deg,#ff8a00,#c026d3)">ДД</div><div class="t"><b>Денис Дыркин</b><span class="sc-tag">SoundCloud</span></div><span class="more">···</span></div>'
+    + '</div>';
+}
+
+function player(o){
+  o = Object.assign({grad:'linear-gradient(135deg,#f59e0b,#ef4444)', title:'Nếu Ngày Ấy (Lofi)', artist:'Soobin Hoàng Sơn', prog:38, left:'1:12', right:'4:50', liked:true, loading:0}, o||{});
+  const bar = o.loading
+    ? '<div class="progress"><span>'+o.loading+'%</span><div class="bar load"><i style="width:'+o.loading+'%"></i></div><span>Загрузка трека…</span></div>'
+    : '<div class="progress"><span>'+o.left+'</span><div class="bar"><i style="width:'+o.prog+'%"></i></div><span>'+o.right+'</span></div>';
+  const center = o.loading
+    ? '<div class="playbtn"><div class="spinner"></div></div>'
+    : '<div class="playbtn">'+I.pause+'</div>';
+  return '<div class="player">'
+    + '<div class="cover" style="background:'+o.grad+'"></div>'
+    + '<div class="meta"><div class="tx"><b>'+esc(o.title)+'</b><span>'+esc(o.artist)+'</span></div>'+(o.liked?'<span class="heart">'+I.heartFill+'</span>':'')+'</div>'
+    + '<div class="controls"><div class="btns">'+I.shuffle+I.prev+center+I.next+I.repeat+'</div>'+bar+'</div>'
+    + '<div class="right">'+I.queue+I.volume+'<span class="off">'+I.eq+'</span></div>'
+    + '</div>';
+}
+
+function win(cap, active, content, pl){
+  return '<div class="cell"><div class="cap">'+cap+'</div><div class="frame"><div class="win">'+sidebar(active)
+    + '<div class="main"><div class="titlebar"><span>—</span><span>□</span><span>×</span></div>'+content+player(pl)+'</div></div></div></div>';
+}
+
+function searchBar(q, ph){
+  if(q===null || q===undefined){
+    return '<div class="search-pill">'+I.search+'<div class="ph">'+esc(ph||'Исполнитель, трек или жанр — ищем прямо в SoundCloud')+'</div><div class="kbd">Ctrl+K</div></div>';
+  }
+  return '<div class="search-pill">'+I.search+'<div class="q">'+esc(q)+'<i></i></div>'+I.x+'</div>';
+}
+function tabs(active){
+  return '<div class="tabs">'+['Треки','Плейлисты','Исполнители','Всё'].map(t=>'<div class="tab'+(t===active?' on':'')+'">'+t+'</div>').join('')+'</div>';
+}
+
+const TRACKS = [
+  {t:'Nếu Ngày Ấy (Lofi) — Soobin Hoàng Sơn', a:'Thanh Định', d:'4:50', g:'linear-gradient(135deg,#f59e0b,#ef4444)', liked:true, playing:true},
+  {t:'Đóa Tường Vi Vẫn Nở (Lofi Remake)', a:'nguuyenanh', d:'4:29', g:'linear-gradient(135deg,#0ea5e9,#1e3a8a)'},
+  {t:'Giá Như Anh Là Em | Lofi | - Lệ Quyên', a:'Olise', d:'3:36', g:'linear-gradient(135deg,#f59e0b,#ef4444)'},
+  {t:'Trò Đùa (Lofi Ver.) - Quang Đăng Trần', a:'Zeeplee Official', d:'4:18', g:'linear-gradient(135deg,#10b981,#065f46)'},
+  {t:'Đâu Hào Món Lofi', a:'Đây Bình', d:'4:04', g:'linear-gradient(135deg,#6366f1,#1e1b4b)'},
+  {t:'bông hoa đẹp nhất // Quan AP | Lofi ver.', a:'4KAI', d:'5:22', g:'linear-gradient(135deg,#ec4899,#831843)'},
+  {t:'Night Drive Lofi Session', a:'mellowtape', d:'2:58', g:'linear-gradient(135deg,#f97316,#7c2d12)'},
+  {t:'rainy window (lofi hip hop)', a:'sleepybeats', d:'3:12', g:'linear-gradient(135deg,#14b8a6,#134e4a)'},
+];
+function trow(x, plays){
+  return '<div class="trow'+(x.playing?' playing':'')+'"><div class="cv" style="background:'+x.g+'">'+(x.playing?'<div class="ov">'+I.pause+'</div>':'')+'</div>'
+    + '<div class="tx"><b>'+esc(x.t)+'</b><span>'+esc(x.a)+'</span></div>'
+    + (plays?'<div class="plays">'+I.playcount+plays+'</div>':'')
+    + '<span class="hrt'+(x.liked?' on':'')+'">'+(x.liked?I.heartFill:I.heart)+'</span><div class="dur">'+x.d+'</div></div>';
+}
+function trackGrid(list, plays){
+  return '<div class="grid-tracks">'+list.map(x=>trow(x,plays)).join('')+'</div>';
+}
+
+/* 1. HOME */
+const home = '<div class="content sc-home"><div class="inner">'
+  + searchBar(null)
+  + '<div class="chips"><div class="chip first">Lo-Fi</div><div class="chip">Phonk</div><div class="chip">House</div><div class="chip">Hip-Hop</div><div class="chip">Electronic</div><div class="chip">Chill</div><div class="chip">Ambient</div><div class="chip">Jazz</div><div class="chip">Rock</div></div>'
+  + '<h2>Жанры и настроения</h2>'
+  + '<div class="genre-grid">'
+  + '<div class="genre g1"><b>Lo-Fi</b><span>спокойный фон</span></div>'
+  + '<div class="genre g2"><b>Phonk</b><span>ночные биты</span></div>'
+  + '<div class="genre g3"><b>House</b><span>танцпол</span></div>'
+  + '<div class="genre g4"><b>Chill</b><span>расслабиться</span></div>'
+  + '<div class="genre g5"><b>Hip-Hop</b><span>рэп и биты</span></div>'
+  + '<div class="genre g6"><b>Electronic</b><span>электроника</span></div>'
+  + '<div class="genre g7"><b>Ambient</b><span>фон и сон</span></div>'
+  + '<div class="genre g8"><b>Jazz</b><span>джаз и соул</span></div>'
+  + '</div>'
+  + '<div class="home-foot">Клик по жанру открывает выдачу SoundCloud · <b>всё без VPN</b></div>'
+  + '</div></div>';
+
+/* 2. SEARCH TRACKS */
+const searchTracks = '<div class="content"><div class="pad">'
+  + searchBar('lofi')
+  + tabs('Треки')
+  + '<div class="res-head"><h2>Треки</h2><span>50 результатов</span></div>'
+  + trackGrid(TRACKS, null)
+  + '</div></div>';
+
+/* 3. SEARCH PLAYLISTS */
+const PLS = [
+  {b:'Lofi Chill Beats', s:'Chillhop Music · 24 трека', g:'linear-gradient(135deg,#ff8a00,#ff2d78 60%,#7c3aed)', n:'24'},
+  {b:'lofi hip hop radio 📚 - beats to relax/study to', s:'Lofi Girl · 180 треков', g:'linear-gradient(135deg,#0ea5e9,#312e81)', n:'180'},
+  {b:'Vietnamese Lofi Nights', s:'Thanh Định · 16 треков', g:'linear-gradient(135deg,#f59e0b,#b91c1c)', n:'16'},
+  {b:'Rainy Day Study', s:'sleepybeats · 32 трека', g:'linear-gradient(135deg,#14b8a6,#134e4a)', n:'32'},
+  {b:'Midnight Phonk Drive', s:'mellowtape · 22 трека', g:'linear-gradient(135deg,#7c3aed,#db2777)', n:'22'},
+  {b:'Jazz & Coffee', s:'Blue Note Vibes · 40 треков', g:'linear-gradient(135deg,#f59e0b,#7c2d12)', n:'40'},
+  {b:'Ambient Sleep', s:'calm.fm · 12 треков', g:'linear-gradient(135deg,#6366f1,#1e1b4b)', n:'12'},
+  {b:'Deep House Mix 2026', s:'Night Session · 28 треков', g:'linear-gradient(135deg,#10b981,#065f46)', n:'28'},
+];
+function plCard(p, mini){
+  return '<div class="pl-card"><div class="cover'+(mini?' mini':'')+'" style="background:'+p.g+'"><div class="badge-n">'+p.n+' треков</div><div class="pbtn">'+I.play+'</div></div><b>'+esc(p.b)+'</b><span>'+esc(p.s)+'</span></div>';
+}
+const searchPlaylists = '<div class="content"><div class="pad">'
+  + searchBar('lofi')
+  + tabs('Плейлисты')
+  + '<div class="res-head"><h2>Плейлисты</h2><span>50 результатов</span></div>'
+  + '<div class="pl-grid">'+PLS.map(p=>plCard(p)).join('')+'</div>'
+  + '</div></div>';
+
+/* 4. SEARCH ARTISTS */
+const ARTISTS = [
+  {n:'Lofi Girl', s:'1.2M подписчиков', g:'linear-gradient(135deg,#ff5500,#c026d3)', i:'LG', on:true},
+  {n:'Chillhop Music', s:'840K подписчиков', g:'linear-gradient(135deg,#0ea5e9,#312e81)', i:'CM'},
+  {n:'mellowtape', s:'12K подписчиков', g:'linear-gradient(135deg,#10b981,#064e3b)', i:'mt'},
+  {n:'sleepybeats', s:'38K подписчиков', g:'linear-gradient(135deg,#f59e0b,#7c2d12)', i:'sb'},
+  {n:'Thanh Định', s:'96K подписчиков', g:'linear-gradient(135deg,#ec4899,#831843)', i:'TĐ'},
+  {n:'4KAI', s:'21K подписчиков', g:'linear-gradient(135deg,#6366f1,#1e1b4b)', i:'4K'},
+  {n:'Chillhop Radio', s:'310K подписчиков', g:'linear-gradient(135deg,#14b8a6,#134e4a)', i:'CR'},
+  {n:'Blue Note Vibes', s:'54K подписчиков', g:'linear-gradient(135deg,#f43f5e,#be123c)', i:'BN'},
+];
+function artCard(a){
+  return '<div class="art-card"><div class="av" style="background:'+a.g+'">'+a.i+'</div><b>'+esc(a.n)+'</b><span>'+esc(a.s)+'</span><div class="follow">'+(a.on?I.check+'Вы подписаны':I.plus+'Подписаться')+'</div></div>';
+}
+const searchArtists = '<div class="content"><div class="pad">'
+  + searchBar('lofi')
+  + tabs('Исполнители')
+  + '<div class="res-head"><h2>Исполнители</h2><span>по запросу «lofi»</span></div>'
+  + '<div class="art-grid">'+ARTISTS.map(a=>artCard(a)).join('')+'</div>'
+  + '</div></div>';
+
+/* 5. SEARCH ALL */
+const searchAll = '<div class="content"><div class="pad">'
+  + searchBar('lofi')
+  + tabs('Всё')
+  + '<div class="res-head"><h2>Треки</h2><span>50 результатов</span><a>Все треки →</a></div>'
+  + trackGrid(TRACKS.slice(0,4), null)
+  + '<div class="res-head" style="margin-top:10px"><h2>Исполнители</h2><a>Все →</a></div>'
+  + '<div style="display:flex;gap:18px">'
+  + ARTISTS.slice(0,5).map(a=>'<div style="width:120px;text-align:center"><div style="width:66px;height:66px;border-radius:50%;margin:0 auto 6px;background:'+a.g+';display:grid;place-items:center;font-size:14px;font-weight:800">'+a.i+'</div><b style="display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(a.n)+'</b><span style="font-size:10px;color:var(--dim)">'+esc(a.s.replace(' подписчиков',''))+'</span></div>').join('')
+  + '</div>'
+  + '<div class="res-head" style="margin-top:10px"><h2>Плейлисты</h2><a>Все →</a></div>'
+  + '<div style="display:flex;gap:16px">'
+  + PLS.slice(0,4).map(p=>'<div style="width:150px"><div style="height:74px;border-radius:12px;background:'+p.g+'"></div><b style="display:block;font-size:11.5px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(p.b)+'</b><span style="font-size:10px;color:var(--dim)">'+esc(p.s)+'</span></div>').join('')
+  + '</div>'
+  + '</div></div>';
+
+/* 6. ARTIST PAGE */
+const ART_TRACKS = [
+  {t:'Blue Hour', a:'Chillhop Music', d:'3:24', g:'linear-gradient(135deg,#0ea5e9,#312e81)', playing:true, liked:true},
+  {t:'Rooftop Rain', a:'Chillhop Music', d:'4:02', g:'linear-gradient(135deg,#ff8a00,#ff3d00)'},
+  {t:'Sunday Coffee', a:'Chillhop Music', d:'2:51', g:'linear-gradient(135deg,#10b981,#065f46)'},
+  {t:'Late Night Sketch', a:'Chillhop Music', d:'3:47', g:'linear-gradient(135deg,#7c3aed,#db2777)'},
+  {t:'Paper Planes', a:'Chillhop Music', d:'3:05', g:'linear-gradient(135deg,#f59e0b,#b45309)'},
+  {t:'Warm Static', a:'Chillhop Music', d:'4:16', g:'linear-gradient(135deg,#ec4899,#9d174d)'},
+];
+const artistPage = '<div class="content"><div class="pad" style="padding-top:36px">'
+  + '<div class="hero"><div class="grain"></div></div>'
+  + '<div class="artist-head">'
+  + '<div class="av">CM</div>'
+  + '<div class="info"><div class="nm">Chillhop Music <span style="width:20px;height:20px;display:inline-block;color:var(--o)">'+I.verified+'</span></div><div class="st">840K подписчиков · 1 240 треков · 86 плейлистов</div></div>'
+  + '<div class="artist-actions"><div class="btn-o">'+I.play+'Слушать</div><div class="btn-ghost on">'+I.check+'Подписан</div><div class="icon-btn">'+I.heart+'</div></div>'
+  + '</div>'
+  + '<div class="tabs" style="margin-top:16px"><div class="tab on">Треки</div><div class="tab">Плейлисты</div><div class="tab">Репосты</div></div>'
+  + '<div class="res-head" style="margin-top:12px"><h2>Треки</h2><span>популярные</span></div>'
+  + trackGrid(ART_TRACKS, null)
+  + '</div></div>';
+
+/* 7. PLAYLIST PAGE */
+const PL_TRACKS = [
+  {t:'Nếu Ngày Ấy (Lofi) — Soobin Hoàng Sơn', a:'Thanh Định', d:'4:50', g:'linear-gradient(135deg,#f59e0b,#ef4444)', playing:true, liked:true},
+  {t:'Đóa Tường Vi Vẫn Nở (Lofi Remake)', a:'nguuyenanh', d:'4:29', g:'linear-gradient(135deg,#0ea5e9,#1e3a8a)'},
+  {t:'Giá Như Anh Là Em | Lofi | - Lệ Quyên', a:'Olise', d:'3:36', g:'linear-gradient(135deg,#f59e0b,#ef4444)'},
+  {t:'Trò Đùa (Lofi Ver.) - Quang Đăng Trần', a:'Zeeplee Official', d:'4:18', g:'linear-gradient(135deg,#10b981,#065f46)'},
+  {t:'Đâu Hào Món Lofi', a:'Đây Bình', d:'4:04', g:'linear-gradient(135deg,#6366f1,#1e1b4b)'},
+  {t:'bông hoa đẹp nhất // Quan AP | Lofi ver.', a:'4KAI', d:'5:22', g:'linear-gradient(135deg,#ec4899,#831843)'},
+  {t:'Night Drive Lofi Session', a:'mellowtape', d:'2:58', g:'linear-gradient(135deg,#f97316,#7c2d12)'},
+  {t:'rainy window (lofi hip hop)', a:'sleepybeats', d:'3:12', g:'linear-gradient(135deg,#14b8a6,#134e4a)'},
+];
+const playlistPage = '<div class="content"><div class="pad" style="padding-top:34px">'
+  + '<div class="pl-head">'
+  + '<div class="bigcover"><span class="cloud" style="width:52px;height:42px;display:block">'+I.cloudFill+'</span></div>'
+  + '<div class="meta"><div class="kind">Плейлист</div><h2>Lofi Chill Beats</h2>'
+  + '<div class="sub"><b>Chillhop Music</b> · 24 трека · 1 ч 32 мин</div>'
+  + '<div class="actions"><div class="btn-o">'+I.play+'Слушать</div><div class="btn-ghost">'+I.shuffle+'Перемешать</div><div class="icon-btn" style="color:var(--o)">'+I.heartFill+'</div><div class="icon-btn">'+I.plus+'</div></div>'
+  + '</div></div>'
+  + '<div class="res-head" style="margin-top:18px"><h2>Треки</h2><span>24</span></div>'
+  + trackGrid(PL_TRACKS, null)
+  + '</div></div>';
+
+/* 8. LIKES */
+const likesPage = '<div class="content"><div class="pad" style="padding-top:32px">'
+  + '<div class="likes-head">'
+  + '<div class="tile"><span style="width:60px;height:60px;display:block;position:relative;z-index:2">'+I.heartFill+'</span></div>'
+  + '<div class="meta"><div class="kind" style="font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#ffb188">Коллекция</div><h2>Мне нравится</h2><div class="sub">128 треков · лайки синхронизированы с аккаунтом SoundCloud</div>'
+  + '<div class="actions"><div class="btn-o">'+I.play+'Слушать</div><div class="btn-ghost">'+I.shuffle+'Перемешать</div></div></div>'
+  + '</div>'
+  + '<div class="res-head" style="margin-top:14px"><h2>Треки</h2><span>128</span></div>'
+  + trackGrid(TRACKS.map((x,i)=>Object.assign({},x,{liked:true,playing:i===0})), null)
+  + '</div></div>';
+
+/* 9. HISTORY */
+const HIST_TODAY = [
+  {t:'Blue Hour', a:'Chillhop Music', d:'3:24', g:'linear-gradient(135deg,#0ea5e9,#312e81)', playing:true, liked:true},
+  {t:'Đóa Tường Vi Vẫn Nở (Lofi Remake)', a:'nguuyenanh', d:'4:29', g:'linear-gradient(135deg,#0ea5e9,#1e3a8a)', liked:false},
+  {t:'Giá Như Anh Là Em | Lofi | - Lệ Quyên', a:'Olise', d:'3:36', g:'linear-gradient(135deg,#f59e0b,#ef4444)', liked:true},
+  {t:'Night Drive Lofi Session', a:'mellowtape', d:'2:58', g:'linear-gradient(135deg,#f97316,#7c2d12)', liked:false},
+];
+const HIST_YESTERDAY = [
+  {t:'bông hoa đẹp nhất // Quan AP | Lofi ver.', a:'4KAI', d:'5:22', g:'linear-gradient(135deg,#ec4899,#831843)', liked:false},
+  {t:'Trò Đùa (Lofi Ver.) - Quang Đăng Trần', a:'Zeeplee Official', d:'4:18', g:'linear-gradient(135deg,#10b981,#065f46)', liked:true},
+  {t:'rainy window (lofi hip hop)', a:'sleepybeats', d:'3:12', g:'linear-gradient(135deg,#14b8a6,#134e4a)', liked:false},
+  {t:'Rooftop Rain', a:'Chillhop Music', d:'4:02', g:'linear-gradient(135deg,#ff8a00,#ff3d00)', liked:false},
+];
+const historyPage = '<div class="content"><div class="pad" style="padding-top:30px">'
+  + '<div class="hist-head"><div><h2>История</h2><p>Треки, которые вы слушали в SoundCloud</p></div><div class="hist-clear">Очистить историю</div></div>'
+  + '<div class="day-label">Сегодня <em>4 трека</em></div>'
+  + trackGrid(HIST_TODAY, null)
+  + '<div class="day-label">Вчера <em>4 трека</em></div>'
+  + trackGrid(HIST_YESTERDAY, null)
+  + '</div></div>';
+
+/* 10. LOGIN PAGE */
+const loginPage = '<div class="content"><div class="login-wrap"><div class="login-card">'
+  + '<div class="cloud" style="color:#ff5500;width:62px;height:50px">'+I.cloudFill+'</div>'
+  + '<h2>Войдите в SoundCloud</h2>'
+  + '<p>Откроется страница SoundCloud в браузере. Введите логин и пароль там — после входа приложение само заберёт сессию. Пароль вводится только на сайте SoundCloud и нам не передаётся.</p>'
+  + '<div class="btn-o">'+I.out+'Войти в SoundCloud</div>'
+  + '<div class="login-steps">'
+  + '<div class="login-step"><b>ШАГ 1</b>Нажмите «Войти» — откроется системный браузер</div>'
+  + '<div class="login-step"><b>ШАГ 2</b>Войдите в аккаунт SoundCloud как обычно</div>'
+  + '<div class="login-step"><b>ШАГ 3</b>Вернитесь в приложение — сессия подхватится сама</div>'
+  + '</div>'
+  + '<div class="login-status"><div class="spin"></div>Ждём подтверждения в браузере… · 127.0.0.1:8765/callback</div>'
+  + '<div class="login-alt"><u>Продолжить без входа</u> — поиск и прослушивание доступны, лайки не сохранятся</div>'
+  + '<div class="login-side"><span>'+I.heart+' Лайки синхронизируются</span><span>'+I.cloud+' Плейлисты и подписки</span><span>'+I.clock+' История на устройстве</span></div>'
+  + '</div></div></div>';
+
+/* 11. STATES */
+const statePlayer = '<div class="state-card"><div class="lbl">Плеер · идёт загрузка трека</div>'
+  + '<div class="mini-player"><div class="cv" style="background:linear-gradient(135deg,#f59e0b,#ef4444)"></div><div class="tx"><b>Nếu Ngày Ấy (Lofi)</b><span>Загружаем… 64%</span></div><div class="bar load"><i style="width:64%"></i></div><div class="playbtn"><div class="spinner"></div></div></div>'
+  + '<div class="mini-player"><div class="cv" style="background:linear-gradient(135deg,#0ea5e9,#1e3a8a)"></div><div class="tx"><b>Đóa Tường Vi Vẫn Nở</b><span>nguuyenanh · 4:29</span></div><div class="bar"><i style="width:40%"></i></div><div class="playbtn">'+I.pause+'</div></div>'
+  + '<div style="font-size:11px;color:var(--dim);line-height:1.45">Трек скачивается кусками (обход DPI) 3–8 с; после загрузки перемотка мгновенная. Следующий трек очереди грузится заранее, поэтому переходы без пауз.</div>'
+  + '</div>';
+
+const stateErrors = '<div class="state-card"><div class="lbl">Ошибки и тосты</div>'
+  + '<div class="toast"><div class="ic">!</div><div>Трек недоступен в вашем регионе<small>SoundCloud не отдаёт поток для этого трека — выберите другой</small></div></div>'
+  + '<div class="toast"><div class="ic" style="background:rgba(255,219,77,.15);color:#ffdb4d">↻</div><div>Не удалось загрузить трек<small>Проверьте соединение — нажмите, чтобы повторить</small></div></div>'
+  + '<div class="toast"><div class="ic" style="background:rgba(16,185,129,.16);color:#34d399">✓</div><div>Лайк сохранён<small>Синхронизировано с SoundCloud</small></div></div>'
+  + '<div style="font-size:11px;color:var(--dim);line-height:1.45">Ошибка воспроизведения показывается в полосе плеера и тостом, трек остаётся в очереди, можно переключить на следующий.</div>'
+  + '</div>';
+
+const stateEmptyLikes = '<div class="state-card"><div class="lbl">Пустое состояние · Мне нравится</div>'
+  + '<div class="empty"><div class="big">'+I.heart+'</div><b>Пока ничего не понравилось</b>Нажимайте ♥ на треках — они появятся здесь и в вашем аккаунте SoundCloud<div class="mini-btn">Открыть поиск</div></div>'
+  + '</div>';
+
+const stateEmptySearch = '<div class="state-card"><div class="lbl">Пустой поиск и офлайн</div>'
+  + '<div class="empty" style="padding:2px"><div class="big">'+I.search+'</div><b>Ничего не нашли по запросу «…»</b>Попробуйте другое название, имя исполнителя или жанр</div>'
+  + '<div class="empty" style="padding:2px;border-top:1px solid var(--line)"><div class="big" style="background:rgba(255,219,77,.14);color:#ffdb4d">!</div><b>SoundCloud недоступен</b>Проверьте подключение к интернету — поиск повторится при восстановлении</div>'
+  + '</div>';
+
+const stateAccount = '<div class="state-card" style="grid-column:1 / -1"><div class="lbl">Меню аккаунта (клик по профилю в сайдбаре)</div>'
+  + '<div class="acct-demo" style="display:flex;gap:20px;align-items:flex-start;padding:2px">'
+  + '<div class="acct-pop"><div class="who"><b>Денис Дыркин</b><span>SoundCloud · @denis_dyrkin</span></div><div class="hr"></div><div class="row">'+I.heart+'Мне нравится <span style="margin-left:auto;color:var(--dim)">128</span></div><div class="row">'+I.clock+'История</div><div class="row">'+I.edit+'Открыть профиль на SoundCloud</div><div class="hr"></div><div class="row danger">'+I.out+'Выйти из аккаунта</div></div>'
+  + '<div style="font-size:11.5px;color:var(--dim);line-height:1.5;max-width:520px"><b style="color:#e4e4e8">Профиль:</b> круглая аватарка, имя и оранжевый тег SoundCloud. Клик открывает мини-меню с лайками, историей, ссылкой на профиль и выходом.<br><b style="color:#e4e4e8">Без входа:</b> в профиле кнопка «Войти в SoundCloud», лайк просит войти, коллекция «Мне нравится» пустая с подсказкой.</div>'
+  + '</div></div>';
+
+const statesHtml = '<div class="cell" style="grid-column:1 / -1;width:2028px"><div class="cap">Состояния и аккаунт <em>· загрузка, ошибки, пустые экраны, меню профиля</em></div><div style="display:flex;gap:26px"><div class="states" style="grid-template-rows:1fr 1fr">'
+  + statePlayer + stateErrors + stateEmptyLikes + stateEmptySearch + stateAccount
+  + '</div></div></div>';
+
+/* 12. NOTES */
+const notes = '<div class="cell" style="grid-column:1 / -1;width:2028px"><div class="notes"><h3>Как это работает</h3><ul>'
+  + '<li><b>Навигация:</b> слева всегда один и тот же каркас — логотип, меню, переключатель сервиса, коллекция, профиль. В режиме SoundCloud меняются только содержимое и оранжевый акцент.</li>'
+  + '<li><b>Поиск:</b> поле вверху страницы и в сайдбаре (Ctrl+K), 4 вкладки: Треки, Плейлисты, Исполнители, Всё. Клик по треку играет всю выдачу очередью по кругу; клик по исполнителю/плейлисту открывает свою страницу.</li>'
+  + '<li><b>Аккаунт:</b> вход через системный браузер (OAuth SoundCloud, PKCE) и локальный callback 127.0.0.1:8765. После входа лайки и подписки синхронизируются с SoundCloud; история и кэш — локально.</li>'
+  + '<li><b>Плеер:</b> тот же бар. Оранжевые Play/прогресс/лайк; для SC-треков скрыты волна, шейзам, текст, скачивание, кроссфейд/автомикс. При загрузке — полоса с процентами, следующий трек предзагружается.</li>'
+  + '<li><b>Переключение:</b> сегмент в сайдбаре или Ctrl+Shift+S. Музыка и очередь общие — трек продолжает играть при смене режима; чужая страница заменяется на стартовую сервиса.</li>'
+  + '</ul></div></div>';
+
+document.getElementById('grid').innerHTML =
+  win('Главная <em>· поиск, чипсы жанров, плитки</em>', 'home', home)
+  + win('Поиск · <em>Треки</em>', 'search', searchTracks)
+  + win('Поиск · <em>Плейлисты</em>', 'search', searchPlaylists)
+  + win('Поиск · <em>Исполнители</em>', 'search', searchArtists)
+  + win('Поиск · <em>Всё</em>', 'search', searchAll)
+  + win('Исполнитель <em>· Chillhop Music</em>', 'search', artistPage)
+  + win('Плейлист <em>· Lofi Chill Beats</em>', 'search', playlistPage)
+  + win('Мне нравится <em>· лайки аккаунта</em>', 'likes', likesPage)
+  + win('История <em>· недавно играли</em>', 'history', historyPage)
+  + win('Вход в SoundCloud <em>· вход через браузер</em>', 'home', loginPage)
+  + statesHtml
+  + notes;
+</script>
+</body>
+</html>
