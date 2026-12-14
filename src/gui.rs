@@ -4,6 +4,7 @@ slint::include_modules!();
 
 mod history_ui;
 mod landing_ui;
+mod sc_ui;
 mod multivibe;
 mod quick_actions;
 mod track_rows;
@@ -121,6 +122,17 @@ struct State {
     lyrics: Vec<crate::api::SyncLine>,
     /// Текст без меток времени: все строки видны, прокрутка свободная.
     lyrics_static: bool,
+    sc_query: String,
+    sc_tracks: Vec<Track>,
+    sc_playlists: Vec<crate::sc::ScPlaylist>,
+    sc_artists: Vec<crate::sc::ScUser>,
+    sc_list_tracks: Vec<Track>,
+    sc_gen: u64,
+    /// Последний запрос для кнопки «Повторить»: (0 поиск, 1 исполнитель, 2 плейлист, 3 лайки, id/текст).
+    sc_retry: Option<(u8, String)>,
+    sc_timer: Option<Timer>,
+    sc_artist_id: Option<String>,
+    sc_playlist_id: Option<String>,
     lyric_target: i32,
     lyrics_wheel_timer: Option<Timer>,
     lyrics_mouse_timer: Option<Timer>,
@@ -388,12 +400,15 @@ impl Ctx {
             }
             if cfg!(target_os = "macos") { self.load_wave_words(&t, &s.source); }
         }
-        app.set_liked(self.player.is_liked(&t.id));
+        app.set_liked(if t.id.starts_with("sc:") { crate::sc::is_liked(&t.id) } else { self.player.is_liked(&t.id) });
         let changed = self.st.borrow().track_id.as_deref() != Some(t.id.as_str());
         if app.get_track_id().as_str() != t.id {
             app.set_track_id(t.id.clone().into());
         }
         if changed {
+            if t.id.starts_with("sc:") {
+                crate::sc::history_add(&t);
+            }
             self.st.borrow_mut().track_id = Some(t.id.clone());
             app.set_title(t.title.clone().into());
             app.set_artists(t.artists.clone().into());
@@ -701,7 +716,7 @@ impl Ctx {
         }
         app.set_can_back(!self.st.borrow().history.is_empty());
         app.set_can_forward(!self.st.borrow().forward.is_empty());
-        ui.global::<Theme>().set_dark(page == Page::Wave || self.st.borrow().dark);
+        ui.global::<Theme>().set_dark(page == Page::Wave || self.st.borrow().dark || app.get_service() == 1);
         match page {
             Page::List => {
                 if let Some(k) = key {
@@ -756,6 +771,17 @@ impl Ctx {
             Page::Trends | Page::Concerts | Page::Nonmusic => self.refresh_landing(),
             Page::Chart => self.refresh_chart(),
             Page::History => self.enter_history(),
+            Page::ScHome | Page::ScLogin => self.sc_refresh_account(),
+            Page::ScArtist => {
+                let id = key.unwrap_or_default();
+                self.sc_load_artist(id);
+            }
+            Page::ScPlaylist => {
+                let id = key.unwrap_or_default();
+                self.sc_load_playlist(id);
+            }
+            Page::ScFavorites => self.sc_load_favorites(),
+            Page::ScHistory => self.sc_load_history(),
             Page::Grid => {
                 if let Some(k) = key {
                     self.st.borrow_mut().grid_key = Some(k);
@@ -1054,7 +1080,7 @@ impl Ctx {
             artists: t.artists.clone().into(),
             duration: mm_ss(t.duration_ms).into(),
             cover: Image::default(),
-            liked: player.is_liked(&t.id),
+            liked: if t.id.starts_with("sc:") { crate::sc::is_liked(&t.id) } else { player.is_liked(&t.id) },
             explicit: t.explicit,
             available: true,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
@@ -2109,6 +2135,16 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             lyrics_track: None,
             lyrics: Vec::new(),
             lyrics_static: false,
+            sc_query: String::new(),
+            sc_tracks: Vec::new(),
+            sc_playlists: Vec::new(),
+            sc_artists: Vec::new(),
+            sc_list_tracks: Vec::new(),
+            sc_gen: 0,
+            sc_retry: None,
+            sc_timer: None,
+            sc_artist_id: None,
+            sc_playlist_id: None,
             lyric_target: -1,
             lyrics_wheel_timer: None,
             lyrics_mouse_timer: None,
@@ -2277,6 +2313,12 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     app.on_filter_changed(|_| with_ctx(|c| c.apply_filter()));
 
     register_extra(&app);
+    sc_ui::register(&app);
+    if crate::sc::last_service() == 1 {
+        app.set_service(1);
+        app.set_page(Page::ScHome);
+        with_ctx(|c| c.sc_refresh_account());
+    }
     multivibe::register(&app);
     landing_ui::register(&app);
     history_ui::register(&app);
@@ -2530,7 +2572,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             }
             c.st.borrow_mut().dark = dark;
             let ui = c.ui();
-            ui.global::<Theme>().set_dark(ui.global::<App>().get_page() == Page::Wave || dark);
+            ui.global::<Theme>().set_dark(ui.global::<App>().get_page() == Page::Wave || dark || ui.global::<App>().get_service() == 1);
         })
     });
 
@@ -3252,8 +3294,7 @@ impl Ctx {
             self.st.borrow_mut().results_key = None;
             return;
         }
-        let key = if app.get_sc_search() { "scsearch" } else { "search" };
-        let key = format!("{key}:all:{text}");
+        let key = format!("search:all:{text}");
         if let Some(net) = self.st.borrow().net.as_ref() { net.retry_failed(&key); }
         self.st.borrow_mut().results_key = Some(key);
         self.st.borrow_mut().results_shown = None;
@@ -3458,7 +3499,7 @@ impl Ctx {
                 st.cfg.theme = mode.to_string();
                 st.cfg.save();
             }
-            ui.global::<Theme>().set_dark(app.get_page() == Page::Wave || dark);
+            ui.global::<Theme>().set_dark(app.get_page() == Page::Wave || dark || app.get_service() == 1);
             return;
         }
         if id == "explicit" {
@@ -4426,6 +4467,8 @@ impl Ctx {
             Page::Artist => (Page::Artist, st.artist_key.clone()),
             Page::List => (Page::List, st.list_key.clone()),
             Page::Grid => (Page::Grid, st.grid_key.clone()),
+            Page::ScArtist => (Page::ScArtist, st.sc_artist_id.clone()),
+            Page::ScPlaylist => (Page::ScPlaylist, st.sc_playlist_id.clone()),
             p => (p, None),
         }
     }
@@ -4520,6 +4563,10 @@ impl Ctx {
     }
 
     fn like(self: &Rc<Self>, t: Track) {
+        if t.id.starts_with("sc:") {
+            self.sc_toggle_like(t);
+            return;
+        }
         #[cfg(any(windows, target_os = "macos"))]
         if !self.player.is_liked(&t.id) && self.st.borrow().track_id.as_deref() == Some(t.id.as_str()) {
             self.wave_visual.like();
@@ -5111,17 +5158,6 @@ fn register_extra(app: &App) {
             let t = Timer::default();
             t.start(TimerMode::SingleShot, Duration::from_millis(350), move || with_ctx(|c| c.search_now(text.clone())));
             c.st.borrow_mut().search_timer = Some(t);
-        })
-    });
-    app.on_sc_toggle(|| {
-        with_ctx(|c| {
-            let ui = c.ui();
-            let app = ui.global::<App>();
-            app.set_sc_search(!app.get_sc_search());
-            let text = app.get_search_text().to_string();
-            if !text.trim().is_empty() {
-                c.search_now(text);
-            }
         })
     });
     app.on_reload_search_suggest(|| with_ctx(|c| c.reload_search_suggestions()));

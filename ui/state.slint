@@ -1,7 +1,7 @@
 // Общее состояние интерфейса (глобал App), структуры строк и карточек, переводы (T).
 // Rust пишет сюда данные и подписывается на колбэки.
 
-export enum Page { wave, search, trends, concerts, nonmusic, collection, list, artist, artists, settings, grid, chart, history }
+export enum Page { wave, search, trends, concerts, nonmusic, collection, list, artist, artists, settings, grid, chart, history, sc-home, sc-search, sc-artist, sc-playlist, sc-favorites, sc-history, sc-login }
 
 export struct TrackItem {
     id: string,
@@ -17,6 +17,15 @@ export struct TrackItem {
 }
 
 export struct PinItem {
+    title: string,
+    subtitle: string,
+    cover: image,
+    round: bool,
+}
+
+// Карточка SoundCloud: плейлист (прямоугольная обложка) или исполнитель (круглая).
+export struct ScCard {
+    id: string,
     title: string,
     subtitle: string,
     cover: image,
@@ -389,9 +398,6 @@ export global App {
     // Поиск
     in-out property <string> search-text;
     in-out property <int> search-tab;
-    // Поиск в SoundCloud вместо Яндекса: лайки и волна остаются яндексовыми.
-    in-out property <bool> sc-search;
-    callback sc-toggle();
     in property <bool> search-loading: true;
     in property <[string]> search-suggest;
     in property <bool> search-suggest-loading;
@@ -638,6 +644,48 @@ export global App {
     in-out property <bool> mini;
     callback toggle-mini();
     callback close();
+
+    // Режим SoundCloud: второй сервис в том же окне (service: 0 — Яндекс, 1 — SoundCloud).
+    in-out property <int> service: 0;
+    in property <int> sc-likes-count;
+    in property <bool> sc-logged-in;
+    in property <string> sc-user-name;
+    in property <image> sc-user-avatar;
+    in-out property <bool> sc-account-open;
+    in-out property <string> sc-query;
+    in-out property <int> sc-tab: 0;
+    in property <bool> sc-loading;
+    in property <string> sc-error;
+    in property <string> sc-empty;
+    in property <[TrackItem]> sc-tracks;
+    in property <[ScCard]> sc-playlists;
+    in property <[ScCard]> sc-artists;
+    in property <string> sc-title;
+    in property <string> sc-meta;
+    in property <string> sc-kind-label;
+    in property <image> sc-cover;
+    in property <[TrackItem]> sc-list-tracks;
+    in property <bool> sc-login-busy;
+    in property <string> sc-login-error;
+    callback service-select(int);
+    callback sc-open-home();
+    callback sc-open-search();
+    callback sc-open-favorites();
+    callback sc-open-history();
+    callback sc-search-edited(string);
+    callback sc-search-submitted(string);
+    callback sc-genre(string);
+    callback sc-tab-select(int);
+    callback sc-open-artist(string);
+    callback sc-open-playlist(string);
+    callback sc-play(int, int);
+    callback sc-like(int, int);
+    callback sc-open-track(int, int);
+    callback sc-login();
+    callback sc-logout();
+    callback sc-clear-history();
+    callback sc-retry();
+    callback sc-account-toggle();
 
     pure callback format-time(float) -> string;
 }

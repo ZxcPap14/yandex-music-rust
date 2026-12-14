@@ -107,7 +107,7 @@ export component TrackRow inherits Rectangle {
         Icon {
             source: item.liked ? Icons.liked-small : Icons.like-small;
             size: 20px;
-            colorize: like-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
+            colorize: item.liked && App.service == 1 ? #ff5500 : (like-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled);
         }
         like-ta := TouchArea {
             mouse-cursor: MouseCursor.pointer;
@@ -139,23 +139,24 @@ export component TrackRow inherits Rectangle {
         width: 40px;
         height: 40px;
         Icon {
-            visible: hot;
+            visible: hot && root.block != "";
             source: Icons.more-small;
             size: 20px;
             colorize: more-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
         }
         more-ta := TouchArea {
+            enabled: root.block != "";
             mouse-cursor: MouseCursor.pointer;
             clicked => { App.row-menu(root.block, root.index, self.absolute-position.x + 20px, self.absolute-position.y + 40px); }
         }
     }
-    if !hot: Text {
+    if !hot || root.block == "": Text {
         x: parent.width - 18px - self.width;
         y: 20px;
         text: item.duration;
         font-size: Theme.font-size-label-m;
         font-weight: 500;
-        color: Theme.controls-color-primary-text-enabled;
+        color: App.service == 1 ? #8d8d95 : Theme.controls-color-primary-text-enabled;
     }
 }
 

@@ -253,22 +253,13 @@ export component SearchPage inherits Rectangle {
             }
             field := Field {
                 x: 48px;
-                width: parent.width - 96px - (App.sc-search ? 100px : 0px);
+                width: parent.width - 96px;
                 text <=> App.search-text;
                 font-size: Theme.font-size-label-m;
                 font-weight: 500;
                 color: Theme.controls-color-primary-text-enabled-variant;
                 vertical-alignment: center;
                 edited => { App.search-edited(self.text); }
-            }
-            // Переключатель источника: Яндекс или SoundCloud.
-            Tab {
-                x: parent.width - 140px;
-                y: 3px;
-                width: 92px;
-                text: "SoundCloud";
-                selected: App.sc-search;
-                clicked => { App.sc-toggle(); }
             }
             if App.search-text != "": Rectangle {
                 x: parent.width - 40px;

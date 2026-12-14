@@ -1,0 +1,490 @@
+//! Режим SoundCloud: переключение сервиса, поиск, страницы, лайки и история.
+
+use super::*;
+
+impl Ctx {
+    pub(super) fn sc_refresh_account(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let logged = crate::sc::is_logged_in();
+        app.set_sc_logged_in(logged);
+        app.set_sc_likes_count(crate::sc::local_likes().len() as i32);
+        if !logged {
+            app.set_sc_user_name(SharedString::new());
+            app.set_sc_user_avatar(Image::default());
+            return;
+        }
+        if !app.get_sc_user_name().is_empty() {
+            return;
+        }
+        let weak = self.ui.clone();
+        crate::net::background(move || {
+            let me = crate::sc::me();
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                let Ok(u) = me else { return };
+                if let Some(ui) = weak.upgrade() {
+                    let app = ui.global::<App>();
+                    app.set_sc_user_name(u.username.clone().into());
+                    if !u.avatar.is_empty() {
+                        let size = c.size_for(40.0);
+                        let w2 = weak.clone();
+                        c.images.get(&crate::api::pic(&u.avatar, size), size, move |img| {
+                            if let Some(ui) = w2.upgrade() {
+                                ui.global::<App>().set_sc_user_avatar(img.clone());
+                            }
+                        });
+                    }
+                }
+            }));
+        });
+    }
+
+    pub(super) fn service(self: &Rc<Self>, svc: i32) {
+        let svc = if svc == 0 { 0 } else { 1 };
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_service() == svc {
+            return;
+        }
+        app.set_service(svc);
+        crate::sc::set_last_service(svc);
+        app.set_sc_account_open(false);
+        self.sc_refresh_account();
+        if svc == 1 {
+            self.navigate(Page::ScHome, None, true);
+        } else {
+            self.navigate(Page::Wave, None, true);
+        }
+    }
+
+    fn sc_set_cover(self: &Rc<Self>, uri: &str, css: f32) {
+        if uri.is_empty() {
+            return;
+        }
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_sc_cover(Image::default());
+        let size = self.size_for(css);
+        let weak = self.ui.clone();
+        self.images.get(&crate::api::pic(uri, size), size, move |img| {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<App>().set_sc_cover(img.clone());
+            }
+        });
+    }
+
+    fn sc_playlist_model(&self, pls: &[crate::sc::ScPlaylist]) -> ModelRc<ScCard> {
+        let items: Vec<ScCard> = pls
+            .iter()
+            .map(|p| ScCard {
+                id: p.id.clone().into(),
+                title: p.title.clone().into(),
+                subtitle: format!("{} · {} треков", p.author, p.track_count).into(),
+                cover: Image::default(),
+                round: false,
+            })
+            .collect();
+        let model = Rc::new(VecModel::from(items));
+        for (i, p) in pls.iter().enumerate() {
+            self.load_cover(&model, i, Some(p.cover.as_str()), 160.0, |r, img| r.cover = img);
+        }
+        ModelRc::from(model)
+    }
+
+    fn sc_artist_model(&self, us: &[crate::sc::ScUser]) -> ModelRc<ScCard> {
+        let items: Vec<ScCard> = us
+            .iter()
+            .map(|u| ScCard {
+                id: u.id.clone().into(),
+                title: u.username.clone().into(),
+                subtitle: format!("{} подписчиков", u.followers).into(),
+                cover: Image::default(),
+                round: true,
+            })
+            .collect();
+        let model = Rc::new(VecModel::from(items));
+        for (i, u) in us.iter().enumerate() {
+            self.load_cover(&model, i, Some(u.avatar.as_str()), 96.0, |r, img| r.cover = img);
+        }
+        ModelRc::from(model)
+    }
+
+    pub(super) fn sc_run_search(self: &Rc<Self>, text: String) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        self.st.borrow_mut().sc_timer = None;
+        let text = text.trim().to_string();
+        let gen = {
+            let mut st = self.st.borrow_mut();
+            st.sc_gen += 1;
+            if text.is_empty() {
+                st.sc_tracks.clear();
+                st.sc_playlists.clear();
+                st.sc_artists.clear();
+            } else {
+                st.sc_retry = Some((0, text.clone()));
+            }
+            st.sc_gen
+        };
+        app.set_sc_loading(false);
+        app.set_sc_error(SharedString::new());
+        app.set_sc_empty(SharedString::new());
+        if text.is_empty() {
+            app.set_sc_tracks(ModelRc::default());
+            app.set_sc_playlists(ModelRc::default());
+            app.set_sc_artists(ModelRc::default());
+            return;
+        }
+        app.set_sc_loading(true);
+        self.st.borrow_mut().sc_tracks.clear();
+        crate::net::background(move || {
+            let tracks = crate::sc::search(&text);
+            let playlists = crate::sc::search_playlists(&text).unwrap_or_default();
+            let users = crate::sc::search_users(&text).unwrap_or_default();
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if c.st.borrow().sc_gen != gen {
+                    return;
+                }
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                app.set_sc_loading(false);
+                match tracks {
+                    Ok(s) => {
+                        c.st.borrow_mut().sc_tracks = s.tracks.clone();
+                        c.st.borrow_mut().sc_playlists = playlists.clone();
+                        c.st.borrow_mut().sc_artists = users.clone();
+                        app.set_sc_tracks(c.track_model(&s.tracks));
+                        app.set_sc_playlists(c.sc_playlist_model(&playlists));
+                        app.set_sc_artists(c.sc_artist_model(&users));
+                        if s.tracks.is_empty() && playlists.is_empty() && users.is_empty() {
+                            app.set_sc_empty("Ничего не нашлось — попробуйте другой запрос".into());
+                        }
+                    }
+                    Err(e) => app.set_sc_error(e.into()),
+                }
+            }));
+        });
+    }
+
+    pub(super) fn sc_search_edited(self: &Rc<Self>, text: String) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        self.st.borrow_mut().sc_query = text.clone();
+        let t = Timer::default();
+        t.start(TimerMode::SingleShot, Duration::from_millis(450), move || with_ctx(|c| {
+            if c.st.borrow().sc_query == text {
+                c.sc_run_search(text.clone());
+            }
+        }));
+        self.st.borrow_mut().sc_timer = Some(t);
+        let _ = app;
+    }
+
+    pub(super) fn sc_submit(self: &Rc<Self>, text: String) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_sc_query(text.clone().into());
+        self.st.borrow_mut().sc_query = text.clone();
+        if app.get_page() != Page::ScSearch {
+            self.navigate(Page::ScSearch, None, true);
+        }
+        self.sc_run_search(text);
+    }
+
+    pub(super) fn sc_load_playlist(self: &Rc<Self>, id: String) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let gen = {
+            let mut st = self.st.borrow_mut();
+            st.sc_gen += 1;
+            st.sc_playlist_id = Some(id.clone());
+            st.sc_retry = Some((2, id.clone()));
+            st.sc_list_tracks.clear();
+            st.sc_gen
+        };
+        app.set_sc_loading(true);
+        app.set_sc_error(SharedString::new());
+        app.set_sc_title(SharedString::new());
+        app.set_sc_meta(SharedString::new());
+        app.set_sc_kind_label("Плейлист".into());
+        app.set_sc_cover(Image::default());
+        app.set_sc_list_tracks(ModelRc::default());
+        crate::net::background(move || {
+            let res = crate::sc::playlist(&id);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if c.st.borrow().sc_gen != gen {
+                    return;
+                }
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                app.set_sc_loading(false);
+                match res {
+                    Ok(p) => {
+                        c.st.borrow_mut().sc_list_tracks = p.tracks.clone();
+                        app.set_sc_title(p.title.clone().into());
+                        let dur = p.duration_ms / 60_000;
+                        app.set_sc_meta(format!("{} · {} треков · {} мин", p.author, p.track_count, dur.max(1)).into());
+                        app.set_sc_list_tracks(c.track_model(&p.tracks));
+                        c.sc_set_cover(&p.cover, 164.0);
+                    }
+                    Err(e) => app.set_sc_error(e.into()),
+                }
+            }));
+        });
+    }
+
+    pub(super) fn sc_load_artist(self: &Rc<Self>, id: String) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let gen = {
+            let mut st = self.st.borrow_mut();
+            st.sc_gen += 1;
+            st.sc_artist_id = Some(id.clone());
+            st.sc_retry = Some((1, id.clone()));
+            st.sc_list_tracks.clear();
+            st.sc_gen
+        };
+        app.set_sc_loading(true);
+        app.set_sc_error(SharedString::new());
+        app.set_sc_title(SharedString::new());
+        app.set_sc_meta(SharedString::new());
+        app.set_sc_cover(Image::default());
+        app.set_sc_list_tracks(ModelRc::default());
+        crate::net::background(move || {
+            let user = crate::sc::user(&id);
+            let tracks = crate::sc::user_tracks(&id);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if c.st.borrow().sc_gen != gen {
+                    return;
+                }
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                app.set_sc_loading(false);
+                match tracks {
+                    Ok(ts) => {
+                        // Анонимный /users/{id} может ответить 401: имя и аватар берём из трека.
+                        let u = user.unwrap_or_else(|_| crate::sc::ScUser {
+                            username: ts.first().map(|t| t.artists.clone()).unwrap_or_default(),
+                            ..Default::default()
+                        });
+                        let cover = if u.avatar.is_empty() {
+                            ts.first().and_then(|t| t.cover.clone()).unwrap_or_default()
+                        } else {
+                            u.avatar.clone()
+                        };
+                        app.set_sc_title(if u.username.is_empty() { "Исполнитель".into() } else { u.username.clone().into() });
+                        let mut meta = Vec::new();
+                        if u.followers > 0 {
+                            meta.push(format!("{} подписчиков", u.followers));
+                        }
+                        meta.push(format!("{} треков", u.track_count.max(ts.len() as u64)));
+                        app.set_sc_meta(meta.join(" · ").into());
+                        c.sc_set_cover(&cover, 100.0);
+                        c.st.borrow_mut().sc_list_tracks = ts.clone();
+                        app.set_sc_list_tracks(c.track_model(&ts));
+                    }
+                    Err(e) => app.set_sc_error(e.into()),
+                }
+            }));
+        });
+    }
+
+    pub(super) fn sc_load_favorites(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let gen = {
+            let mut st = self.st.borrow_mut();
+            st.sc_gen += 1;
+            st.sc_list_tracks.clear();
+            st.sc_retry = Some((3, String::new()));
+            st.sc_gen
+        };
+        app.set_sc_loading(true);
+        app.set_sc_error(SharedString::new());
+        app.set_sc_list_tracks(ModelRc::default());
+        crate::net::background(move || {
+            let res = crate::sc::liked_tracks();
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if c.st.borrow().sc_gen != gen {
+                    return;
+                }
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                app.set_sc_loading(false);
+                match res {
+                    Ok(tracks) => {
+                        app.set_sc_meta(format!("{} треков", tracks.len()).into());
+                        app.set_sc_likes_count(tracks.len() as i32);
+                        c.st.borrow_mut().sc_list_tracks = tracks.clone();
+                        app.set_sc_list_tracks(c.track_model(&tracks));
+                    }
+                    Err(e) => app.set_sc_error(e.into()),
+                }
+            }));
+        });
+    }
+
+    pub(super) fn sc_load_history(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        {
+            let mut st = self.st.borrow_mut();
+            st.sc_gen += 1;
+            st.sc_list_tracks = crate::sc::history_list();
+        }
+        let tracks = self.st.borrow().sc_list_tracks.clone();
+        app.set_sc_error(SharedString::new());
+        app.set_sc_list_tracks(self.track_model(&tracks));
+    }
+
+    pub(super) fn sc_play(self: &Rc<Self>, block: i32, index: i32) {
+        let tracks = {
+            let st = self.st.borrow();
+            if block == 0 { st.sc_tracks.clone() } else { st.sc_list_tracks.clone() }
+        };
+        let i = index.max(0) as usize;
+        let Some(t) = tracks.get(i) else { return };
+        if self.player.state().track.as_ref().is_some_and(|cur| cur.id == t.id) {
+            self.player.send(Cmd::PlayPause);
+            return;
+        }
+        let next_id = tracks.get(i + 1).or_else(|| tracks.first()).filter(|n| n.id != t.id).map(|n| n.id.clone());
+        self.player.send(Cmd::PlayList {
+            source: Source::List { kind: ListKind::Tracks, id: "sc".into(), title: "SoundCloud".into() },
+            tracks: tracks.into(),
+            start: i,
+            selected: true,
+            after: After::Loop,
+        });
+        self.start();
+        if let Some(id) = next_id {
+            crate::sc::prefetch(&id);
+        }
+    }
+
+    pub(super) fn sc_toggle_like(self: &Rc<Self>, t: Track) {
+        if !t.id.starts_with("sc:") {
+            return;
+        }
+        let liked = !crate::sc::is_liked(&t.id);
+        let _ = crate::sc::set_like(&t, liked);
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        for model in [app.get_sc_tracks(), app.get_sc_list_tracks()] {
+            for (i, mut row) in model.iter().enumerate() {
+                if row.id == t.id.as_str() && row.liked != liked {
+                    row.liked = liked;
+                    model.set_row_data(i, row);
+                }
+            }
+        }
+        if app.get_track_id().as_str() == t.id.as_str() {
+            app.set_liked(liked);
+        }
+        self.toast(if liked {
+            format!("Трек «{}» добавлен в «Мне нравится»", t.title)
+        } else {
+            format!("Трек «{}» убран из «Мне нравится»", t.title)
+        });
+        self.sc_refresh_account();
+        if app.get_page() == Page::ScFavorites {
+            self.sc_load_favorites();
+        }
+    }
+
+    pub(super) fn sc_retry(self: &Rc<Self>) {
+        let req = self.st.borrow().sc_retry.clone();
+        match req {
+            Some((0, text)) => self.sc_run_search(text),
+            Some((1, id)) => self.sc_load_artist(id),
+            Some((2, id)) => self.sc_load_playlist(id),
+            Some((3, _)) => self.sc_load_favorites(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn sc_login(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_sc_login_busy() {
+            return;
+        }
+        app.set_sc_login_busy(true);
+        app.set_sc_login_error(SharedString::new());
+        crate::net::background(move || {
+            let res = crate::sc::login();
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                app.set_sc_login_busy(false);
+                match res {
+                    Ok(()) => {
+                        c.sc_refresh_account();
+                        c.toast("SoundCloud подключён");
+                        c.navigate(Page::ScHome, None, true);
+                    }
+                    Err(e) => app.set_sc_login_error(e.into()),
+                }
+            }));
+        });
+    }
+
+    pub(super) fn sc_logout(self: &Rc<Self>) {
+        crate::sc::logout();
+        self.sc_refresh_account();
+        self.toast("Вы вышли из SoundCloud");
+        if self.ui().global::<App>().get_page() == Page::ScFavorites {
+            self.sc_load_favorites();
+        }
+    }
+
+    pub(super) fn sc_clear_history(self: &Rc<Self>) {
+        crate::sc::history_clear();
+        self.sc_load_history();
+    }
+}
+
+pub(super) fn register(app: &App) {
+    app.on_service_select(|svc| with_ctx(|c| c.service(svc)));
+    app.on_sc_open_home(|| with_ctx(|c| c.navigate(Page::ScHome, None, true)));
+    app.on_sc_open_search(|| with_ctx(|c| {
+        let q = c.st.borrow().sc_query.clone();
+        if c.ui().global::<App>().get_page() != Page::ScSearch {
+            c.navigate(Page::ScSearch, None, true);
+        }
+        if !q.trim().is_empty() {
+            c.sc_run_search(q);
+        }
+    }));
+    app.on_sc_open_favorites(|| with_ctx(|c| c.navigate(Page::ScFavorites, None, true)));
+    app.on_sc_open_history(|| with_ctx(|c| c.navigate(Page::ScHistory, None, true)));
+    app.on_sc_search_edited(|text| with_ctx(|c| c.sc_search_edited(text.to_string())));
+    app.on_sc_search_submitted(|text| with_ctx(|c| c.sc_submit(text.to_string())));
+    app.on_sc_genre(|g| with_ctx(|c| c.sc_submit(g.to_string())));
+    app.on_sc_tab_select(|i| with_ctx(|c| c.ui().global::<App>().set_sc_tab(i.clamp(0, 3))));
+    app.on_sc_open_artist(|id| with_ctx(|c| c.navigate(Page::ScArtist, Some(id.to_string()), true)));
+    app.on_sc_open_playlist(|id| with_ctx(|c| c.navigate(Page::ScPlaylist, Some(id.to_string()), true)));
+    app.on_sc_play(|block, i| with_ctx(|c| c.sc_play(block, i)));
+    app.on_sc_like(|block, i| {
+        with_ctx(|c| {
+            let idx = i.max(0) as usize;
+            let t = {
+                let st = c.st.borrow();
+                if block == 0 { st.sc_tracks.get(idx).cloned() } else { st.sc_list_tracks.get(idx).cloned() }
+            };
+            if let Some(t) = t {
+                c.sc_toggle_like(t);
+            }
+        })
+    });
+    app.on_sc_open_track(|block, i| with_ctx(|c| c.sc_play(block, i)));
+    app.on_sc_login(|| with_ctx(|c| c.sc_login()));
+    app.on_sc_logout(|| with_ctx(|c| c.sc_logout()));
+    app.on_sc_clear_history(|| with_ctx(|c| c.sc_clear_history()));
+    app.on_sc_retry(|| with_ctx(|c| c.sc_retry()));
+    app.on_sc_account_toggle(|| with_ctx(|c| {
+        let ui = c.ui();
+        let app = ui.global::<App>();
+        app.set_sc_account_open(!app.get_sc_account_open());
+    }));
+}

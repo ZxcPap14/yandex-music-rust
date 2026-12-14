@@ -58,6 +58,26 @@ fn decode(bytes: &[u8], px: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
+/// SoundCloud CDN: i1 заблокирован, i2..i4 работают; при сбое пробуем другой хост, не ждём 30 с.
+fn fetch_sc_image(http: &Client, src: &str, url: &str) -> Result<Vec<u8>, String> {
+    let rest = ["https://i1.sndcdn.com/", "https://i2.sndcdn.com/", "https://i3.sndcdn.com/", "https://i4.sndcdn.com/"]
+        .iter()
+        .find_map(|p| src.strip_prefix(p));
+    let mut last = String::new();
+    let candidates: Vec<String> = match rest {
+        Some(rest) => ["i2", "i3", "i4"].iter().map(|h| format!("https://{h}.sndcdn.com/{rest}")).collect(),
+        None => vec![src.to_string()],
+    };
+    for c in &candidates {
+        match http.get(c).timeout(Duration::from_secs(6)).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes()) {
+            Ok(b) => return Ok(b.to_vec()),
+            Err(e) => last = crate::config::chain(&e),
+        }
+    }
+    log(format!("обложка {url}: {last}"));
+    Err(last)
+}
+
 fn worker(http: Client, queue: Queue) {
     loop {
         let (url, px) = {
@@ -70,14 +90,7 @@ fn worker(http: Client, queue: Queue) {
             (url, px)
         };
         let src = url.rsplit_once('#').map_or(url.as_str(), |(u, _)| u);
-        let buf = http
-            .get(src)
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes())
-            .map_err(|e| log(format!("обложка {url}: {}", crate::config::chain(&e))))
-            .ok()
-            .and_then(|b| decode(&b, px));
+        let buf = fetch_sc_image(&http, src, &url).ok().and_then(|b| decode(&b, px));
         let _ = slint::invoke_from_event_loop(move || {
             CURRENT.with(|c| {
                 if let Some(images) = c.borrow().as_ref() {

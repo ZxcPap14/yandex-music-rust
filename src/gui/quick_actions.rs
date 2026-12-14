@@ -146,6 +146,10 @@ impl Ctx {
             if !repeat { self.quick_toggle(); }
             return true;
         }
+        if shortcut && mods.shift_key() && key == PhysicalKey::Code(KeyCode::KeyS) {
+            if !repeat { self.service(1 - app.get_service()); }
+            return true;
+        }
         if !app.get_quick_open() { return false; }
         match key {
             PhysicalKey::Code(KeyCode::Escape) => self.quick_toggle(),

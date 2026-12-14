@@ -2,38 +2,67 @@
 //! звук — progressive-файл либо склейка HLS-сегментов (fMP4) в памяти.
 //!
 //! Провайдер в РФ режет только `soundcloud.com` и `i1.sndcdn.com`; `api-v2`, мобильный
-//! сайт и хранилище аудио открыты, поэтому прокси не нужен.
+//! сайт и хранилище аудио открыты, поэтому прокси нужен только для скорости (Cloudflare
+//! Worker, поле `relay_url` в sc.json).
 
 use crate::api::{Named, Res, Search, Track};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
                   (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const API: &str = "https://api-v2.soundcloud.com";
+const AUTHORIZE: &str = "https://secure.soundcloud.com/authorize";
+const TOKEN_URL: &str = "https://secure.soundcloud.com/oauth/token";
+const REDIRECT_URI: &str = "http://127.0.0.1:8765/callback";
+/// Веб-клиент SoundCloud: его токен принимает api-v2. У CLI-клиента из soundcloud/api
+/// токен проходит только в api-reg (проверено: /me и /users дают 403).
+const LOGIN_CLIENT_ID: &str = "cmBYJoehwPPHLkKD9pjZXL0lIPgeYNb2";
 /// Обложки у SoundCloud живут на i1.sndcdn.com, а он закрыт; i2..i4 отвечают нормально.
 const COVER_HOST: &str = "i2.sndcdn.com";
 const CID_TTL: Duration = Duration::from_secs(3600);
-/// Кусков в полёте: каждый — отдельное соединение, DPI больше десяти штук не любит.
-const PARALLEL: usize = 12;
-/// Куски сегмента: больше этого DPI не пропускает (см. `fetch_part`).
+/// Параллельных кусков: качаем агрессивно, DPI режет отдельные ответы, а не полосу.
+const PARALLEL: usize = 32;
+/// Размер куска: больше 22 КБ DPI обрывает на 16 384 Б (см. замеры в SOUNDCLOUD.md).
 const CHUNK: u64 = 16 << 10;
-/// Сегментов может быть много (часовой диджей-сет) — столько мегабайт в память не берём.
+/// Сегментов может быть много (часовой сет) — столько мегабайт в память не берём.
 const LIMIT: usize = 96 << 20;
+/// Сколько последних треков держим в памяти: текущий + следующий предзагруженный.
+const AUDIO_CACHE: usize = 3;
 
 fn http() -> &'static reqwest::blocking::Client {
     static C: OnceLock<reqwest::blocking::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(30))
-            // Короткоживущие соединения: DPI рвёт долгоживущие (проверено на Node, curl с чистым
-            // соединением на каждый кусок качает всегда).
+            // Свежие соединения на каждый кусок: DPI убивает keep-alive после ответа
+            // длиннее ~16 КБ (проверено: второй запрос на том же соединении отваливается).
             .pool_max_idle_per_host(0)
             .user_agent(UA)
             .build()
             .expect("клиент SoundCloud")
+    })
+}
+
+/// Клиент для кусков: обрыв по DPI приходит через ~11 с, поэтому не ждём 30 с, а быстро ретраим.
+fn chunk_http() -> &'static reqwest::blocking::Client {
+    static C: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    C.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(4))
+            .pool_max_idle_per_host(0)
+            .user_agent(UA)
+            .build()
+            .expect("SoundCloud chunk")
     })
 }
 
@@ -75,11 +104,505 @@ fn api_get(path: &str, params: &[(&str, &str)]) -> Res<Value> {
         .map_err(|e| format!("SoundCloud: непонятный ответ ({e})"))
 }
 
-/// `i1` → `i2`. Размер оставляем `-large`: файл крупнее ~16 КБ DPI тоже режет.
+/// Запрос с OAuth-токеном: только для методов, которым нужен аккаунт.
+fn api_auth(method: reqwest::Method, path: &str, params: &[(&str, &str)]) -> Res<Value> {
+    let token = fresh_token()?.ok_or("SoundCloud: войдите в аккаунт")?;
+    let cid = client_id()?;
+    let mut query: Vec<(&str, &str)> = params.to_vec();
+    query.push(("client_id", &cid));
+    let resp = http()
+        .request(method, format!("{API}{path}"))
+        .query(&query)
+        .header(reqwest::header::AUTHORIZATION, format!("OAuth {token}"))
+        .send()
+        .map_err(|e| format!("SoundCloud: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("SoundCloud: ошибка {} ({})", status.as_u16(), text.chars().take(120).collect::<String>()));
+    }
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    text.parse::<Value>().map_err(|e| format!("SoundCloud: непонятный ответ ({e})"))
+}
+
+// ---------------------------------------------------------------------------
+// Сессия, OAuth (PKCE + loopback), настройки в sc.json
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ScSession {
+    pub access_token: String,
+    pub refresh_token: String,
+    /// Unix-время истечения access_token.
+    pub expires_at: u64,
+    pub user_id: String,
+    pub username: String,
+    pub avatar: String,
+    pub permalink: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct ScFile {
+    #[serde(default)]
+    session: Option<ScSession>,
+    #[serde(default)]
+    relay_url: String,
+    #[serde(default)]
+    last_service: i32,
+    /// Лайки и история лежат локально: работают и без входа в аккаунт.
+    #[serde(default)]
+    liked: Vec<ScSavedTrack>,
+    #[serde(default)]
+    history: Vec<ScSavedTrack>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct ScSavedTrack {
+    id: String,
+    title: String,
+    artists: String,
+    duration_ms: u64,
+    #[serde(default)]
+    cover: Option<String>,
+}
+
+impl ScSavedTrack {
+    fn from_track(t: &Track) -> Self {
+        Self {
+            id: t.id.clone(),
+            title: t.title.clone(),
+            artists: t.artists.clone(),
+            duration_ms: t.duration_ms,
+            cover: t.cover.clone(),
+        }
+    }
+
+    fn to_track(&self) -> Track {
+        Track {
+            playlist_slot: None,
+            user_requested: false,
+            id: self.id.clone(),
+            album_id: None,
+            title: self.title.clone(),
+            version: String::new(),
+            artists: self.artists.clone(),
+            artist_list: Vec::new(),
+            duration_ms: self.duration_ms,
+            cover: self.cover.clone(),
+            wave_cutout: None,
+            explicit: false,
+            lyrics: false,
+            color: None,
+            album_title: String::new(),
+            year: None,
+            position: None,
+            batch_id: String::new(),
+            queue_index: None,
+            revisiting: false,
+            catalog_only: false,
+        }
+    }
+}
+
+pub fn last_service() -> i32 {
+    store().lock().unwrap().last_service
+}
+
+pub fn set_last_service(service: i32) {
+    with_file(|f| f.last_service = service);
+}
+
+fn store_path() -> PathBuf {
+    crate::config::dir().join("sc.json")
+}
+
+fn load_file() -> ScFile {
+    std::fs::read_to_string(store_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_file(file: &ScFile) {
+    let _ = std::fs::create_dir_all(crate::config::dir());
+    if let Ok(text) = serde_json::to_string_pretty(file) {
+        let _ = std::fs::write(store_path(), text);
+    }
+}
+
+/// shortcut: токены лежат в sc.json открытым текстом — для личного клиента ок;
+/// если понадобится защита от других программ под тем же пользователем, перевести на
+/// crate::secret::seal.
+fn store() -> &'static Mutex<ScFile> {
+    static S: OnceLock<Mutex<ScFile>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(load_file()))
+}
+
+fn with_file<T>(f: impl FnOnce(&mut ScFile) -> T) -> T {
+    let mut guard = store().lock().unwrap();
+    let out = f(&mut guard);
+    save_file(&guard);
+    out
+}
+
+pub fn session() -> Option<ScSession> {
+    store().lock().unwrap().session.clone()
+}
+
+pub fn is_logged_in() -> bool {
+    session().is_some_and(|s| !s.access_token.is_empty())
+}
+
+fn set_session(session: Option<ScSession>) {
+    with_file(|f| f.session = session);
+}
+
+pub fn relay_url() -> String {
+    store().lock().unwrap().relay_url.clone()
+}
+
+pub fn set_relay_url(url: &str) {
+    with_file(|f| f.relay_url = url.trim().trim_matches('/').to_string());
+    let _ = crate::config::log(format!("SoundCloud: релей = {}", if url.trim().is_empty() { "напрямую" } else { url.trim() }));
+}
+
+fn random_b64(bytes: usize) -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut out = Vec::with_capacity(bytes + 16);
+    let mut round: u64 = 0;
+    while out.len() < bytes {
+        // RandomState::new() берёт ключи из ОС; хешируем время/pid, чтобы даже совпадение
+        // ключей не давало одинаковый verifier.
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        h.write_u128(nanos);
+        h.write_u32(std::process::id());
+        h.write_u64(round);
+        round += 1;
+        out.extend_from_slice(&h.finish().to_le_bytes());
+    }
+    out.truncate(bytes);
+    URL_SAFE_NO_PAD.encode(out)
+}
+
+fn pkce_pair() -> (String, String) {
+    let verifier = random_b64(32);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
+fn pct_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn parse_query(query: &str) -> std::collections::HashMap<String, String> {
+    fn decode(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'%' if i + 2 < bytes.len() => {
+                    if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                        out.push(v);
+                        i += 3;
+                        continue;
+                    }
+                    out.push(b'%');
+                    i += 1;
+                }
+                b'+' => {
+                    out.push(b' ');
+                    i += 1;
+                }
+                b => {
+                    out.push(b);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (decode(k), decode(v)))
+        .collect()
+}
+
+fn open_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    let spawned = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let spawned = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let spawned = std::process::Command::new("xdg-open").arg(url).spawn();
+    if let Err(e) = spawned {
+        let _ = crate::config::log(format!("SoundCloud: браузер не открылся ({e}), ссылка: {url}"));
+    }
+}
+
+#[derive(Deserialize)]
+struct TokenResp {
+    access_token: String,
+    #[serde(default)]
+    refresh_token: String,
+    #[serde(default)]
+    expires_in: u64,
+}
+
+fn token_request(form: &[(&str, &str)]) -> Res<TokenResp> {
+    let resp = http()
+        .post(TOKEN_URL)
+        .header(reqwest::header::ACCEPT, "application/json; charset=utf-8")
+        .form(form)
+        .send()
+        .map_err(|e| format!("SoundCloud: сервер входа недоступен ({e})"))?;
+    let status = resp.status();
+    let text = resp.text().unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("SoundCloud: вход не удался ({status}): {}", text.chars().take(160).collect::<String>()));
+    }
+    serde_json::from_str(&text).map_err(|e| format!("SoundCloud: непонятный ответ входа ({e})"))
+}
+
+/// `sub` из JWT access_token: `soundcloud:users:1420460331` -> `1420460331`.
+fn user_id_from_token(token: &str) -> String {
+    let Some(payload) = token.split('.').nth(1) else { return String::new() };
+    let Ok(bytes) = URL_SAFE_NO_PAD.decode(payload) else { return String::new() };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { return String::new() };
+    v["sub"]
+        .as_str()
+        .and_then(|s| s.rsplit(':').next())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn apply_token(session: &mut ScSession, tok: TokenResp) {
+    session.access_token = tok.access_token;
+    if !tok.refresh_token.is_empty() {
+        // refresh_token одноразовый: сохраняем новый, иначе следующий refresh упадёт.
+        session.refresh_token = tok.refresh_token;
+    }
+    session.expires_at = crate::config::now_secs() + tok.expires_in.max(60).saturating_sub(30);
+    if session.user_id.is_empty() {
+        session.user_id = user_id_from_token(&session.access_token);
+    }
+}
+
+fn refresh_session() -> Res<String> {
+    let Some(mut s) = session() else { return Err("SoundCloud: войдите в аккаунт".into()) };
+    if s.refresh_token.is_empty() {
+        return Err("SoundCloud: сессия истекла — войдите в аккаунт заново".into());
+    }
+    let tok = token_request(&[
+        ("grant_type", "refresh_token"),
+        ("client_id", LOGIN_CLIENT_ID),
+        ("refresh_token", &s.refresh_token),
+    ])?;
+    apply_token(&mut s, tok);
+    set_session(Some(s.clone()));
+    Ok(s.access_token)
+}
+
+fn fresh_token() -> Res<Option<String>> {
+    let Some(s) = session() else { return Ok(None) };
+    if s.expires_at > crate::config::now_secs() + 20 && !s.access_token.is_empty() {
+        return Ok(Some(s.access_token));
+    }
+    refresh_session().map(Some)
+}
+
+fn login_page_ok() -> &'static str {
+    "<!doctype html><meta charset=utf-8><body style='background:#101012;color:#eee;font-family:Segoe UI,Arial;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h1 style='color:#ff5500'>Готово</h1><p>Вход выполнен. Можно закрыть вкладку и вернуться в приложение.</p></div></body>"
+}
+
+fn login_page_err(msg: &str) -> String {
+    format!(
+        "<!doctype html><meta charset=utf-8><body style='background:#101012;color:#eee;font-family:Segoe UI,Arial;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h1 style='color:#ff5500'>Ошибка входа</h1><p>{}</p></div></body>",
+        msg.replace('<', "&lt;").replace('>', "&gt;")
+    )
+}
+
+fn send_http(stream: &mut std::net::TcpStream, status: &str, body: &str) {
+    let resp = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.flush();
+}
+
+/// Вход через системный браузер: PKCE + локальный callback на 127.0.0.1:8765.
+/// Блокирующий — вызывать из фонового потока; ждёт до 5 минут.
+pub fn login() -> Res<()> {
+    let (verifier, challenge) = pkce_pair();
+    let state = random_b64(16);
+    let listener = TcpListener::bind(("127.0.0.1", 8765))
+        .map_err(|e| format!("SoundCloud: не занять порт 8765 для входа ({e})"))?;
+    listener.set_nonblocking(true).map_err(|e| format!("SoundCloud: {e}"))?;
+    let url = format!(
+        "{AUTHORIZE}?client_id={LOGIN_CLIENT_ID}&redirect_uri={}&response_type=code&code_challenge={challenge}&code_challenge_method=S256&state={state}",
+        pct_encode(REDIRECT_URI)
+    );
+    let _ = crate::config::log("SoundCloud: открываю браузер для входа");
+    open_browser(&url);
+
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let code = loop {
+        if Instant::now() > deadline {
+            return Err("SoundCloud: время ожидания входа истекло".into());
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let target = request.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("");
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
+                if path != "/callback" && path != "/callback/" {
+                    send_http(&mut stream, "404 Not Found", "not found");
+                    continue;
+                }
+                let params = parse_query(query);
+                let err = params.get("error").cloned().unwrap_or_default();
+                let st = params.get("state").cloned().unwrap_or_default();
+                let got = params.get("code").cloned().unwrap_or_default();
+                if !err.is_empty() {
+                    let text = params.get("error_description").cloned().unwrap_or_else(|| err.clone());
+                    send_http(&mut stream, "400 Bad Request", &login_page_err(&text));
+                    return Err(format!("SoundCloud: вход отклонён — {err}: {text}"));
+                }
+                if st != state {
+                    send_http(&mut stream, "400 Bad Request", &login_page_err("Параметр state не совпал."));
+                    return Err("SoundCloud: состояние входа не совпало".into());
+                }
+                if got.is_empty() {
+                    send_http(&mut stream, "400 Bad Request", &login_page_err("В ответе нет кода авторизации."));
+                    continue;
+                }
+                send_http(&mut stream, "200 OK", login_page_ok());
+                break got;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            Err(e) => return Err(format!("SoundCloud: {e}")),
+        }
+    };
+    drop(listener);
+
+    let tok = token_request(&[
+        ("grant_type", "authorization_code"),
+        ("client_id", LOGIN_CLIENT_ID),
+        ("redirect_uri", REDIRECT_URI),
+        ("code_verifier", &verifier),
+        ("code", &code),
+    ])?;
+    let mut s = ScSession::default();
+    apply_token(&mut s, tok);
+    // Профиль подтягиваем, если api-v2 принял токен; иначе логин всё равно сохраняем.
+    if let Ok(me) = me_with(&s.access_token) {
+        s.username = me.username;
+        s.avatar = me.avatar;
+        s.permalink = me.permalink;
+        if !me.id.is_empty() {
+            s.user_id = me.id;
+        }
+    }
+    let _ = crate::config::log(format!("SoundCloud: вход выполнен, user_id={}", s.user_id));
+    set_session(Some(s));
+    *likes_cache().lock().unwrap() = None;
+    Ok(())
+}
+
+pub fn logout() {
+    set_session(None);
+    *likes_cache().lock().unwrap() = None;
+    audio_cache().lock().unwrap().clear();
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ScUser {
+    pub id: String,
+    pub username: String,
+    pub avatar: String,
+    pub followers: u64,
+    pub track_count: u64,
+    pub playlist_count: u64,
+    pub permalink: String,
+    pub verified: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ScPlaylist {
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub author_id: String,
+    pub track_count: u64,
+    pub duration_ms: u64,
+    pub cover: String,
+    pub tracks: Vec<Track>,
+}
+
+/// `i1` → `i2`; размер остаётся `-large`: файлы крупнее ~16 КБ DPI тоже режет.
 fn cover_uri(url: &str) -> String {
     url.trim_start_matches("https://")
         .trim_start_matches("http://")
         .replacen("i1.sndcdn.com", COVER_HOST, 1)
+}
+
+fn user_from(v: &Value) -> ScUser {
+    let id = v["id"].as_i64().map(|n| n.to_string()).unwrap_or_default();
+    ScUser {
+        id,
+        username: v["username"].as_str().unwrap_or_default().to_string(),
+        avatar: v["avatar_url"].as_str().map(cover_uri).unwrap_or_default(),
+        followers: v["followers_count"].as_u64().unwrap_or(0),
+        track_count: v["track_count"].as_u64().unwrap_or(0),
+        playlist_count: v["playlist_count"].as_u64().unwrap_or(0),
+        permalink: v["permalink_url"].as_str().unwrap_or_default().to_string(),
+        verified: v["verified"].as_bool().unwrap_or(false),
+    }
+}
+
+fn playlist_from(v: &Value) -> ScPlaylist {
+    let user = &v["user"];
+    let tracks: Vec<Track> = v["tracks"]
+        .as_array()
+        .map(|a| a.iter().filter_map(track_from).collect())
+        .unwrap_or_default();
+    ScPlaylist {
+        id: v["id"].as_i64().map(|n| n.to_string()).unwrap_or_default(),
+        title: v["title"].as_str().unwrap_or_default().to_string(),
+        author: user["username"].as_str().unwrap_or_default().to_string(),
+        author_id: user["id"].as_i64().map(|n| n.to_string()).unwrap_or_default(),
+        track_count: v["track_count"].as_u64().unwrap_or(tracks.len() as u64),
+        duration_ms: v["duration"].as_u64().unwrap_or(0),
+        cover: v["artwork_url"]
+            .as_str()
+            .or_else(|| user["avatar_url"].as_str())
+            .map(cover_uri)
+            .unwrap_or_default(),
+        tracks,
+    }
 }
 
 fn track_from(t: &Value) -> Option<Track> {
@@ -115,37 +638,244 @@ fn track_from(t: &Value) -> Option<Track> {
     })
 }
 
+fn bare_id(id: &str) -> &str {
+    id.strip_prefix("sc:").unwrap_or(id)
+}
+
 pub fn search(text: &str) -> Res<Search> {
     let v = api_get("/search/tracks", &[("q", text), ("limit", "50"), ("app_locale", "ru")])?;
     let tracks = v["collection"].as_array().map(|a| a.iter().filter_map(track_from).collect()).unwrap_or_default();
     Ok(Search { tracks, ..Default::default() })
 }
 
+pub fn search_playlists(text: &str) -> Res<Vec<ScPlaylist>> {
+    let v = api_get("/search/playlists", &[("q", text), ("limit", "24"), ("app_locale", "ru")])?;
+    Ok(v["collection"].as_array().map(|a| a.iter().map(playlist_from).collect()).unwrap_or_default())
+}
+
+pub fn search_users(text: &str) -> Res<Vec<ScUser>> {
+    let v = api_get("/search/users", &[("q", text), ("limit", "20"), ("app_locale", "ru")])?;
+    Ok(v["collection"].as_array().map(|a| a.iter().map(user_from).collect()).unwrap_or_default())
+}
+
+pub fn playlist(id: &str) -> Res<ScPlaylist> {
+    let v = api_get(&format!("/playlists/{}", bare_id(id)), &[])?;
+    Ok(playlist_from(&v))
+}
+
+fn me_with(token: &str) -> Res<ScUser> {
+    let cid = client_id()?;
+    let resp = http()
+        .get(format!("{API}/me"))
+        .query(&[("client_id", cid.as_str())])
+        .header(reqwest::header::AUTHORIZATION, format!("OAuth {token}"))
+        .send()
+        .map_err(|e| format!("SoundCloud: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("SoundCloud: /me ответил {}", resp.status().as_u16()));
+    }
+    let v: Value = resp.json().map_err(|e| format!("SoundCloud: {e}"))?;
+    Ok(user_from(&v))
+}
+
+pub fn me() -> Res<ScUser> {
+    let token = fresh_token()?.ok_or("SoundCloud: войдите в аккаунт")?;
+    me_with(&token)
+}
+
+pub fn user(id: &str) -> Res<ScUser> {
+    let v = api_get(&format!("/users/{}", bare_id(id)), &[])?;
+    Ok(user_from(&v))
+}
+
+pub fn user_tracks(id: &str) -> Res<Vec<Track>> {
+    let v = api_get(&format!("/users/{}/tracks", bare_id(id)), &[("limit", "50"), ("linked_partitioning", "1")])?;
+    Ok(v["collection"].as_array().map(|a| a.iter().filter_map(track_from).collect()).unwrap_or_default())
+}
+
+pub fn user_playlists(id: &str) -> Res<Vec<ScPlaylist>> {
+    let v = api_get(&format!("/users/{}/playlists", bare_id(id)), &[("limit", "50"), ("linked_partitioning", "1")])?;
+    Ok(v["collection"].as_array().map(|a| a.iter().map(playlist_from).collect()).unwrap_or_default())
+}
+
+// ---------------------------------------------------------------------------
+// Лайки: список читается анонимно, постановка/снятие — только с токеном
+// ---------------------------------------------------------------------------
+
+fn likes_cache() -> &'static Mutex<Option<HashSet<String>>> {
+    static C: OnceLock<Mutex<Option<HashSet<String>>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+fn liked_ids() -> Vec<String> {
+    store().lock().unwrap().liked.iter().map(|s| s.id.clone()).collect()
+}
+
+fn sync_likes_cache() {
+    let ids: HashSet<String> = liked_ids().into_iter().collect();
+    *likes_cache().lock().unwrap() = Some(ids);
+}
+
+pub fn local_likes() -> Vec<Track> {
+    store().lock().unwrap().liked.iter().map(|s| s.to_track()).collect()
+}
+
+/// Понравившиеся: с аккаунтом — из SoundCloud, без него — локальные из sc.json.
+pub fn liked_tracks() -> Res<Vec<Track>> {
+    if let Some(s) = session() {
+        if !s.user_id.is_empty() {
+            match api_get(&format!("/users/{}/likes", s.user_id), &[("limit", "50"), ("linked_partitioning", "1")]) {
+                Ok(v) => {
+                    let items = v["collection"].as_array().cloned().unwrap_or_default();
+                    let tracks: Vec<Track> = items
+                        .iter()
+                        .filter_map(|it| {
+                            let t = if it.get("track").is_some() { &it["track"] } else { it };
+                            track_from(t)
+                        })
+                        .collect();
+                    let saved: Vec<ScSavedTrack> = tracks.iter().map(ScSavedTrack::from_track).collect();
+                    with_file(|f| f.liked = saved);
+                    sync_likes_cache();
+                    return Ok(tracks);
+                }
+                Err(e) => crate::config::log(format!("SoundCloud: лайки из аккаунта не загрузились ({e}), беру локальные")),
+            }
+        }
+    }
+    sync_likes_cache();
+    Ok(local_likes())
+}
+
+pub fn is_liked(track_id: &str) -> bool {
+    let key = format!("sc:{}", bare_id(track_id));
+    let mut cache = likes_cache().lock().unwrap();
+    if cache.is_none() {
+        *cache = Some(liked_ids().into_iter().collect());
+    }
+    cache.as_ref().is_some_and(|set| set.contains(&key))
+}
+
+/// Лайк: если есть вход — пробуем и в SoundCloud, но всегда сохраняем локально,
+/// чтобы лайк не терялся при отказе токена.
+pub fn set_like(t: &Track, liked: bool) -> Res<()> {
+    let key = format!("sc:{}", bare_id(&t.id));
+    if let Some(s) = session() {
+        if !s.user_id.is_empty() {
+            let method = if liked { reqwest::Method::PUT } else { reqwest::Method::DELETE };
+            if let Err(e) = api_auth(method, &format!("/users/{}/likes/tracks/{}", s.user_id, bare_id(&t.id)), &[]) {
+                crate::config::log(format!("SoundCloud: лайк не ушёл в аккаунт ({e})"));
+            }
+        }
+    }
+    let mut cache = likes_cache().lock().unwrap();
+    let set = cache.get_or_insert_with(|| liked_ids().into_iter().collect());
+    if liked {
+        set.insert(key.clone());
+    } else {
+        set.remove(&key);
+    }
+    drop(cache);
+    with_file(|f| {
+        f.liked.retain(|x| x.id != key);
+        if liked {
+            f.liked.insert(0, ScSavedTrack::from_track(t));
+        }
+    });
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// История прослушивания (локальная, новые сверху)
+// ---------------------------------------------------------------------------
+
+const HISTORY_MAX: usize = 60;
+
+pub fn history_add(t: &Track) {
+    with_file(|f| {
+        f.history.retain(|x| x.id != t.id);
+        f.history.insert(0, ScSavedTrack::from_track(t));
+        f.history.truncate(HISTORY_MAX);
+    });
+}
+
+pub fn history_list() -> Vec<Track> {
+    store().lock().unwrap().history.iter().map(|s| s.to_track()).collect()
+}
+
+pub fn history_clear() {
+    with_file(|f| f.history.clear());
+}
+
+// ---------------------------------------------------------------------------
+// Звук: прогрессив или HLS (fMP4), кусками по 16 КБ; релей Cloudflare Worker
+// ---------------------------------------------------------------------------
+
+fn audio_cache() -> &'static Mutex<Vec<(String, Arc<Vec<u8>>)>> {
+    static C: OnceLock<Mutex<Vec<(String, Arc<Vec<u8>>)>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn cached_audio(id: &str) -> Option<Vec<u8>> {
+    let mut cache = audio_cache().lock().unwrap();
+    let pos = cache.iter().position(|(k, _)| k == id)?;
+    let (_, data) = cache.remove(pos);
+    let out = data.as_ref().clone();
+    cache.push((id.to_string(), data));
+    Some(out)
+}
+
+fn remember_audio(id: &str, data: Vec<u8>) {
+    let mut cache = audio_cache().lock().unwrap();
+    cache.retain(|(k, _)| k != id);
+    cache.push((id.to_string(), Arc::new(data)));
+    while cache.len() > AUDIO_CACHE {
+        cache.remove(0);
+    }
+}
+
+/// Предзагрузка следующего трека очереди: пока играет текущий, следующий уже качается.
+pub fn prefetch(track_id: &str) {
+    let id = bare_id(track_id).to_string();
+    if audio_cache().lock().unwrap().iter().any(|(k, _)| k == &id) {
+        return;
+    }
+    static PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let pending = PENDING.get_or_init(|| Mutex::new(HashSet::new()));
+    if !pending.lock().unwrap().insert(id.clone()) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _ = track_audio(&id);
+        if let Some(p) = PENDING.get() {
+            p.lock().unwrap().remove(&id);
+        }
+    });
+}
+
 /// `id` — без префикса `sc:`.
 pub fn track_audio(id: &str) -> Res<Vec<u8>> {
+    let id = bare_id(id);
+    if let Some(data) = cached_audio(id) {
+        return Ok(data);
+    }
     let v = api_get(&format!("/tracks/{id}"), &[])?;
     let auth = v["track_authorization"].as_str().unwrap_or_default();
     let list = v["media"]["transcodings"].as_array().ok_or("SoundCloud: трек закрыт по региону или удалён")?;
     let progressive = list.iter().find(|t| t["format"]["protocol"].as_str() == Some("progressive"));
-    match progressive.or_else(|| list.first()) {
+    let data = match progressive.or_else(|| list.first()) {
         Some(t) if t["format"]["protocol"].as_str() == Some("progressive") => {
             let url = resolve(t, auth)?;
-            fetch(&url)
+            fetch(&url)?
         }
-        Some(t) => hls(t, auth),
-        None => Err("SoundCloud: нет доступных транскодингов".into()),
-    }
+        Some(t) => hls(t, auth)?,
+        None => return Err("SoundCloud: нет доступных транскодингов".into()),
+    };
+    remember_audio(id, data.clone());
+    Ok(data)
 }
 
-/// Транскодинг отдаёт не файл, а JSON `{"url": "..."}` — по нему и лежит звук.
-fn resolve(t: &Value, auth: &str) -> Res<String> {
-    let url = with_auth(t["url"].as_str().ok_or("SoundCloud: нет ссылки на трек")?, auth)?;
-    let body = fetch(&url)?;
-    let text = String::from_utf8_lossy(&body);
-    find_after(&text, "\"url\":\"").map(|u| u.replace("\\/", "/")).ok_or_else(|| "SoundCloud: не удалось получить ссылку на поток".into())
-}
-
-/// Ссылку ломает `client_id`, а иногда ещё и `track_authorization`.
+/// Ссылку открывает `client_id`, а иногда ещё и `track_authorization`.
 fn with_auth(url: &str, auth: &str) -> Res<String> {
     let sep = if url.contains('?') { '&' } else { '?' };
     let mut full = format!("{url}{sep}client_id={}", client_id()?);
@@ -156,13 +886,46 @@ fn with_auth(url: &str, auth: &str) -> Res<String> {
     Ok(full)
 }
 
-/// Любую ссылку SoundCloud тянем кусками: и плейлист, и init-сегмент, и сами куски.
+/// Транскодинг отдаёт JSON `{"url": "..."}` — это уже ссылка на медиа-поток.
+fn resolve(t: &Value, auth: &str) -> Res<String> {
+    let url = with_auth(t["url"].as_str().ok_or("SoundCloud: нет ссылки на трек")?, auth)?;
+    // JSON маленький и идёт с api-v2 — релей здесь не нужен, только лишний хоп.
+    let body = http()
+        .get(&url)
+        .send()
+        .and_then(|r| r.error_for_status()?.bytes())
+        .map_err(|e| format!("SoundCloud: {e}"))?;
+    let text = String::from_utf8_lossy(&body).into_owned();
+    find_after(&text, "\"url\":\"").map(|u| u.replace("\\/", "/")).ok_or_else(|| "SoundCloud: не удалось получить ссылку на поток".into())
+}
+
+fn relay_target(url: &str) -> Option<String> {
+    let relay = relay_url();
+    if relay.is_empty() {
+        None
+    } else {
+        Some(format!("{relay}?u={}", pct_encode(url)))
+    }
+}
+
+/// Медиа-запрос: через релей одним потоком, иначе кусками по 16 КБ.
 fn fetch(url: &str) -> Res<Vec<u8>> {
+    if let Some(target) = relay_target(url) {
+        let resp = http()
+            .get(&target)
+            .send()
+            .map_err(|e| format!("SoundCloud (релей): {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("SoundCloud (релей): ответ {}", status.as_u16()));
+        }
+        return resp.bytes().map(|b| b.to_vec()).map_err(|e| format!("SoundCloud (релей): {e}"));
+    }
     let urls = [url.to_string()];
     fetch_segments(&urls)?.pop().ok_or_else(|| "SoundCloud: пустой ответ".to_string())
 }
 
-/// Сплошного файла у SoundCloud обычно нет: отдаётся HLS из fMP4 — init-сегмент плюс куски.
+/// HLS/fMP4: init-сегмент + dataNNN.m4s склеиваются в один буфер.
 fn hls(t: &Value, auth: &str) -> Res<Vec<u8>> {
     let manifest = resolve(t, auth)?;
     let body = fetch(&manifest)?;
@@ -193,16 +956,15 @@ fn hls(t: &Value, auth: &str) -> Res<Vec<u8>> {
     Ok(out)
 }
 
-/// Полный размер файла из заголовка `Content-Range: bytes 0-16383/122679`.
+/// Хвост `Content-Range: bytes 0-16383/122679` -> общий размер.
 fn total_of(content_range: &str) -> Option<u64> {
     content_range.rsplit('/').next()?.trim().parse().ok()
 }
 
-/// shortcut: DPI (ТСПУ) глушит ответ этого хоста длиннее ~16 КБ — заголовки приходят, тело
-/// стоит. Поэтому сегмент тянем кусками по 16 КБ независимыми запросами; перейти на обычную
-/// загрузку, когда провайдер перестанет это делать.
+/// shortcut: DPI (РФ) режет ответ длиннее ~16–22 КБ — Range по 16 КБ надёжен.
+/// Сегменты качаются параллельно; после появления релея `fetch_part` не используется.
 fn fetch_part(url: &str, from: u64, to: u64) -> Res<(Vec<u8>, Option<u64>)> {
-    let resp = http()
+    let resp = chunk_http()
         .get(url)
         .header(reqwest::header::RANGE, format!("bytes={from}-{to}"))
         .send()
@@ -232,7 +994,7 @@ fn retry<T>(mut f: impl FnMut() -> Res<T>) -> Res<T> {
     Err(last)
 }
 
-/// Задачи качаются параллельно: по одному куску трек собирался бы минутами.
+/// Куски качаются параллельно: последовательно трек собирается секундами.
 fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Res<R> + Sync) -> Res<Vec<R>> {
     let next = AtomicUsize::new(0);
     let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
@@ -256,12 +1018,15 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Res<R> + Sync) 
     }
     slots
         .into_iter()
-        .map(|slot| slot.into_inner().unwrap().ok_or_else(|| "SoundCloud: потерялся кусок".to_string()))
+        .map(|slot| slot.into_inner().unwrap().ok_or_else(|| "SoundCloud: потерялся сегмент".to_string()))
         .collect()
 }
 
-/// Сегменты одним заходом: сначала по первому куску узнаём размеры, потом докачиваем остальное.
+/// Забрать файлы из SoundCloud. Через релей — целым ответом, напрямую — кусками.
 fn fetch_segments(urls: &[String]) -> Res<Vec<Vec<u8>>> {
+    if let Some(_) = relay_target(urls.first().map(String::as_str).unwrap_or_default()) {
+        return parallel_map(urls, |u| fetch(u));
+    }
     let heads = parallel_map(urls, |u| fetch_part(u, 0, CHUNK - 1))?;
     let mut tasks: Vec<(usize, u64, u64)> = Vec::new();
     for (i, (_, total)) in heads.iter().enumerate() {
@@ -315,6 +1080,60 @@ mod tests {
     }
 
     #[test]
+    fn pkce_matches_rfc_vector() {
+        // RFC 7636, приложение B.
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        let (v, c) = pkce_pair();
+        assert_eq!(URL_SAFE_NO_PAD.encode(Sha256::digest(v.as_bytes())), c);
+        assert!(v.len() >= 43 && !c.is_empty());
+    }
+
+    #[test]
+    fn query_param_encoding() {
+        let url = "http://127.0.0.1:8765/callback";
+        assert_eq!(pct_encode(url), "http%3A%2F%2F127.0.0.1%3A8765%2Fcallback");
+        assert_eq!(pct_encode("a-b_c.d~"), "a-b_c.d~");
+        let q = parse_query("code=abc%2Fdef&state=x+y&error=");
+        assert_eq!(q.get("code").map(String::as_str), Some("abc/def"));
+        assert_eq!(q.get("state").map(String::as_str), Some("x y"));
+    }
+
+    #[test]
+    fn user_id_and_user_fields_are_parsed() {
+        assert_eq!(
+            user_id_from_token("hdr.eyJzdWIiOiJzb3VuZGNsb3VkOnVzZXJzOjE0MjA0NjAzMzEifQ.sig"),
+            "1420460331"
+        );
+        let v: Value = serde_json::from_str(
+            r#"{"id":7,"username":"u","avatar_url":"https://i1.sndcdn.com/a-large.jpg","followers_count":12,"track_count":3,"playlist_count":2,"permalink_url":"https://soundcloud.com/u","verified":true}"#,
+        )
+        .unwrap();
+        let u = user_from(&v);
+        assert_eq!(u.id, "7");
+        assert_eq!(u.avatar, "i2.sndcdn.com/a-large.jpg");
+        assert_eq!(u.followers, 12);
+        assert!(u.verified);
+    }
+
+    #[test]
+    fn playlist_fields_are_parsed() {
+        let v: Value = serde_json::from_str(
+            r#"{"id":99,"title":"Mix","track_count":2,"duration":61000,"artwork_url":"https://i1.sndcdn.com/p-large.jpg","user":{"id":5,"username":"auth"},"tracks":[{"id":1,"title":"t","duration":1000,"user":{"id":5,"username":"auth"}}]}"#,
+        )
+        .unwrap();
+        let p = playlist_from(&v);
+        assert_eq!(p.id, "99");
+        assert_eq!(p.author, "auth");
+        assert_eq!(p.cover, "i2.sndcdn.com/p-large.jpg");
+        assert_eq!(p.tracks.len(), 1);
+        assert_eq!(p.tracks[0].id, "sc:1");
+        assert_eq!(bare_id("sc:123"), "123");
+        assert_eq!(bare_id("123"), "123");
+    }
+
+    #[test]
     fn blocked_tracks_are_skipped() {
         let v: Value = serde_json::from_str(
             r#"{"id":1,"policy":"BLOCK","title":"t","user":{"username":"u","id":2}}"#,
@@ -329,5 +1148,17 @@ mod tests {
         assert_eq!(t.id, "sc:1");
         assert_eq!(t.artists, "u");
         assert_eq!(t.duration_ms, 1000);
+    }
+
+    #[test]
+    #[ignore]
+    fn real_hls_track_decodes() {
+        let data = track_audio("2398021050").expect("audio");
+        eprintln!("bytes: {}, head: {:?}", data.len(), &data[..data.len().min(24)]);
+        let buf = crate::stream::Buf::complete_bytes(data);
+        match crate::audio_decoder::Decoder::new(buf.reader()) {
+            Ok(_) => eprintln!("decode ok"),
+            Err(e) => panic!("decode failed: {e}"),
+        }
     }
 }

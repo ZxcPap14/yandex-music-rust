@@ -1,0 +1,1654 @@
+// Режим SoundCloud: отдельная навигация и страницы в том же окне.
+// Свои цвета (#0b0b0d, акцент #ff5500) — тёмная тема приложения остаётся под Яндексом.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon, Cover, Field } from "widgets.slint";
+import { TrackRow } from "rows.slint";
+import { T, App, Page, TrackItem, ScCard } from "state.slint";
+
+component CloudGlyph inherits Rectangle {
+    in property <brush> ink: #ff5500;
+    width: 34px;
+    height: 26px;
+    Rectangle {
+        y: parent.height * 0.4;
+        width: parent.width;
+        height: parent.height * 0.6;
+        border-radius: parent.height * 0.3;
+        background: ink;
+    }
+    Rectangle {
+        x: parent.width * 0.12;
+        y: parent.height * 0.08;
+        width: parent.height * 0.7;
+        height: parent.height * 0.7;
+        border-radius: parent.height * 0.35;
+        background: ink;
+    }
+    Rectangle {
+        x: parent.width * 0.38;
+        y: 0px;
+        width: parent.height * 0.78;
+        height: parent.height * 0.78;
+        border-radius: parent.height * 0.39;
+        background: ink;
+    }
+}
+
+component StrokeGlyph inherits Path {
+    in property <brush> ink: #f4f4f5;
+    in property <length> gsize: 20px;
+    width: gsize;
+    height: gsize;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: ink;
+    stroke-width: 2px;
+}
+
+component FillGlyph inherits Path {
+    in property <brush> ink: #f4f4f5;
+    in property <length> gsize: 20px;
+    width: gsize;
+    height: gsize;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: ink;
+    stroke: transparent;
+}
+
+// Пути иконок (viewBox 24×24).
+component SearchGlyph inherits StrokeGlyph {
+    commands: "M 11 4 C 7.1 4 4 7.1 4 11 C 4 14.9 7.1 18 11 18 C 14.9 18 18 14.9 18 11 C 18 7.1 14.9 4 11 4 Z M 16.4 16.4 L 21 21";
+}
+component HomeGlyph inherits StrokeGlyph {
+    commands: "M 3 11 L 12 3 L 21 11 L 21 21 L 15 21 L 15 14 L 9 14 L 9 21 L 3 21 Z";
+}
+component HeartGlyph inherits StrokeGlyph {
+    commands: "M 12 20 C 7 16.5 3 13 3 8.8 C 3 6 5.2 4 8 4 C 9.6 4 11 4.8 12 6 C 13 4.8 14.4 4 16 4 C 18.8 4 21 6 21 8.8 C 21 13 17 16.5 12 20 Z";
+}
+component HeartFillGlyph inherits FillGlyph {
+    commands: "M 12 20 C 7 16.5 3 13 3 8.8 C 3 6 5.2 4 8 4 C 9.6 4 11 4.8 12 6 C 13 4.8 14.4 4 16 4 C 18.8 4 21 6 21 8.8 C 21 13 17 16.5 12 20 Z";
+}
+component ClockGlyph inherits StrokeGlyph {
+    commands: "M 12 3 C 7 3 3 7 3 12 C 3 17 7 21 12 21 C 17 21 21 17 21 12 C 21 7 17 3 12 3 Z M 12 7 L 12 12 L 16 14";
+}
+component StarGlyph inherits FillGlyph {
+    commands: "M 12 2 L 14.9 8.6 L 22 9.2 L 16.6 13.9 L 18.2 21 L 12 17.3 L 5.8 21 L 7.4 13.9 L 2 9.2 L 9.1 8.6 Z";
+}
+
+
+component Divider inherits Rectangle {
+    height: 1px;
+    background: #ffffff14;
+}
+
+component SecLabel inherits Text {
+    height: 20px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    color: #6a6a72;
+    vertical-alignment: center;
+}
+
+component ScNavLink inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <string> kbd;
+    in property <string> kind;
+    callback clicked();
+    height: 44px;
+    border-radius: 10px;
+    background: ta.has-hover ? #ffffff0d : transparent;
+    if kind == "search": SearchGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
+    if kind == "home": HomeGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
+    if kind == "heart": HeartGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
+    if kind == "clock": ClockGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
+    Text {
+        x: 44px;
+        y: 0;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 14px;
+        font-weight: 600;
+        color: root.selected ? #f4f4f5 : #a7a7b0;
+    }
+    if root.kbd != "": Rectangle {
+        x: parent.width - self.width - 8px;
+        y: 11px;
+        width: 46px;
+        height: 22px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: #ffffff1a;
+        Text {
+            text: root.kbd;
+            font-size: 10px;
+            font-weight: 600;
+            color: #6a6a72;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ColItem inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <brush> bg;
+    in property <string> kind;
+    callback clicked();
+    height: 46px;
+    border-radius: 10px;
+    background: ta.has-hover ? #ffffff0d : transparent;
+    Rectangle {
+        x: 6px;
+        y: 6px;
+        width: 34px;
+        height: 34px;
+        border-radius: 17px;
+        background: root.bg;
+    }
+    if kind == "heart": HeartFillGlyph { x: 15px; y: 15px; gsize: 16px; ink: #ffffff; }
+    if kind == "clock": ClockGlyph { x: 15px; y: 15px; gsize: 16px; ink: #ffffff; }
+    Text {
+        x: 50px;
+        y: 4px;
+        width: parent.width - 56px;
+        text: root.title;
+        overflow: elide;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #f4f4f5;
+    }
+    Text {
+        x: 50px;
+        y: 22px;
+        width: parent.width - 56px;
+        text: root.sub;
+        overflow: elide;
+        font-size: 10.5px;
+        color: #8d8d95;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Левая панель режима SoundCloud: логотип, меню, переключатель сервиса, коллекция, профиль.
+export component ScNavbar inherits Rectangle {
+    width: 204px;
+
+    VerticalLayout {
+        x: 10px;
+        y: 14px;
+        width: parent.width - 20px;
+        height: parent.height - 28px;
+        spacing: 4px;
+
+        Rectangle {
+            height: 52px;
+            CloudGlyph { x: 8px; y: 13px; }
+            HorizontalLayout {
+                x: 48px;
+                y: 0;
+                height: 52px;
+                alignment: start;
+                spacing: 0px;
+                Text {
+                    text: "Sound";
+                    font-size: 20px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                    color: #f4f4f5;
+                }
+                Text {
+                    text: "Cloud";
+                    font-size: 20px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                    color: #ff5500;
+                }
+            }
+        }
+
+        ScNavLink {
+            text: "Поиск";
+            kind: "search";
+            kbd: "Ctrl+K";
+            selected: App.page == Page.sc-search || App.page == Page.sc-artist || App.page == Page.sc-playlist;
+            clicked => { App.sc-open-search(); }
+        }
+        ScNavLink {
+            text: "Главная";
+            kind: "home";
+            selected: App.page == Page.sc-home;
+            clicked => { App.sc-open-home(); }
+        }
+        ScNavLink {
+            text: "Мне нравится";
+            kind: "heart";
+            selected: App.page == Page.sc-favorites;
+            clicked => { App.sc-open-favorites(); }
+        }
+        ScNavLink {
+            text: "История";
+            kind: "clock";
+            selected: App.page == Page.sc-history;
+            clicked => { App.sc-open-history(); }
+        }
+
+        Rectangle { height: 8px; }
+        Divider { }
+        Rectangle { height: 4px; }
+
+        SecLabel { text: "СЕРВИС"; }
+
+        // Переключатель сервиса: [★ Яндекс | ☁ SoundCloud], активен SoundCloud.
+        Rectangle {
+            height: 42px;
+            border-radius: 12px;
+            background: #111114;
+            border-width: 1px;
+            border-color: #ffffff14;
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                width: (parent.width - 12px) / 2;
+                height: 34px;
+                border-radius: 9px;
+                background: ta-y.has-hover ? #ffffff10 : transparent;
+            }
+            HorizontalLayout {
+                x: 4px;
+                y: 4px;
+                width: (parent.width - 12px) / 2;
+                height: 34px;
+                alignment: center;
+                spacing: 5px;
+                StarGlyph { gsize: 13px; ink: #ffdb4d; }
+                Text { text: "Яндекс"; font-size: 12px; font-weight: 700; color: #a7a7b0; vertical-alignment: center; }
+            }
+            ta-y := TouchArea {
+                x: 4px;
+                y: 4px;
+                width: (parent.width - 12px) / 2;
+                height: 34px;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.service-select(0); }
+            }
+            Rectangle {
+                x: (parent.width) / 2 + 2px;
+                y: 4px;
+                width: (parent.width - 12px) / 2;
+                height: 34px;
+                border-radius: 9px;
+                background: #ff5500;
+            }
+            HorizontalLayout {
+                x: parent.width / 2 + 2px;
+                y: 4px;
+                width: (parent.width - 12px) / 2;
+                height: 34px;
+                alignment: center;
+                spacing: 5px;
+                CloudGlyph { width: 13px; height: 10px; ink: #ffffff; }
+                Text { text: "SoundCloud"; font-size: 11px; font-weight: 700; color: #ffffff; vertical-alignment: center; }
+            }
+            ta-s := TouchArea {
+                x: parent.width / 2 + 2px;
+                y: 4px;
+                width: (parent.width - 12px) / 2;
+                height: 34px;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.service-select(1); }
+            }
+        }
+        Rectangle {
+            height: 20px;
+            Text {
+                x: 4px;
+                y: 0;
+                height: parent.height;
+                vertical-alignment: center;
+                text: "Переключить режим";
+                font-size: 10.5px;
+                color: #6a6a72;
+            }
+            Text {
+                x: 0;
+                y: 0;
+                width: parent.width - 4px;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: "Ctrl+Shift+S";
+                font-size: 10px;
+                font-weight: 600;
+                color: #8d8d95;
+            }
+        }
+
+        Rectangle { height: 4px; }
+        Divider { }
+        Rectangle { height: 4px; }
+
+        SecLabel { text: "КОЛЛЕКЦИЯ"; }
+        ColItem {
+            title: "Мне нравится";
+            sub: App.sc-likes-count > 0 ? App.sc-likes-count + " треков" : "Лайки";
+            bg: @linear-gradient(135deg, #ff5500 0%, #ff8a00 100%);
+            kind: "heart";
+            clicked => { App.sc-open-favorites(); }
+        }
+        ColItem {
+            title: "Недавно играли";
+            sub: "История";
+            bg: @linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+            kind: "clock";
+            clicked => { App.sc-open-history(); }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // Профиль. Без входа — кнопка «Войти в SoundCloud».
+        Rectangle {
+            height: 46px;
+            border-radius: 12px;
+            background: ta-p.has-hover ? #ffffff0d : transparent;
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                width: 38px;
+                height: 38px;
+                border-radius: 19px;
+                background: @linear-gradient(135deg, #ff5500 0%, #c026d3 100%);
+                CloudGlyph { x: 8px; y: 11px; width: 22px; height: 17px; ink: #ffffff; }
+                if App.sc-user-avatar.width > 0 && App.sc-logged-in: Cover {
+                    width: 38px;
+                    height: 38px;
+                    round: true;
+                    source: App.sc-user-avatar;
+                }
+            }
+            Text {
+                x: 50px;
+                y: 4px;
+                width: parent.width - 54px;
+                text: App.sc-logged-in ? App.sc-user-name : "Войти";
+                overflow: elide;
+                font-size: 12.5px;
+                font-weight: 600;
+                color: #f4f4f5;
+            }
+            Rectangle {
+                x: 50px;
+                y: 22px;
+                width: tag.preferred-width + 14px;
+                height: 16px;
+                border-radius: 8px;
+                background: App.sc-logged-in ? #ff550024 : #ffffff14;
+                tag := Text {
+                    x: 7px;
+                    y: 0;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: App.sc-logged-in ? "SoundCloud" : "без аккаунта";
+                    font-size: 9px;
+                    font-weight: 700;
+                    color: App.sc-logged-in ? #ffb188 : #9a9aa3;
+                }
+            }
+            ta-p := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.sc-account-toggle(); }
+            }
+        }
+    }
+
+    // Мини-меню аккаунта над профилем.
+    if App.sc-account-open: Rectangle {
+        x: 8px;
+        y: parent.height - 258px;
+        width: parent.width - 16px;
+        height: 196px;
+        border-radius: 14px;
+        background: #16161a;
+        border-width: 1px;
+        border-color: #ffffff1f;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000080;
+        Text {
+            x: 12px;
+            y: 10px;
+            width: parent.width - 24px;
+            text: App.sc-logged-in ? App.sc-user-name : "SoundCloud";
+            overflow: elide;
+            font-size: 13px;
+            font-weight: 700;
+            color: #f4f4f5;
+        }
+        Text {
+            x: 12px;
+            y: 28px;
+            width: parent.width - 24px;
+            text: App.sc-logged-in ? "Аккаунт подключён" : "Вход не выполнен — лайки локальные";
+            overflow: elide;
+            font-size: 10px;
+            color: #8d8d95;
+        }
+        Rectangle { x: 6px; y: 48px; width: parent.width - 12px; height: 1px; background: #ffffff14; }
+        if !App.sc-logged-in: Rectangle {
+            x: 6px;
+            y: 54px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: #ff5500;
+            Text { text: "Войти в SoundCloud"; font-size: 11.5px; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.navigate(Page.sc-login); } }
+        }
+        Rectangle {
+            x: 6px;
+            y: 54px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-fav.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Мне нравится"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            ta-fav := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-favorites(); } }
+        }
+        Rectangle {
+            x: 6px;
+            y: 90px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-hist.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "История"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            ta-hist := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-history(); } }
+        }
+        if App.sc-logged-in: Rectangle {
+            x: 6px;
+            y: 126px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-out.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Выйти из аккаунта"; font-size: 12px; color: #ff8d7a; vertical-alignment: center; }
+            ta-out := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-logout(); } }
+        }
+        if !App.sc-logged-in: Rectangle {
+            x: 6px;
+            y: 126px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-out2.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Продолжить без входа"; font-size: 12px; color: #a7a7b0; vertical-alignment: center; }
+            ta-out2 := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Общие элементы страниц
+// ---------------------------------------------------------------------------
+
+component ScSearchBox inherits Rectangle {
+    in property <string> ph: "Исполнитель, трек или жанр — ищем прямо в SoundCloud";
+    height: 50px;
+    border-radius: 25px;
+    background: #1a1a1e;
+    border-width: 1px;
+    border-color: field.has-focus ? #ff5500aa : #ffffff17;
+    SearchGlyph { x: 16px; y: 15px; ink: #8d8d95; }
+    if App.sc-query == "": Text {
+        x: 48px;
+        y: 0;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.ph;
+        font-size: 14px;
+        font-weight: 500;
+        color: #9b9ba3;
+    }
+    field := Field {
+        x: 48px;
+        y: 0;
+        width: parent.width - 64px;
+        height: parent.height;
+        vertical-alignment: center;
+        text <=> App.sc-query;
+        font-size: 15px;
+        font-weight: 500;
+        color: #f4f4f5;
+        edited => { App.sc-search-edited(field.text); }
+        accepted => { App.sc-search-submitted(field.text); }
+    }
+}
+
+component ScTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 34px;
+    width: lbl.preferred-width + 34px;
+    border-radius: 17px;
+    background: selected ? #ff55002e : (ta.has-hover ? #ffffff0d : transparent);
+    border-width: selected ? 1px : 0px;
+    border-color: #ff550073;
+    lbl := Text {
+        x: 17px;
+        y: 0;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 13px;
+        font-weight: 700;
+        color: root.selected ? #ffb188 : #a7a7b0;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 38px;
+    width: lbl.preferred-width + 34px;
+    border-radius: 19px;
+    background: primary ? (enabled ? (ta.has-hover ? #ff6a1f : #ff5500) : #ff550066) : (ta.has-hover ? #ffffff14 : transparent);
+    border-width: primary ? 0px : 1px;
+    border-color: #ffffff2e;
+    lbl := Text {
+        x: 17px;
+        y: 0;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: root.primary ? #ffffff : #e4e4e8;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component GenreChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> hot;
+    callback clicked();
+    height: 32px;
+    width: lbl.preferred-width + 26px;
+    border-radius: 16px;
+    background: hot ? #ff55002e : #ffffff12;
+    border-width: 1px;
+    border-color: hot ? #ff550075 : #ffffff14;
+    lbl := Text {
+        x: 13px;
+        y: 0;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 12px;
+        font-weight: 600;
+        color: root.hot ? #ffb188 : #cfcfd6;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component GenreTile inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <brush> bg;
+    callback clicked();
+    border-radius: 16px;
+    clip: true;
+    Rectangle { width: parent.width; height: parent.height; background: root.bg; }
+    Rectangle {
+        x: parent.width - 46px;
+        y: -34px;
+        width: 100px;
+        height: 100px;
+        border-radius: 50px;
+        background: #ffffff22;
+    }
+    Text {
+        x: 14px;
+        y: parent.height - 44px;
+        width: parent.width - 28px;
+        text: root.title;
+        font-size: 16px;
+        font-weight: 800;
+        color: #ffffff;
+        overflow: elide;
+    }
+    Text {
+        x: 14px;
+        y: parent.height - 22px;
+        width: parent.width - 28px;
+        text: root.sub;
+        font-size: 11px;
+        font-weight: 600;
+        color: #ffffffe0;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ScTracks inherits Rectangle {
+    in property <[TrackItem]> items;
+    in property <int> block: 0;
+    in property <int> limit: 20;
+    callback play(int, int);
+    callback like(int, int);
+    property <int> shown: root.items.length > root.limit ? root.limit : root.items.length;
+    property <length> col-w: (self.width - 20px) / 2;
+    height: ceil(root.shown / 2) * 56px;
+    for t[i] in root.items: TrackRow {
+        x: mod(i, 2) * (root.col-w + 20px);
+        y: floor(i / 2) * 56px;
+        width: root.col-w;
+        visible: i < root.limit;
+        item: t;
+        block: "";
+        index: i;
+        current: App.has-track && App.track-id == t.id;
+        play => { root.play(root.block, i); }
+        like => { root.like(root.block, i); }
+    }
+}
+
+component ScPlaylistGrid inherits Rectangle {
+    in property <[ScCard]> items;
+    in property <int> limit: 8;
+    in property <length> cover-h: 0px;
+    callback open(string);
+    property <int> shown: root.items.length > root.limit ? root.limit : root.items.length;
+    property <length> gap: 14px;
+    property <length> cw: (self.width - 3 * self.gap) / 4;
+    property <length> ch: root.cover-h > 0px ? root.cover-h : root.cw;
+    height: ceil(root.shown / 4) * (root.ch + 46px);
+    for card[i] in root.items: Rectangle {
+        visible: i < root.limit;
+        x: mod(i, 4) * (root.cw + root.gap);
+        y: floor(i / 4) * (root.ch + 46px);
+        width: root.cw;
+        height: root.ch + 42px;
+        Rectangle {
+            width: parent.width;
+            height: root.ch;
+            border-radius: 14px;
+            clip: true;
+            background: @linear-gradient(135deg, #ff8a2b 0%, #ff2d78 55%, #7c3aed 100%);
+            if card.cover.width > 0: Cover {
+                width: parent.width;
+                height: parent.height;
+                radius: 14px;
+                source: card.cover;
+            }
+        }
+        Text {
+            x: 0;
+            y: root.ch + 7px;
+            width: parent.width;
+            text: card.title;
+            overflow: elide;
+            font-size: 13px;
+            font-weight: 700;
+            color: #f4f4f5;
+        }
+        Text {
+            x: 0;
+            y: root.ch + 25px;
+            width: parent.width;
+            text: card.subtitle;
+            overflow: elide;
+            font-size: 11px;
+            color: #8d8d95;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.open(card.id); }
+        }
+    }
+}
+
+component ScArtistGrid inherits Rectangle {
+    in property <[ScCard]> items;
+    in property <int> limit: 8;
+    in property <length> card-h: 158px;
+    callback open(string);
+    property <int> shown: root.items.length > root.limit ? root.limit : root.items.length;
+    property <length> gap: 14px;
+    property <length> cw: (self.width - 3 * self.gap) / 4;
+    height: ceil(root.shown / 4) * (root.card-h + 12px);
+    property <length> av: min(92px, root.card-h - 72px);
+    for card[i] in root.items: Rectangle {
+        visible: i < root.limit;
+        x: mod(i, 4) * (root.cw + root.gap);
+        y: floor(i / 4) * (root.card-h + 12px);
+        width: root.cw;
+        height: root.card-h;
+        border-radius: 16px;
+        background: #17171a;
+        border-width: 1px;
+        border-color: #ffffff12;
+        Rectangle {
+            x: (parent.width - root.av) / 2;
+            y: 10px;
+            width: root.av;
+            height: root.av;
+            border-radius: root.av / 2;
+            background: @linear-gradient(135deg, #ff8a2b 0%, #c026d3 100%);
+            if card.cover.width > 0: Cover {
+                width: parent.width;
+                height: parent.height;
+                round: true;
+                source: card.cover;
+            }
+        }
+        Text {
+            x: 8px;
+            y: root.card-h - 50px;
+            width: parent.width - 16px;
+            horizontal-alignment: center;
+            text: card.title;
+            overflow: elide;
+            font-size: 13px;
+            font-weight: 700;
+            color: #f4f4f5;
+        }
+        Text {
+            x: 8px;
+            y: root.card-h - 31px;
+            width: parent.width - 16px;
+            horizontal-alignment: center;
+            text: card.subtitle;
+            overflow: elide;
+            font-size: 10.5px;
+            color: #8d8d95;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.open(card.id); }
+        }
+    }
+}
+
+component StatusText inherits Rectangle {
+    in property <string> text;
+    in property <bool> error: false;
+    height: 44px;
+    Text {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 14px;
+        font-weight: 600;
+        color: root.error ? #ff9d7a : #a7a7b0;
+    }
+}
+
+component PageHeading inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    height: 38px;
+    Text {
+        x: 0;
+        y: 0;
+        text: root.title;
+        font-size: 22px;
+        font-weight: 800;
+        color: #f4f4f5;
+    }
+    if root.sub != "": Text {
+        x: 0;
+        y: 28px;
+        text: root.sub;
+        font-size: 11.5px;
+        color: #8d8d95;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Страницы
+// ---------------------------------------------------------------------------
+
+export component ScHomePage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: 580px;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+    property <length> pad: 38px;
+    property <length> tile-w: (self.width - 2 * self.pad - 42px) / 4;
+
+    Rectangle {
+        width: parent.width;
+        height: 360px;
+        background: @linear-gradient(115deg, #34150b 0%, #1c0b13 42%, #0b0b0d 100%);
+    }
+
+    ScSearchBox {
+        x: body.pad;
+        y: 34px;
+        width: parent.width - 2 * body.pad;
+    }
+
+    HorizontalLayout {
+        x: body.pad;
+        y: 100px;
+        height: 32px;
+        spacing: 8px;
+        GenreChip { text: "Lo-Fi"; hot: true; clicked => { App.sc-genre("Lo-Fi"); } }
+        GenreChip { text: "Phonk"; clicked => { App.sc-genre("Phonk"); } }
+        GenreChip { text: "House"; clicked => { App.sc-genre("House"); } }
+        GenreChip { text: "Hip-Hop"; clicked => { App.sc-genre("Hip-Hop"); } }
+        GenreChip { text: "Electronic"; clicked => { App.sc-genre("Electronic"); } }
+        GenreChip { text: "Chill"; clicked => { App.sc-genre("Chill"); } }
+        GenreChip { text: "Ambient"; clicked => { App.sc-genre("Ambient"); } }
+        GenreChip { text: "Jazz"; clicked => { App.sc-genre("Jazz"); } }
+        GenreChip { text: "Rock"; clicked => { App.sc-genre("Rock"); } }
+    }
+
+    Text {
+        x: body.pad;
+        y: 166px;
+        text: "Жанры и настроения";
+        font-size: 25px;
+        font-weight: 800;
+        color: #f4f4f5;
+    }
+
+    GenreTile {
+        x: body.pad;
+        y: 214px;
+        width: body.tile-w;
+        height: 128px;
+        title: "Lo-Fi";
+        sub: "спокойный фон";
+        bg: @linear-gradient(135deg, #ff8a00 0%, #ff3d00 100%);
+        clicked => { App.sc-genre("Lo-Fi"); }
+    }
+    GenreTile {
+        x: body.pad + body.tile-w + 14px;
+        y: 214px;
+        width: body.tile-w;
+        height: 128px;
+        title: "Phonk";
+        sub: "ночные биты";
+        bg: @linear-gradient(135deg, #7c3aed 0%, #db2777 100%);
+        clicked => { App.sc-genre("Phonk"); }
+    }
+    GenreTile {
+        x: body.pad + 2 * (body.tile-w + 14px);
+        y: 214px;
+        width: body.tile-w;
+        height: 128px;
+        title: "House";
+        sub: "танцпол";
+        bg: @linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
+        clicked => { App.sc-genre("House"); }
+    }
+    GenreTile {
+        x: body.pad + 3 * (body.tile-w + 14px);
+        y: 214px;
+        width: body.tile-w;
+        height: 128px;
+        title: "Chill";
+        sub: "расслабиться";
+        bg: @linear-gradient(135deg, #10b981 0%, #0d9488 100%);
+        clicked => { App.sc-genre("Chill"); }
+    }
+    GenreTile {
+        x: body.pad;
+        y: 356px;
+        width: body.tile-w;
+        height: 128px;
+        title: "Hip-Hop";
+        sub: "рэп и биты";
+        bg: @linear-gradient(135deg, #f43f5e 0%, #be123c 100%);
+        clicked => { App.sc-genre("Hip-Hop"); }
+    }
+    GenreTile {
+        x: body.pad + body.tile-w + 14px;
+        y: 356px;
+        width: body.tile-w;
+        height: 128px;
+        title: "Electronic";
+        sub: "электроника";
+        bg: @linear-gradient(135deg, #f59e0b 0%, #b45309 100%);
+        clicked => { App.sc-genre("Electronic"); }
+    }
+    GenreTile {
+        x: body.pad + 2 * (body.tile-w + 14px);
+        y: 356px;
+        width: body.tile-w;
+        height: 128px;
+        title: "Ambient";
+        sub: "фон и сон";
+        bg: @linear-gradient(135deg, #6366f1 0%, #312e81 100%);
+        clicked => { App.sc-genre("Ambient"); }
+    }
+    GenreTile {
+        x: body.pad + 3 * (body.tile-w + 14px);
+        y: 356px;
+        width: body.tile-w;
+        height: 128px;
+        title: "Jazz";
+        sub: "джаз и соул";
+        bg: @linear-gradient(135deg, #ec4899 0%, #9d174d 100%);
+        clicked => { App.sc-genre("Jazz"); }
+    }
+
+    Text {
+        x: body.pad;
+        y: 504px;
+        text: "Клик по жанру открывает выдачу SoundCloud · всё без VPN";
+        font-size: 11.5px;
+        color: #8d8d95;
+    }
+        }
+    }
+}
+
+export component ScSearchPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: App.sc-tab == 0 ? (178px + ceil(min(App.sc-tracks.length, 20) / 2) * 56px + 40px) : App.sc-tab == 1 ? (170px + ceil(min(App.sc-playlists.length, 8) / 4) * ((root.width - 64px - 42px) / 4 + 46px) + 40px) : App.sc-tab == 2 ? (170px + ceil(min(App.sc-artists.length, 8) / 4) * 170px + 40px) : 760px;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+    property <length> pad: 32px;
+
+    ScSearchBox {
+        x: body.pad;
+        y: 20px;
+        width: parent.width - 2 * body.pad;
+        height: 48px;
+    }
+
+    HorizontalLayout {
+        x: body.pad;
+        y: 80px;
+        height: 34px;
+        spacing: 8px;
+        ScTab { text: "Треки"; selected: App.sc-tab == 0; clicked => { App.sc-tab-select(0); } }
+        ScTab { text: "Плейлисты"; selected: App.sc-tab == 1; clicked => { App.sc-tab-select(1); } }
+        ScTab { text: "Исполнители"; selected: App.sc-tab == 2; clicked => { App.sc-tab-select(2); } }
+        ScTab { text: "Всё"; selected: App.sc-tab == 3; clicked => { App.sc-tab-select(3); } }
+    }
+
+    if App.sc-loading: StatusText {
+        x: body.pad;
+        y: 150px;
+        width: parent.width - 2 * body.pad;
+        text: "Загружаем SoundCloud…";
+    }
+
+    if !App.sc-loading && App.sc-error != "": Rectangle {
+        x: body.pad;
+        y: 150px;
+        width: parent.width - 2 * body.pad;
+        height: 70px;
+        StatusText { width: parent.width; text: App.sc-error; error: true; }
+        PillButton {
+            x: 0;
+            y: 44px;
+            text: "Повторить";
+            clicked => { App.sc-retry(); }
+        }
+    }
+
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty != "": StatusText {
+        x: body.pad;
+        y: 150px;
+        width: parent.width - 2 * body.pad;
+        text: App.sc-empty;
+    }
+
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.sc-tab == 0: Rectangle {
+        x: body.pad;
+        y: 130px;
+        width: parent.width - 2 * body.pad;
+        PageHeading { x: 0; y: 0; width: parent.width; title: "Треки"; sub: "результаты SoundCloud"; }
+        ScTracks {
+            y: 48px;
+            width: parent.width;
+            items: App.sc-tracks;
+            block: 0;
+            play(block, i) => { App.sc-play(block, i); }
+            like(block, i) => { App.sc-like(block, i); }
+        }
+    }
+
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.sc-tab == 1: Rectangle {
+        x: body.pad;
+        y: 130px;
+        width: parent.width - 2 * body.pad;
+        PageHeading { x: 0; y: 0; width: parent.width; title: "Плейлисты"; sub: "по запросу в SoundCloud"; }
+        ScPlaylistGrid {
+            y: 40px;
+            width: parent.width;
+            items: App.sc-playlists;
+            open(id) => { App.sc-open-playlist(id); }
+        }
+    }
+
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.sc-tab == 2: Rectangle {
+        x: body.pad;
+        y: 130px;
+        width: parent.width - 2 * body.pad;
+        PageHeading { x: 0; y: 0; width: parent.width; title: "Исполнители"; sub: "по запросу в SoundCloud"; }
+        ScArtistGrid {
+            y: 40px;
+            width: parent.width;
+            items: App.sc-artists;
+            open(id) => { App.sc-open-artist(id); }
+        }
+    }
+
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.sc-tab == 3: Rectangle {
+        x: body.pad;
+        y: 126px;
+        width: parent.width - 2 * body.pad;
+        Text { x: 0; y: 0; text: "Треки"; font-size: 18px; font-weight: 800; color: #f4f4f5; }
+        ScTracks {
+            y: 28px;
+            width: parent.width;
+            items: App.sc-tracks;
+            block: 0;
+            limit: 4;
+            play(block, i) => { App.sc-play(block, i); }
+            like(block, i) => { App.sc-like(block, i); }
+        }
+        Text { x: 0; y: 148px; text: "Исполнители"; font-size: 18px; font-weight: 800; color: #f4f4f5; }
+        ScArtistGrid {
+            y: 176px;
+            width: parent.width;
+            items: App.sc-artists;
+            limit: 4;
+            card-h: 108px;
+            open(id) => { App.sc-open-artist(id); }
+        }
+        Text { x: 0; y: 300px; text: "Плейлисты"; font-size: 18px; font-weight: 800; color: #f4f4f5; }
+        ScPlaylistGrid {
+            y: 328px;
+            width: parent.width;
+            items: App.sc-playlists;
+            limit: 4;
+            cover-h: 84px;
+            open(id) => { App.sc-open-playlist(id); }
+        }
+    }
+        }
+    }
+}
+
+export component ScArtistPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: 324px + ceil(min(App.sc-list-tracks.length, 50) / 2) * 56px + 40px;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+
+    Rectangle {
+        x: 28px;
+        y: 24px;
+        width: parent.width - 56px;
+        height: 146px;
+        border-radius: 20px;
+        clip: true;
+        background: @linear-gradient(120deg, #ff5500 0%, #ff2d78 48%, #6d28d9 100%);
+        Rectangle {
+            x: parent.width - 200px;
+            y: -90px;
+            width: 250px;
+            height: 250px;
+            border-radius: 125px;
+            background: #ffffff22;
+        }
+    }
+
+    Rectangle {
+        x: 54px;
+        y: 126px;
+        width: 108px;
+        height: 108px;
+        border-radius: 54px;
+        background: #0b0b0d;
+        Rectangle {
+            x: 4px;
+            y: 4px;
+            width: 100px;
+            height: 100px;
+            border-radius: 50px;
+            clip: true;
+            background: @linear-gradient(135deg, #ff8a00 0%, #c026d3 100%);
+            if App.sc-cover.width > 0: Cover {
+                width: parent.width;
+                height: parent.height;
+                round: true;
+                source: App.sc-cover;
+            }
+        }
+    }
+
+    Text {
+        x: 180px;
+        y: 168px;
+        width: parent.width - 400px;
+        text: App.sc-title == "" ? "Исполнитель" : App.sc-title;
+        overflow: elide;
+        font-size: 25px;
+        font-weight: 800;
+        color: #f4f4f5;
+    }
+    Text {
+        x: 180px;
+        y: 204px;
+        width: parent.width - 400px;
+        text: App.sc-meta;
+        overflow: elide;
+        font-size: 12.5px;
+        color: #8d8d95;
+    }
+
+    PillButton {
+        x: parent.width - 260px;
+        y: 194px;
+        text: "Слушать";
+        primary: true;
+        enabled: App.sc-list-tracks.length > 0;
+        clicked => { App.sc-play(1, 0); }
+    }
+
+
+    if App.sc-loading: StatusText {
+        x: 32px;
+        y: 264px;
+        width: parent.width - 64px;
+        text: "Загружаем треки исполнителя…";
+    }
+    if !App.sc-loading && App.sc-error != "": StatusText {
+        x: 32px;
+        y: 264px;
+        width: parent.width - 64px;
+        text: App.sc-error;
+        error: true;
+    }
+    if !App.sc-loading && App.sc-error == "" && App.sc-list-tracks.length == 0: StatusText {
+        x: 32px;
+        y: 264px;
+        width: parent.width - 64px;
+        text: "У исполнителя пока нет загруженных треков";
+    }
+    if !App.sc-loading && App.sc-error == "" && App.sc-list-tracks.length > 0: Rectangle {
+        x: 32px;
+        y: 252px;
+        width: parent.width - 64px;
+        Text { x: 0; y: 0; text: "Треки"; font-size: 20px; font-weight: 800; color: #f4f4f5; }
+        Text { x: 66px; y: 7px; text: "популярные"; font-size: 11.5px; color: #8d8d95; }
+        ScTracks {
+            y: 36px;
+            width: parent.width;
+            items: App.sc-list-tracks;
+            block: 1;
+            limit: 50;            play(block, i) => { App.sc-play(block, i); }
+            like(block, i) => { App.sc-like(block, i); }
+        }
+    }
+        }
+    }
+}
+
+export component ScPlaylistPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: 254px + ceil(min(App.sc-list-tracks.length, 50) / 2) * 56px + 40px;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+
+    Rectangle {
+        x: 32px;
+        y: 30px;
+        width: 164px;
+        height: 164px;
+        border-radius: 20px;
+        clip: true;
+        background: @linear-gradient(135deg, #ff8a2b 0%, #ff2d78 55%, #7c3aed 100%);
+        CloudGlyph { x: 20px; y: 116px; width: 46px; height: 36px; ink: #ffffffdd; }
+        if App.sc-cover.width > 0: Cover {
+            width: parent.width;
+            height: parent.height;
+            radius: 20px;
+            source: App.sc-cover;
+        }
+    }
+
+    Text {
+        x: 224px;
+        y: 40px;
+        text: App.sc-kind-label == "" ? "Плейлист" : App.sc-kind-label;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: #ffb188;
+    }
+    Text {
+        x: 224px;
+        y: 62px;
+        width: parent.width - 256px;
+        text: App.sc-title;
+        overflow: elide;
+        font-size: 27px;
+        font-weight: 800;
+        color: #f4f4f5;
+    }
+    Text {
+        x: 224px;
+        y: 104px;
+        width: parent.width - 256px;
+        text: App.sc-meta;
+        overflow: elide;
+        font-size: 12.5px;
+        color: #8d8d95;
+    }
+    PillButton {
+        x: 224px;
+        y: 136px;
+        text: "Слушать";
+        primary: true;
+        enabled: App.sc-list-tracks.length > 0;
+        clicked => { App.sc-play(1, 0); }
+    }
+
+    if App.sc-loading: StatusText {
+        x: 32px;
+        y: 230px;
+        width: parent.width - 64px;
+        text: "Загружаем треки…";
+    }
+    if !App.sc-loading && App.sc-error != "": StatusText {
+        x: 32px;
+        y: 230px;
+        width: parent.width - 64px;
+        text: App.sc-error;
+        error: true;
+    }
+    if !App.sc-loading && App.sc-error == "" && App.sc-list-tracks.length == 0: StatusText {
+        x: 32px;
+        y: 230px;
+        width: parent.width - 64px;
+        text: "В плейлисте пока нет доступных треков";
+    }
+    if !App.sc-loading && App.sc-error == "" && App.sc-list-tracks.length > 0: Rectangle {
+        x: 32px;
+        y: 220px;
+        width: parent.width - 64px;
+        Text { x: 0; y: 0; text: "Треки"; font-size: 20px; font-weight: 800; color: #f4f4f5; }
+        ScTracks {
+            y: 34px;
+            width: parent.width;
+            items: App.sc-list-tracks;
+            block: 1;
+            limit: 50;            play(block, i) => { App.sc-play(block, i); }
+            like(block, i) => { App.sc-like(block, i); }
+        }
+    }
+        }
+    }
+}
+
+export component ScFavoritesPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: 230px + ceil(min(App.sc-list-tracks.length, 50) / 2) * 56px + 40px;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+
+    Rectangle {
+        x: 32px;
+        y: 30px;
+        width: 136px;
+        height: 136px;
+        border-radius: 22px;
+        clip: true;
+        background: @linear-gradient(135deg, #ff8a00 0%, #ff5500 55%, #c026d3 100%);
+        Rectangle {
+            x: parent.width - 70px;
+            y: -50px;
+            width: 130px;
+            height: 130px;
+            border-radius: 65px;
+            background: #ffffff22;
+        }
+        HeartFillGlyph { x: 39px; y: 39px; gsize: 58px; ink: #ffffff; }
+    }
+
+    Text {
+        x: 192px;
+        y: 48px;
+        text: "Коллекция";
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: #ffb188;
+    }
+    Text {
+        x: 192px;
+        y: 68px;
+        text: "Мне нравится";
+        font-size: 27px;
+        font-weight: 800;
+        color: #f4f4f5;
+    }
+    Text {
+        x: 192px;
+        y: 108px;
+        width: parent.width - 224px;
+        text: App.sc-meta;
+        overflow: elide;
+        font-size: 12.5px;
+        color: #8d8d95;
+    }
+    PillButton {
+        x: 192px;
+        y: 132px;
+        text: "Слушать";
+        primary: true;
+        enabled: App.sc-list-tracks.length > 0;
+        clicked => { App.sc-play(1, 0); }
+    }
+
+    if !App.sc-loading && App.sc-list-tracks.length == 0: Rectangle {
+        x: 32px;
+        y: 260px;
+        width: parent.width - 64px;
+        height: 200px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            Text {
+                text: "Пока ничего не понравилось";
+                font-size: 18px;
+                font-weight: 800;
+                color: #f4f4f5;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "Нажимайте ♥ на треках — они появятся здесь";
+                font-size: 12.5px;
+                color: #8d8d95;
+                horizontal-alignment: center;
+            }
+            Rectangle {
+                height: 34px;
+                width: 140px;
+                border-radius: 17px;
+                background: #ff55002e;
+                border-width: 1px;
+                border-color: #ff550073;
+                Text {
+                    text: "Открыть поиск";
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: #ffb188;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea { mouse-cursor: pointer; clicked => { App.sc-open-search(); } }
+            }
+        }
+    }
+    if App.sc-list-tracks.length > 0: Rectangle {
+        x: 32px;
+        y: 196px;
+        width: parent.width - 64px;
+        Text { x: 0; y: 0; text: "Треки"; font-size: 20px; font-weight: 800; color: #f4f4f5; }
+        ScTracks {
+            y: 34px;
+            width: parent.width;
+            items: App.sc-list-tracks;
+            block: 1;
+            limit: 50;            play(block, i) => { App.sc-play(block, i); }
+            like(block, i) => { App.sc-like(block, i); }
+        }
+    }
+        }
+    }
+}
+
+export component ScHistoryPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: 146px + ceil(min(App.sc-list-tracks.length, 50) / 2) * 56px + 40px;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+
+    Text { x: 32px; y: 30px; text: "История"; font-size: 27px; font-weight: 800; color: #f4f4f5; }
+    Text { x: 32px; y: 68px; text: "Треки, которые вы слушали в SoundCloud"; font-size: 12.5px; color: #8d8d95; }
+
+    if App.sc-list-tracks.length > 0: PillButton {
+        x: parent.width - 190px;
+        y: 44px;
+        text: "Очистить историю";
+        clicked => { App.sc-clear-history(); }
+    }
+
+    if App.sc-list-tracks.length == 0: Rectangle {
+        x: 32px;
+        y: 220px;
+        width: parent.width - 64px;
+        height: 180px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            Text { text: "Здесь пока пусто"; font-size: 18px; font-weight: 800; color: #f4f4f5; horizontal-alignment: center; }
+            Text { text: "Включите любой трек — история появится здесь"; font-size: 12.5px; color: #8d8d95; horizontal-alignment: center; }
+        }
+    }
+    if App.sc-list-tracks.length > 0: Rectangle {
+        x: 32px;
+        y: 118px;
+        width: parent.width - 64px;
+        Text { x: 0; y: 0; text: "Недавно играли"; font-size: 13px; font-weight: 700; color: #8d8d95; }
+        ScTracks {
+            y: 28px;
+            width: parent.width;
+            items: App.sc-list-tracks;
+            block: 1;
+            limit: 50;            play(block, i) => { App.sc-play(block, i); }
+            like(block, i) => { App.sc-like(block, i); }
+        }
+    }
+        }
+    }
+}
+
+export component ScLoginPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> cw: min(620px, self.width - 60px);
+
+    Rectangle {
+        x: (parent.width - 620px) / 2;
+        y: 84px;
+        width: root.cw;
+        height: 470px;
+        border-radius: 24px;
+        background: #16161a;
+        border-width: 1px;
+        border-color: #ffffff1a;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000066;
+
+        CloudGlyph {
+            x: (parent.width - 58px) / 2;
+            y: 26px;
+            width: 58px;
+            height: 44px;
+        }
+        Text {
+            x: 20px;
+            y: 84px;
+            width: parent.width - 40px;
+            horizontal-alignment: center;
+            text: "Войдите в SoundCloud";
+            font-size: 24px;
+            font-weight: 800;
+            color: #f4f4f5;
+        }
+        Text {
+            x: 40px;
+            y: 126px;
+            width: parent.width - 80px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            text: "Откроется страница SoundCloud в браузере. Введите логин и пароль там — после входа приложение само заберёт сессию. Пароль вводится только на сайте SoundCloud и нам не передаётся.";
+            font-size: 12.5px;
+            color: #b9b9c2;
+        }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 206px;
+            width: login-lbl.preferred-width + 52px;
+            height: 44px;
+            border-radius: 22px;
+            background: App.sc-login-busy ? #ff550088 : (ta-login.has-hover ? #ff6a1f : #ff5500);
+            login-lbl := Text {
+                x: 26px;
+                y: 0;
+                height: parent.height;
+                vertical-alignment: center;
+                text: App.sc-login-busy ? "Ждём подтверждения в браузере…" : "Войти в SoundCloud";
+                font-size: 14px;
+                font-weight: 700;
+                color: #ffffff;
+            }
+            ta-login := TouchArea {
+                enabled: !App.sc-login-busy;
+                mouse-cursor: pointer;
+                clicked => { App.sc-login(); }
+            }
+        }
+
+        if App.sc-login-error != "": Text {
+            x: 30px;
+            y: 260px;
+            width: parent.width - 60px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            text: App.sc-login-error;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: #ff9d7a;
+        }
+
+        // Шаги 1-2-3.
+        HorizontalLayout {
+            x: 24px;
+            y: 296px;
+            width: parent.width - 48px;
+            height: 78px;
+            spacing: 10px;
+            Rectangle {
+                height: 78px;
+                border-radius: 12px;
+                background: #111114;
+                border-width: 1px;
+                border-color: #ffffff14;
+                Text { x: 12px; y: 10px; text: "ШАГ 1"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #ff5500; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: "Нажмите «Войти» — откроется системный браузер"; font-size: 11px; color: #c9c9d1; }
+            }
+            Rectangle {
+                height: 78px;
+                border-radius: 12px;
+                background: #111114;
+                border-width: 1px;
+                border-color: #ffffff14;
+                Text { x: 12px; y: 10px; text: "ШАГ 2"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #ff5500; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: "Войдите в аккаунт SoundCloud как обычно"; font-size: 11px; color: #c9c9d1; }
+            }
+            Rectangle {
+                height: 78px;
+                border-radius: 12px;
+                background: #111114;
+                border-width: 1px;
+                border-color: #ffffff14;
+                Text { x: 12px; y: 10px; text: "ШАГ 3"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #ff5500; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: "Вернитесь в приложение — сессия подхватится сама"; font-size: 11px; color: #c9c9d1; }
+            }
+        }
+
+        Text {
+            x: 20px;
+            y: 396px;
+            width: parent.width - 40px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            text: "Продолжить без входа — поиск и прослушивание доступны, лайки и история останутся на этом устройстве";
+            font-size: 11px;
+            color: #8d8d95;
+        }
+        Rectangle {
+            x: (parent.width - 160px) / 2;
+            y: 430px;
+            width: 160px;
+            height: 28px;
+            border-radius: 14px;
+            background: ta-skip.has-hover ? #ffffff12 : transparent;
+            Text { text: "Продолжить без входа"; font-size: 11.5px; font-weight: 700; color: #cfcfd6; horizontal-alignment: center; vertical-alignment: center; }
+            ta-skip := TouchArea { mouse-cursor: pointer; clicked => { App.sc-open-home(); } }
+        }
+    }
+}

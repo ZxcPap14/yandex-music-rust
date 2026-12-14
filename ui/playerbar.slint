@@ -26,7 +26,7 @@ component BarButton inherits Rectangle {
     Icon {
         source: icon;
         size: icon-size;
-        colorize: !enabled ? ink-off : active ? Theme.controls-color-primary-default-enabled : ta.has-hover ? ink-hover : ink;
+        colorize: !enabled ? ink-off : active ? (App.service == 1 ? #ff5500 : Theme.controls-color-primary-default-enabled) : ta.has-hover ? ink-hover : ink;
         animate colorize { duration: App.motion ? Theme.duration-transition : 0ms; }
     }
     ta := TouchArea {
@@ -78,7 +78,7 @@ export component PlayerBar inherits Rectangle {
             Rectangle {
                 x: 0;
                 width: parent.width * shown;
-                background: Theme.controls-color-primary-default-enabled;
+                background: App.service == 1 ? #ff5500 : Theme.controls-color-primary-default-enabled;
             }
         }
 
@@ -217,7 +217,7 @@ export component PlayerBar inherits Rectangle {
                 Icon {
                     source: App.playing ? Icons.pause-filled : Icons.play-filled;
                     size: play-ta.has-hover && App.motion ? 42px : 40px;
-                    colorize: Theme.logo-color-primary-player;
+                    colorize: App.service == 1 ? #ff5500 : Theme.logo-color-primary-player;
                     animate size { duration: App.motion ? Theme.duration-transition : 0ms; }
                 }
                 play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.play-pause(); } }
@@ -256,7 +256,7 @@ export component PlayerBar inherits Rectangle {
                 label: T.t("Мини-плеер");
                 clicked => { App.toggle-mini(); }
             }
-            BarButton { x: parent.width - 193px; icon: Icons.lyrics; label: T.t("Текст песни"); enabled: on && App.has-lyrics; clicked => { App.open-fullscreen(2); } }
+            BarButton { visible: App.service == 0; x: parent.width - 193px; icon: Icons.lyrics; label: T.t("Текст песни"); enabled: on && App.has-lyrics; clicked => { App.open-fullscreen(2); } }
             BarButton { x: parent.width - 145px; icon: Icons.queue; label: T.t("Очередь воспроизведения"); enabled: on; clicked => { App.open-fullscreen(1); } }
             BarButton { x: parent.width - 97px; icon: Icons.settings; label: T.t("Настройки звука"); active: App.eq-open; clicked => { App.eq-open = !App.eq-open; } }
             vol-btn := BarButton {
@@ -299,7 +299,7 @@ export component PlayerBar inherits Rectangle {
         width: 12px;
         height: self.width;
         border-radius: self.width / 2;
-        background: Theme.controls-color-primary-default-enabled;
+        background: App.service == 1 ? #ff5500 : Theme.controls-color-primary-default-enabled;
     }
     if on && (seek-ta.has-hover || dragging): Rectangle {
         property <float> at: dragging ? shown : hover-progress;
