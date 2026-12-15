@@ -1834,7 +1834,8 @@ export component ScHistoryPage inherits Rectangle {
 
 export component ScPlaylistsPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 160px + ceil(min(App.sc-playlists.length, 24) / 4) * ((root.width - 64px - 42px) / 4 + 54px) + 40px;
+    property <length> sec-slot: 38px + 2 * ((root.width - 64px - 42px) / 4 + 54px);
+    property <length> body-h: App.service == 2 ? (150px + App.sc-sections.length * self.sec-slot + 40px) : (160px + ceil(min(App.sc-playlists.length, 24) / 4) * ((root.width - 64px - 42px) / 4 + 54px) + 40px);
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1874,7 +1875,7 @@ export component ScPlaylistsPage inherits Rectangle {
         x: 142px;
         y: 96px;
         width: parent.width - 180px;
-        text: App.service == 2 ? "YouTube Music — миксы, плейлисты и альбомы" : "Ваши плейлисты SoundCloud — включая приватные";
+        text: App.service == 2 ? "YouTube Music — подборки по настроению, миксы, новинки и чарты" : "Ваши плейлисты SoundCloud — включая приватные";
         font-size: 12.5px;
         color: #8d8d95;
     }
@@ -1892,13 +1893,13 @@ export component ScPlaylistsPage inherits Rectangle {
         text: App.sc-error;
         error: true;
     }
-    if !App.sc-loading && App.sc-error == "" && App.sc-empty != "" && App.sc-playlists.length == 0: StatusText {
+    if App.service != 2 && !App.sc-loading && App.sc-error == "" && App.sc-empty != "" && App.sc-playlists.length == 0: StatusText {
         x: 32px;
         y: 160px;
         width: parent.width - 64px;
         text: App.sc-empty;
     }
-    if !App.sc-loading && App.sc-error == "" && App.sc-playlists.length > 0: Rectangle {
+    if App.service != 2 && !App.sc-loading && App.sc-error == "" && App.sc-playlists.length > 0: Rectangle {
         x: 32px;
         y: 150px;
         width: parent.width - 64px;
@@ -1907,6 +1908,35 @@ export component ScPlaylistsPage inherits Rectangle {
             items: App.sc-playlists;
             limit: 24;
             open(id) => { App.sc-open-playlist(id); }
+        }
+    }
+    if App.service == 2 && !App.sc-loading && App.sc-error == "" && App.sc-sections.length > 0: Rectangle {
+        x: 32px;
+        y: 150px;
+        width: parent.width - 64px;
+        height: parent.height - 150px;
+        background: transparent;
+        for sec[i] in App.sc-sections: Rectangle {
+            x: 0;
+            y: i * root.sec-slot;
+            width: parent.width;
+            height: 38px + ceil(min(sec.items.length, 8) / 4) * ((root.width - 64px - 42px) / 4 + 54px);
+            background: transparent;
+            Text {
+                x: 0;
+                y: 0;
+                text: sec.title;
+                font-size: 17px;
+                font-weight: 800;
+                color: #f4f4f5;
+            }
+            ScPlaylistGrid {
+                y: 32px;
+                width: parent.width;
+                items: sec.items;
+                limit: 8;
+                open(id) => { App.sc-open-playlist(id); }
+            }
         }
     }
         }

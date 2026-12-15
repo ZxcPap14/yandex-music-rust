@@ -14,52 +14,149 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PORT: u16 = 9333;
 
-/// Установленные браузеры на движке Chromium: (название, exe, слаг профиля).
-pub fn browsers() -> Vec<(String, String, &'static str)> {
-    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
-    let pf86 = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
-    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    let axes: [(&str, &str, Vec<String>); 6] = [
-        ("Google Chrome", "chrome", vec![
-            format!(r"{pf}\Google\Chrome\Application\chrome.exe"),
-            format!(r"{pf86}\Google\Chrome\Application\chrome.exe"),
-            format!(r"{local}\Google\Chrome\Application\chrome.exe"),
-        ]),
-        ("Microsoft Edge", "edge", vec![
-            format!(r"{pf86}\Microsoft\Edge\Application\msedge.exe"),
-            format!(r"{pf}\Microsoft\Edge\Application\msedge.exe"),
-            format!(r"{local}\Microsoft\Edge\Application\msedge.exe"),
-        ]),
-        ("Яндекс Браузер", "yandex", vec![
-            format!(r"{local}\Yandex\YandexBrowser\Application\browser.exe"),
-            format!(r"{pf}\Yandex\YandexBrowser\Application\browser.exe"),
-            format!(r"{pf86}\Yandex\YandexBrowser\Application\browser.exe"),
-        ]),
-        ("Brave", "brave", vec![
-            format!(r"{pf}\BraveSoftware\Brave-Browser\Application\brave.exe"),
-            format!(r"{pf86}\BraveSoftware\Brave-Browser\Application\brave.exe"),
-            format!(r"{local}\BraveSoftware\Brave-Browser\Application\brave.exe"),
-        ]),
-        ("Opera", "opera", vec![
-            format!(r"{local}\Programs\Opera\opera.exe"),
-            format!(r"{pf}\Opera\opera.exe"),
-            format!(r"{local}\Opera Software\Opera Stable\opera.exe"),
-        ]),
-        ("Chromium", "chromium", vec![
-            format!(r"{local}\Chromium\Application\chrome.exe"),
-            format!(r"{pf}\Chromium\Application\chrome.exe"),
-        ]),
-    ];
-    axes.into_iter()
-        .filter_map(|(name, slug, paths)| {
-            paths.into_iter().find(|p| std::path::Path::new(p).exists()).map(|p| (name.to_string(), p, slug))
-        })
-        .collect()
+/// Все установленные на ПК Chromium-браузеры: (название, exe, слаг профиля).
+/// Не фиксированный список: читаем реестр `Clients\StartMenuInternet` (HKLM/HKCU/32-bit),
+/// где регистрируются установленные браузеры, и оставляем совместимые с CDP.
+pub fn browsers() -> Vec<(String, String, String)> {
+    static CACHE: std::sync::OnceLock<Vec<(String, String, String)>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(detect_browsers).clone()
+}
+
+fn detect_browsers() -> Vec<(String, String, String)> {
+    let mut raw: Vec<(String, String)> = Vec::new();
+    for key in [
+        r"HKLM\SOFTWARE\Clients\StartMenuInternet",
+        r"HKLM\SOFTWARE\WOW6432Node\Clients\StartMenuInternet",
+        r"HKCU\SOFTWARE\Clients\StartMenuInternet",
+    ] {
+        export_browsers_key(key, &mut raw);
+    }
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for (name, exe) in raw {
+        let low = exe.to_lowercase();
+        if out.iter().any(|(_, e, _)| e.to_lowercase() == low) || !is_chromium(&exe) {
+            continue;
+        }
+        let stem = std::path::Path::new(&exe).file_stem().and_then(|s| s.to_str()).unwrap_or("browser");
+        let slug: String = stem
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+            .collect();
+        let display = if name.trim().is_empty() { stem.to_string() } else { name };
+        out.push((display, exe, slug));
+    }
+    out
+}
+
+/// Chromium-движок выдаёт наличие `icudtl.dat`/`chrome_elf.dll` рядом с exe или в подпапке версии.
+fn is_chromium(exe: &str) -> bool {
+    let path = std::path::Path::new(exe);
+    let Some(dir) = path.parent() else { return false };
+    let marks = ["icudtl.dat", "chrome_elf.dll", "v8_context_snapshot.bin"];
+    if marks.iter().any(|m| dir.join(m).exists()) {
+        return true;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    rd.flatten().any(|e| {
+        let p = e.path();
+        p.is_dir() && marks.iter().any(|m| p.join(m).exists())
+    })
+}
+
+fn unescape_reg(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(n) = chars.next() {
+                out.push(n);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Экспорт ветки реестра в UTF-16LE `.reg` и разбор пар «браузер → команда запуска».
+fn export_browsers_key(key: &str, out: &mut Vec<(String, String)>) {
+    let file = std::env::temp_dir().join(format!("music-rust-browsers-{}.reg", std::process::id()));
+    let file_s = file.to_string_lossy().into_owned();
+    let ok = Command::new("reg")
+        .args(["export", key, file_s.as_str(), "/y"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok {
+        return;
+    }
+    let bytes = std::fs::read(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    if bytes.len() < 2 {
+        return;
+    }
+    let text = if bytes[0] == 0xff && bytes[1] == 0xfe {
+        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let marker = "\\Clients\\StartMenuInternet\\";
+    let mut names: Vec<(String, String)> = Vec::new();
+    let mut cmds: Vec<(String, String)> = Vec::new();
+    let mut cur_display: Option<String> = None;
+    let mut cur_cmd: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(sec) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            cur_display = None;
+            cur_cmd = None;
+            let Some(pos) = sec.find(marker) else { continue };
+            let rest = &sec[pos + marker.len()..];
+            if let Some((name, tail)) = rest.split_once('\\') {
+                if tail.eq_ignore_ascii_case("shell\\open\\command") {
+                    cur_cmd = Some(name.to_string());
+                }
+            } else if !rest.is_empty() {
+                cur_display = Some(rest.to_string());
+            }
+        } else if let Some(v) = line.strip_prefix("@=") {
+            let raw = v.trim();
+            let inner = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(raw);
+            let val = unescape_reg(inner);
+            if let Some(k) = &cur_display {
+                names.push((k.clone(), val));
+            } else if let Some(k) = &cur_cmd {
+                let exe = if let Some(rest) = val.strip_prefix('"') {
+                    rest.split('"').next().unwrap_or("")
+                } else {
+                    val.split_whitespace().next().unwrap_or("")
+                };
+                if !exe.is_empty() {
+                    cmds.push((k.clone(), exe.to_string()));
+                }
+            }
+        }
+    }
+    for (key_name, exe) in cmds {
+        if !std::path::Path::new(&exe).is_file() {
+            continue;
+        }
+        let display = names
+            .iter()
+            .find(|(k, _)| *k == key_name)
+            .map(|(_, v)| v.clone())
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(key_name);
+        out.push((display, exe));
+    }
 }
 
 fn exe_for(browser: &str) -> Option<(String, String, String)> {
-    let (name, path, slug) = browsers().into_iter().find(|(n, _, _)| n == browser)?;
-    Some((name.to_string(), path, slug.to_string()))
+    browsers().into_iter().find(|(n, _, _)| n == browser)
 }
 
 fn http_targets() -> Result<Value, String> {

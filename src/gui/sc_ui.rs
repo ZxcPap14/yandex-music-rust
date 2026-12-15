@@ -134,6 +134,30 @@ impl Ctx {
     }
 
     /// Модель карточек для подборок YouTube Music (`author` уже содержит готовую подпись).
+    /// Модель секций подборок YouTube Music (заголовок + сетка карточек).
+    fn yt_sections_model(&self, secs: &[crate::yt::YtSection]) -> ModelRc<ScCardSection> {
+        let mut rows: Vec<ScCardSection> = Vec::new();
+        for s in secs {
+            let items: Vec<ScCard> = s
+                .cards
+                .iter()
+                .map(|p| ScCard {
+                    id: format!("ytbrowse:{}", p.id).into(),
+                    title: p.title.clone().into(),
+                    subtitle: p.subtitle.clone().into(),
+                    cover: Image::default(),
+                    round: false,
+                })
+                .collect();
+            let model = Rc::new(VecModel::from(items));
+            for (i, p) in s.cards.iter().enumerate() {
+                self.load_cover(&model, i, Some(p.cover.as_str()), 160.0, |r, img| r.cover = img);
+            }
+            rows.push(ScCardSection { title: s.title.clone().into(), items: ModelRc::from(model) });
+        }
+        ModelRc::from(Rc::new(VecModel::from(rows)))
+    }
+
     fn yt_playlist_model(&self, pls: &[crate::sc::ScPlaylist]) -> ModelRc<ScCard> {
         let items: Vec<ScCard> = pls
             .iter()
@@ -555,25 +579,10 @@ impl Ctx {
         app.set_sc_error(SharedString::new());
         app.set_sc_empty(SharedString::new());
         app.set_sc_playlists(ModelRc::default());
+        app.set_sc_sections(ModelRc::default());
         if app.get_service() == 2 {
             crate::net::background(move || {
-                let lib = crate::yt::library_lists().unwrap_or_default();
-                let res = crate::yt::home_lists().map(|home| {
-                    let _ = crate::config::log(format!(
-                        "YouTube Music: подборки — библиотека {} {:?}, главная {} {:?}",
-                        lib.len(),
-                        lib.iter().take(4).map(|c| c.title.clone()).collect::<Vec<_>>(),
-                        home.len(),
-                        home.iter().take(6).map(|c| c.title.clone()).collect::<Vec<_>>()
-                    ));
-                    let mut cards = lib;
-                    for c in home {
-                        if !cards.iter().any(|x| x.id == c.id) {
-                            cards.push(c);
-                        }
-                    }
-                    cards
-                });
+                let res = crate::yt::collections();
                 let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
                     if c.st.borrow().sc_gen != gen {
                         return;
@@ -582,25 +591,13 @@ impl Ctx {
                     let app = ui.global::<App>();
                     app.set_sc_loading(false);
                     match res {
-                        Ok(cards) => {
-                            if cards.is_empty() {
-                                app.set_sc_empty("Подборок и миксов не найдено".into());
-                            }
-                            let pls: Vec<crate::sc::ScPlaylist> = cards
-                                .into_iter()
-                                .map(|x| crate::sc::ScPlaylist {
-                                    id: format!("ytbrowse:{}", x.id),
-                                    title: x.title,
-                                    author: x.subtitle,
-                                    author_id: String::new(),
-                                    track_count: 0,
-                                    duration_ms: 0,
-                                    cover: x.cover,
-                                    tracks: Vec::new(),
-                                })
-                                .collect();
-                            c.st.borrow_mut().sc_playlists = pls.clone();
-                            app.set_sc_playlists(c.yt_playlist_model(&pls));
+                        Ok(secs) => {
+                            let _ = crate::config::log(format!(
+                                "YouTube Music: подборки — секций {}: {}",
+                                secs.len(),
+                                secs.iter().map(|s| format!("{} ({})", s.title, s.cards.len())).collect::<Vec<_>>().join(", ")
+                            ));
+                            app.set_sc_sections(c.yt_sections_model(&secs));
                         }
                         Err(e) => app.set_sc_error(e.into()),
                     }

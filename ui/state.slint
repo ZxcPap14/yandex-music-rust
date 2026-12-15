@@ -32,6 +32,11 @@ export struct ScCard {
     round: bool,
 }
 
+export struct ScCardSection {
+    title: string,
+    items: [ScCard],
+}
+
 export struct CardItem {
     title: string,
     subtitle: string,
@@ -659,6 +664,7 @@ export global App {
     in property <string> sc-empty;
     in property <[TrackItem]> sc-tracks;
     in property <[ScCard]> sc-playlists;
+    in property <[ScCardSection]> sc-sections;
     in property <[ScCard]> sc-artists;
     in property <string> sc-title;
     in property <string> sc-meta;

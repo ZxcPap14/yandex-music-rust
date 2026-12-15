@@ -650,6 +650,144 @@ fn cards_from(v: &Value) -> Vec<YtCard> {
     out
 }
 
+/// Раздел подборок YouTube Music: заголовок и карточки.
+#[derive(Clone)]
+pub struct YtSection {
+    pub title: String,
+    pub cards: Vec<YtCard>,
+}
+
+/// Карточки из всех каруселей ответа browse, с заголовками секций.
+fn sections_from(v: &Value) -> Vec<YtSection> {
+    let mut out: Vec<YtSection> = Vec::new();
+    walk_json(v, &mut |node| {
+        let Some(shelf) = node.get("musicCarouselShelfRenderer") else { return };
+        let title = shelf
+            .get("header")
+            .and_then(|h| h.get("musicCarouselShelfBasicHeaderRenderer"))
+            .and_then(|h| h.get("title"))
+            .map(vtext)
+            .unwrap_or_default();
+        let cards: Vec<YtCard> = cards_from(shelf)
+            .into_iter()
+            .filter(|c| c.id.starts_with("VL") || c.id.starts_with("MPRE"))
+            .collect();
+        if cards.is_empty() {
+            return;
+        }
+        let title = if title.is_empty() { "Подборки".to_string() } else { title };
+        if out.iter().any(|s| s.title == title) {
+            return;
+        }
+        out.push(YtSection { title, cards });
+    });
+    out
+}
+
+/// Секции главной YouTube Music (`FEmusic_home`; с входом — личные миксы).
+pub fn home_sections() -> Res<Vec<YtSection>> {
+    let v = innertube("browse", serde_json::json!({ "browseId": "FEmusic_home" }))?;
+    Ok(sections_from(&v))
+}
+
+/// Новинки (новые альбомы и синглы) из `FEmusic_explore`.
+pub fn explore_sections() -> Res<Vec<YtSection>> {
+    let v = innertube("browse", serde_json::json!({ "browseId": "FEmusic_explore" }))?;
+    Ok(sections_from(&v))
+}
+
+/// Чарты (`FEmusic_charts`): хит-парады.
+pub fn chart_sections() -> Res<Vec<YtSection>> {
+    let v = innertube("browse", serde_json::json!({ "browseId": "FEmusic_charts" }))?;
+    Ok(sections_from(&v))
+}
+
+/// Подборки по настроениям: берём несколько категорий из «Настроений и жанров»
+/// и из каждой — первую карусель с плейлистами.
+fn mood_sections() -> Vec<YtSection> {
+    let Ok(v) = innertube("browse", serde_json::json!({ "browseId": "FEmusic_moods_and_genres" })) else {
+        return Vec::new();
+    };
+    let mut picks: Vec<String> = Vec::new();
+    walk_json(&v, &mut |node| {
+        let Some(btn) = node.get("musicNavigationButtonRenderer") else { return };
+        let Some(be) = btn.get("clickCommand").and_then(|c| c.get("browseEndpoint")) else { return };
+        let id = be.get("browseId").and_then(|x| x.as_str()).unwrap_or("");
+        let params = be.get("params").and_then(|x| x.as_str()).unwrap_or("");
+        if id == "FEmusic_moods_and_genres_category" && !params.is_empty() && !picks.iter().any(|p| p == params) && picks.len() < 6 {
+            picks.push(params.to_string());
+        }
+    });
+    let handles: Vec<_> = picks
+        .into_iter()
+        .map(|params| {
+            std::thread::spawn(move || {
+                let v = innertube(
+                    "browse",
+                    serde_json::json!({ "browseId": "FEmusic_moods_and_genres_category", "params": params }),
+                )
+                .ok()?;
+                sections_from(&v).into_iter().next()
+            })
+        })
+        .collect();
+    let mut out = Vec::new();
+    for h in handles {
+        if let Ok(Some(s)) = h.join() {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Все структурированные подборки для страницы «Миксы и подборки»:
+/// библиотека, секции главной, настроения, новинки, чарты (без повторов, до 8 карточек в секции).
+pub fn collections() -> Res<Vec<YtSection>> {
+    let (lib, home, moods, explore, charts) = std::thread::scope(|sc| {
+        let h_lib = sc.spawn(|| if logged_in() { library_lists().unwrap_or_default() } else { Vec::new() });
+        let h_home = sc.spawn(|| home_sections().unwrap_or_default());
+        let h_moods = sc.spawn(mood_sections);
+        let h_explore = sc.spawn(|| explore_sections().unwrap_or_default());
+        let h_chart = sc.spawn(|| chart_sections().unwrap_or_default());
+        (
+            h_lib.join().unwrap_or_default(),
+            h_home.join().unwrap_or_default(),
+            h_moods.join().unwrap_or_default(),
+            h_explore.join().unwrap_or_default(),
+            h_chart.join().unwrap_or_default(),
+        )
+    });
+    let mut out: Vec<YtSection> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut add = |title: String, cards: Vec<YtCard>| {
+        let fresh: Vec<YtCard> = cards.into_iter().filter(|c| !seen.iter().any(|s| s == &c.id)).take(8).collect();
+        if fresh.is_empty() {
+            return;
+        }
+        for c in &fresh {
+            seen.push(c.id.clone());
+        }
+        out.push(YtSection { title, cards: fresh });
+    };
+    add("Из библиотеки".into(), lib);
+    for s in home {
+        add(s.title, s.cards);
+    }
+    for s in moods {
+        add(s.title, s.cards);
+    }
+    for s in explore {
+        add(s.title, s.cards);
+    }
+    for s in charts {
+        add(s.title, s.cards);
+    }
+    if out.is_empty() {
+        return Err("YouTube Music: не удалось загрузить подборки".into());
+    }
+    Ok(out)
+}
+
 /// Миксы, плейлисты и альбомы с главной YouTube Music (`FEmusic_home`; с входом — личные).
 pub fn home_lists() -> Res<Vec<YtCard>> {
     let v = innertube("browse", serde_json::json!({ "browseId": "FEmusic_home" }))?;
@@ -665,9 +803,6 @@ pub fn library_lists() -> Res<Vec<YtCard>> {
     let mut cards = cards_from(&v);
     // VLLM — «Понравившаяся музыка»: без params пустой ответ, а в сайдбаре уже есть «Мне нравится».
     cards.retain(|c| c.id.starts_with("VL") && c.id != "VLLM");
-    // «Мне нравится» и прочие личные подборки не дублируем с главной.
-    let home = home_lists().unwrap_or_default();
-    cards.retain(|c| !home.iter().any(|h| h.id == c.id));
     Ok(cards)
 }
 
