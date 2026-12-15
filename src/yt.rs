@@ -118,8 +118,9 @@ pub fn search(query: &str, limit: usize) -> Res<Vec<Track>> {
 #[derive(Clone)]
 pub struct Info {
     pub audio_url: String,
-    /// Все доступные avc1/mp4 видео-дорожки: (высота, url), по возрастанию высоты.
-    pub videos: Vec<(u64, String)>,
+    /// Прогрессивные (https, не HLS) avc1/mp4 видео-дорожки: (высота, url, размер в байтах),
+    /// по возрастанию высоты.
+    pub videos: Vec<(u64, String, u64)>,
     pub title: String,
     pub artist: String,
     pub duration_ms: u64,
@@ -137,7 +138,8 @@ pub fn info(id: &str) -> Res<Info> {
         return Ok(v.clone());
     }
     let url = format!("https://www.youtube.com/watch?v={id}");
-    let out = run_ytdlp(&["--no-warnings", "-J", &url])?;
+    // -4: ссылки googlevideo привязываются к IPv4-адресу клиента (IPv6-маршрут нестабилен).
+    let out = run_ytdlp(&["--no-warnings", "-4", "-J", &url])?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!("YouTube: не удалось получить трек ({})", err.lines().last().unwrap_or("").chars().take(120).collect::<String>()));
@@ -149,6 +151,7 @@ pub fn info(id: &str) -> Res<Info> {
     let audio = formats
         .iter()
         .filter(has_url)
+        .filter(|f| f["protocol"].as_str() == Some("https"))
         .filter(|f| f["acodec"].as_str().is_some_and(|a| a != "none") && f["vcodec"].as_str().is_some_and(|a| a == "none"))
         .max_by_key(|f| {
             let itag = f["format_id"].as_str().unwrap_or("");
@@ -162,12 +165,14 @@ pub fn info(id: &str) -> Res<Info> {
     let Some(audio) = audio else {
         return Err("YouTube: нет аудиоформата (видео недоступно или заблокировано)".into());
     };
-    // Видео: собираем все avc1/mp4 дорожки, качество выбирается в настройках (360/480/720).
-    let mut videos: Vec<(u64, String)> = formats
+    // Видео: только прогрессивные https-дорожки (HLS-манифесты m3u8_native yt-dlp ставит
+    // первыми для той же высоты — ffmpeg по ним читал медленно и дёргался).
+    let mut videos: Vec<(u64, String, u64)> = formats
         .iter()
         .filter(has_url)
         .filter(|f| {
-            f["vcodec"].as_str().is_some_and(|c| c.starts_with("avc1"))
+            f["protocol"].as_str() == Some("https")
+                && f["vcodec"].as_str().is_some_and(|c| c.starts_with("avc1"))
                 && f["acodec"].as_str().is_some_and(|c| c == "none")
                 && f["ext"].as_str() == Some("mp4")
                 && f["height"].as_u64().is_some()
@@ -175,11 +180,12 @@ pub fn info(id: &str) -> Res<Info> {
         .filter_map(|f| {
             let h = f["height"].as_u64()?;
             let u = f["url"].as_str()?;
-            Some((h, u.to_string()))
+            let size = f["filesize"].as_u64().unwrap_or(0);
+            Some((h, u.to_string(), size))
         })
         .collect();
-    videos.sort_by_key(|(h, _)| *h);
-    videos.dedup_by_key(|(h, _)| *h);
+    videos.sort_by_key(|(h, _, _)| *h);
+    videos.dedup_by_key(|(h, _, _)| *h);
     let info = Info {
         audio_url: audio["url"].as_str().unwrap_or_default().to_string(),
         videos,
@@ -195,15 +201,15 @@ pub fn info(id: &str) -> Res<Info> {
     Ok(info)
 }
 
-/// URL видео-дорожки не выше `max_height` (если такой нет — ближайшая большая).
-pub fn video_url(id: &str, max_height: u64) -> Res<String> {
+/// URL и размер видео-дорожки не выше `max_height` (если такой нет — ближайшая большая).
+pub fn video_url(id: &str, max_height: u64) -> Res<(String, u64)> {
     let i = info(id)?;
     i.videos
         .iter()
         .rev()
-        .find(|(h, _)| *h <= max_height)
+        .find(|(h, _, _)| *h <= max_height)
         .or_else(|| i.videos.first())
-        .map(|(_, u)| u.clone())
+        .map(|(_, u, size)| (u.clone(), *size))
         .ok_or_else(|| "YouTube: у трека нет видео-дорожки".into())
 }
 

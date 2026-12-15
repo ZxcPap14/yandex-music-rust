@@ -1,6 +1,6 @@
-//! Видео-режим YouTube Music: ffmpeg декодирует видеодорожку googlevideo в кадры RGBA
-//! (размер зависит от выбранного качества: 360p/480p/720p), они показываются на весь экран
-//! в полноэкранном плеере. Трафик — напрямую (zapret).
+//! Видео-режим YouTube Music: локальный сервер (`yt_stream`) отдаёт прогрессивную
+//! https-дорожку googlevideo кусками по 512 КБ, ffmpeg декодирует её в кадры RGBA
+//! (360p/480p/720p/1080p), они показываются на весь экран в полноэкранном плеере.
 
 use super::*;
 use std::io::Read;
@@ -35,6 +35,8 @@ struct Active {
     start_pos: f32,
     track_id: String,
     quality: String,
+    /// Локальный HTTP-сервер с кусками видео; живёт, пока активен клип.
+    _server: crate::yt_stream::VideoServer,
 }
 
 fn kill(a: &Active) {
@@ -46,7 +48,11 @@ fn kill(a: &Active) {
 }
 
 fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32, q: &'static Quality) -> Result<Active, String> {
-    let url = crate::yt::video_url(&video_id, q.height)?;
+    let (url, size) = crate::yt::video_url(&video_id, q.height)?;
+    // ffmpeg получает видео с локального сервера: он режет длинные ответы googlevideo на куски
+    // Range-запросами с повторами (прямое соединение обрывается на ~4 МБ).
+    let server = crate::yt_stream::serve(&url, size)?;
+    let url = server.url();
     let (fw, fh) = (q.w as usize, q.h as usize);
     let frame_bytes = fw * fh * 4;
     let stop = Arc::new(AtomicBool::new(false));
@@ -134,7 +140,7 @@ fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32
             let _ = ch.wait();
         }
     });
-    Ok(Active { stop, child: child_slot, frames, start_pos, track_id, quality: q.label.to_string() })
+    Ok(Active { stop, child: child_slot, frames, start_pos, track_id, quality: q.label.to_string(), _server: server })
 }
 
 fn watch(player: Player) {
