@@ -155,6 +155,9 @@ struct ScFile {
     liked: Vec<ScSavedTrack>,
     #[serde(default)]
     history: Vec<ScSavedTrack>,
+    /// Экономия трафика: брать lq-поток (96 kbps) вместо sq (160 kbps).
+    #[serde(default)]
+    economy: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -653,6 +656,10 @@ fn playlist_from(v: &Value) -> ScPlaylist {
         duration_ms: v["duration"].as_u64().unwrap_or(0),
         cover: v["artwork_url"]
             .as_str()
+            // У пользовательских плейлистов своей обложки часто нет — берём обложку первого трека.
+            .or_else(|| {
+                v["tracks"].as_array().and_then(|a| a.iter().find_map(|t| t["artwork_url"].as_str()))
+            })
             .or_else(|| user["avatar_url"].as_str())
             .map(cover_uri)
             .unwrap_or_default(),
@@ -714,7 +721,58 @@ pub fn search_users(text: &str) -> Res<Vec<ScUser>> {
 }
 
 pub fn playlist(id: &str) -> Res<ScPlaylist> {
-    let v = api_get(&format!("/playlists/{}", bare_id(id)), &[])?;
+    let path = format!("/playlists/{}", bare_id(id));
+    // Приватные и секретные плейлисты анонимно отдают 404 — с токеном открываются.
+    let mut v = if is_logged_in() {
+        api_auth(reqwest::Method::GET, &path, &[]).or_else(|_| api_get(&path, &[]))?
+    } else {
+        api_get(&path, &[])?
+    };
+    // В JSON плейлиста полные данные только у первых ~5 треков, остальные — заглушки с id;
+    // догружаем недостающие пачками через /tracks?ids=.
+    let missing: Vec<String> = v["tracks"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|t| t["title"].as_str().unwrap_or("").is_empty())
+                .filter_map(|t| t["id"].as_i64().map(|n| n.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !missing.is_empty() {
+        let mut full: std::collections::HashMap<i64, Value> = std::collections::HashMap::new();
+        for chunk in missing.chunks(50) {
+            let ids = chunk.join(",");
+            let got = if is_logged_in() {
+                api_auth(reqwest::Method::GET, "/tracks", &[("ids", ids.as_str())])
+                    .or_else(|_| api_get("/tracks", &[("ids", ids.as_str())]))
+            } else {
+                api_get("/tracks", &[("ids", ids.as_str())])
+            };
+            if let Ok(res) = got {
+                let arr = res
+                    .get("collection")
+                    .and_then(|c| c.as_array())
+                    .or_else(|| res.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                for t in arr {
+                    if let Some(id) = t["id"].as_i64() {
+                        full.insert(id, t);
+                    }
+                }
+            }
+        }
+        if let Some(arr) = v["tracks"].as_array_mut() {
+            for t in arr.iter_mut() {
+                if t["title"].as_str().unwrap_or("").is_empty() {
+                    if let Some(f) = t["id"].as_i64().and_then(|id| full.get(&id)) {
+                        *t = f.clone();
+                    }
+                }
+            }
+        }
+    }
     Ok(playlist_from(&v))
 }
 
@@ -1020,6 +1078,37 @@ fn save_disk(id: &str, data: &[u8]) {
     }
 }
 
+pub fn economy() -> bool {
+    store().lock().unwrap().economy
+}
+
+pub fn set_economy(on: bool) {
+    with_file(|f| f.economy = on);
+}
+
+/// (байты на диске, число файлов) в кэше треков.
+pub fn cache_info() -> (u64, usize) {
+    let Ok(rd) = std::fs::read_dir(cache_dir()) else { return (0, 0) };
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    for e in rd.flatten() {
+        let Ok(meta) = e.metadata() else { continue };
+        if meta.is_file() && !e.file_name().to_string_lossy().ends_with(".tmp") {
+            bytes += meta.len();
+            files += 1;
+        }
+    }
+    (bytes, files)
+}
+
+pub fn clear_cache() {
+    audio_cache().lock().unwrap().clear();
+    let Ok(rd) = std::fs::read_dir(cache_dir()) else { return };
+    for e in rd.flatten() {
+        let _ = std::fs::remove_file(e.path());
+    }
+}
+
 fn cached_audio(id: &str) -> Option<Vec<u8>> {
     let id = bare_id(id);
     {
@@ -1052,7 +1141,7 @@ pub fn track_audio(id: &str) -> Res<Vec<u8>> {
     let v = api_get(&format!("/tracks/{id}"), &[])?;
     let auth = v["track_authorization"].as_str().unwrap_or_default();
     let list = v["media"]["transcodings"].as_array().ok_or("SoundCloud: трек закрыт по региону или удалён")?;
-    let Some(t) = pick_transcoding(list) else {
+    let Some(t) = pick_transcoding(list, economy()) else {
         return Err(if encrypted_only(list) {
             "SoundCloud: трек в зашифрованном потоке (DRM) — пропускаю".into()
         } else {
@@ -1081,7 +1170,7 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
     let v = api_get(&format!("/tracks/{id}"), &[])?;
     let auth = v["track_authorization"].as_str().unwrap_or_default().to_string();
     let list = v["media"]["transcodings"].as_array().ok_or("SoundCloud: трек закрыт по региону или удалён")?;
-    let Some(t) = pick_transcoding(list) else {
+    let Some(t) = pick_transcoding(list, economy()) else {
         return Err(if encrypted_only(list) {
             "SoundCloud: трек в зашифрованном потоке (DRM) — пропускаю".into()
         } else {
@@ -1213,16 +1302,22 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
 }
 
 /// Обычный (не зашифрованный) транскодинг: HLS mp4 → любой HLS → progressive.
-fn pick_transcoding(list: &[Value]) -> Option<&Value> {
+/// `economy` просит lq-поток (96 kbps); если его нет — падаем на обычный выбор.
+fn pick_transcoding(list: &[Value], economy: bool) -> Option<&Value> {
+    let mp4 = |t: &&Value| {
+        t["format"]["protocol"].as_str() == Some("hls") && t["format"]["mime_type"].as_str().is_some_and(|m| m.contains("mp4"))
+    };
+    let want = if economy { "lq" } else { "sq" };
     list.iter()
-        .find(|t| t["format"]["protocol"].as_str() == Some("hls") && t["format"]["mime_type"].as_str().is_some_and(|m| m.contains("mp4")))
+        .find(|t| mp4(t) && t["quality"].as_str() == Some(want))
+        .or_else(|| list.iter().find(|t| mp4(t)))
         .or_else(|| list.iter().find(|t| t["format"]["protocol"].as_str() == Some("hls")))
         .or_else(|| list.iter().find(|t| t["format"]["protocol"].as_str() == Some("progressive")))
 }
 
 /// Часть треков SoundCloud отдаётся только зашифрованными потоками (cbcs/DRM).
 fn encrypted_only(list: &[Value]) -> bool {
-    pick_transcoding(list).is_none()
+    pick_transcoding(list, false).is_none()
         && list.iter().any(|t| t["format"]["protocol"].as_str().is_some_and(|p| p.contains("encrypted")))
 }
 
@@ -1505,15 +1600,23 @@ mod tests {
     fn picks_unencrypted_transcoding_only() {
         let enc = serde_json::json!([{"format":{"protocol":"cbc-encrypted-hls","mime_type":"audio/mp4"}}]);
         let list = enc.as_array().unwrap();
-        assert!(pick_transcoding(list).is_none());
+        assert!(pick_transcoding(list, false).is_none());
         assert!(encrypted_only(list));
         let mixed = serde_json::json!([
             {"format":{"protocol":"cbcs-encrypted-hls","mime_type":"audio/mp4"}},
-            {"format":{"protocol":"hls","mime_type":"audio/mp4; codecs=\"mp4a.40.2\""}}
+            {"format":{"protocol":"hls","mime_type":"audio/mp4; codecs=\"mp4a.40.2\""},"quality":"sq"}
         ]);
         let list = mixed.as_array().unwrap();
-        assert_eq!(pick_transcoding(list).unwrap()["format"]["protocol"], "hls");
+        assert_eq!(pick_transcoding(list, false).unwrap()["format"]["protocol"], "hls");
         assert!(!encrypted_only(list));
+        // Экономный режим берёт lq, если он есть, иначе откатывается на sq.
+        let both = serde_json::json!([
+            {"format":{"protocol":"hls","mime_type":"audio/mp4"},"quality":"sq"},
+            {"format":{"protocol":"hls","mime_type":"audio/mp4"},"quality":"lq"}
+        ]);
+        let list = both.as_array().unwrap();
+        assert_eq!(pick_transcoding(list, true).unwrap()["quality"], "lq");
+        assert_eq!(pick_transcoding(list, false).unwrap()["quality"], "sq");
     }
 
     #[test]

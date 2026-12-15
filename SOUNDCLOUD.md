@@ -252,7 +252,10 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
   с разными client_id/UA/заголовками/куками/прокси Hiddify; значит, `set_like` всегда сохраняет лайк
   локально и возвращает ошибку аккаунта, UI показывает «Лайк сохранён локально — SoundCloud отклонил запрос».
   `GET /users/{id}/playlists?limit=50&linked_partitioning=1` с токеном отдаёт приватные/секретные
-  плейлисты (3 шт. у 1420460331), анонимно — 0.
+  плейлисты (3 шт. у 1420460331), анонимно — 0. `GET /playlists/{id}` анонимно для таких плейлистов
+  отдаёт 404 — `sc::playlist()` при входе идёт с OAuth-токеном (`api_auth`), иначе `api_get`.
+  В JSON плейлиста полные данные только у первых ~5 треков, остальные — заглушки с `id` (пустой `title`,
+  `duration=0`); `sc::playlist()` догружает их пачками по 50 через `GET /tracks?ids=…`.
 - **Лайки (список)**: `/users/{id}/likes?limit=200&linked_partitioning=1` — постранично, `next_href`
   НЕ содержит `client_id` (без него 401 и пустое тело) — `liked_pages()` дописывает `client_id` и идёт
   по страницам (у 1420460331 — 123 лайка, первая страница 118).
@@ -358,7 +361,7 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
 - `src/gui.rs` — поля SC в `State`, ветки `navigate`, `like`, `sync_player`, старт в SC-режиме.
 - `src/gui/quick_actions.rs` — `Ctrl+Shift+S`.
 - `src/images.rs` — обложки `i*.sndcdn.com`: 8 потоков, очередь FIFO (`VecDeque`, `pop_front`) — обложки приходят сверху вниз в порядке запроса; каждая картинка качается Range-чанками по 16 КБ, хосты `i2/i3/i4` чередуются по кругу (round-robin по `NEXT`), таймаут 2.5 с на запрос.
-- `ui/sc.slint` — `ScNavbar` ( ссылки Поиск/Главная/Мне нравится/История/Плейлисты + коллекция + профиль), 8 страниц: `ScHomePage` (герой «Моя волна» с кнопкой «▶ Включить волну» → `App.sc-wave()` → `sc::wave_tracks()`; поиск, жанры-чипы и плитки жанров ниже), `ScSearchPage`, `ScArtistPage`, `ScPlaylistPage`, `ScFavoritesPage`, `ScHistoryPage`, `ScPlaylistsPage` (свои плейлисты с токеном, `App.sc-open-playlists()`), `ScLoginPage` (авто-подхват callback-ссылки из буфера + поле ручной вставки). `ui/service-switch.slint` — общий `ServiceSwitcher` [★ Яндекс | ☁ SoundCloud]: один компонент, одно место в обоих навбарах (`x 8, y height-104, width -16, h 38`), активная сторона — жёлтый градиент у Яндекса / `#ff5500` у SoundCloud. `ui/navbar.slint` использует тот же `ServiceSwitcher`; `ui/app.slint`, `ui/rows.slint`, `ui/playerbar.slint`, `ui/search.slint`, `ui/state.slint` — интеграция.
+- `ui/sc.slint` — `ScNavbar` (Поиск/Главная + коллекция: Мне нравится/Плейлисты/Недавно играли + Настройки + профиль), 9 страниц: `ScHomePage` (герой «Моя волна» с кнопкой «▶ Включить волну» → `App.sc-wave()` → `sc::wave_tracks()`; поиск, жанры-чипы и плитки жанров ниже), `ScSearchPage`, `ScArtistPage`, `ScPlaylistPage`, `ScFavoritesPage`, `ScHistoryPage`, `ScPlaylistsPage` (свои плейлисты с токеном, `App.sc-open-playlists()`), `ScLoginPage` (авто-подхват callback-ссылки из буфера + поле ручной вставки), `ScSettingsPage` (аккаунт, качество потока `App.sc-set-economy` — экономный режим берёт `lq` 96 kbps вместо `sq` 160 kbps в `pick_transcoding(list, economy)`, кэш треков `App.sc-cache-info`/`sc::cache_info()`/`sc::clear_cache()`, горячие клавиши). Обложка плейлиста без `artwork_url` берётся с первого трека (`playlist_from`). `ui/service-switch.slint` — общий `ServiceSwitcher` [★ Яндекс | ☁ SoundCloud]: один компонент, одно место в обоих навбарах (`x 8, y height-104, width -16, h 38`), активная сторона — жёлтый градиент у Яндекса / `#ff5500` у SoundCloud. `ui/fullscreen.slint` — акценты SC (`#ff5500`), кнопка текста песни скрыта в SC, клик по исполнителю открывает `ScArtist`. `ui/navbar.slint` использует тот же `ServiceSwitcher`; `ui/app.slint`, `ui/rows.slint`, `ui/playerbar.slint`, `ui/search.slint`, `ui/state.slint` — интеграция.
 
 **Скорость (замеры 2026-12-15, трек 4.37 МБ, 22 HLS-сегмента, хост `playback.media-streaming.soundcloud.cloud` → CloudFront):**
 
@@ -372,7 +375,7 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
 
 **Worker:** `C:\ai test\sc-relay\` (`wrangler.toml`, `worker.js`), деплой `node D:\projects\dnd\node_modules\wrangler\bin\wrangler.js deploy` из `C:\ai test\sc-relay`. Проксирует `*.sndcdn.com` и `*.soundcloud.cloud`, Range поддерживается. Напрямую `workers.dev` с провайдера не открывается (`000`), через Hiddify — `200`.
 
-**Известные мелочи:** счётчик лайков показывает «1 треков» (нет склонения); сердце в плеере после переключения сервиса может сбрасываться; плейлисты исполнителя не выводятся; часть обложек может остаться заглушкой (таймаут); постановка лайка в аккаунт SoundCloud режется DataDome (403) — лайк сохраняется локально, снятие лайка (DELETE) проходит; настройки SoundCloud пока только концепт (отправлен в Telegram); `track_audio`/`hls` в `sc.rs` сейчас не вызываются (остались от полного скачивания).
+**Известные мелочи:** счётчик лайков показывает «1 треков» (нет склонения); сердце в плеере после переключения сервиса может сбрасываться; плейлисты исполнителя не выводятся; часть обложек может остаться заглушкой (таймаут); постановка лайка в аккаунт SoundCloud режется DataDome (403) — лайк сохраняется локально, снятие лайка (DELETE) проходит; `track_audio`/`hls` в `sc.rs` сейчас не вызываются (остались от полного скачивания); переключение «Экономное» не перекачивает уже закэшированный трек (кэш общий для обоих режимов).
 
 ---
 

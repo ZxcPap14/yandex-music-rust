@@ -554,7 +554,36 @@ impl Ctx {
             self.sc_load_favorites();
         } else if self.ui().global::<App>().get_page() == Page::ScPlaylists {
             self.sc_load_playlists();
+        } else if self.ui().global::<App>().get_page() == Page::ScSettings {
+            self.sc_load_settings();
         }
+    }
+
+    pub(super) fn sc_load_settings(self: &Rc<Self>) {
+        let (bytes, files) = crate::sc::cache_info();
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_sc_has_cache(files > 0);
+        app.set_sc_economy(crate::sc::economy());
+        let info = if files == 0 {
+            "Кэш пуст".to_string()
+        } else {
+            let mb = bytes as f64 / (1024.0 * 1024.0);
+            format!("{} треков · {:.1} МБ", files, mb)
+        };
+        app.set_sc_cache_info(info.into());
+    }
+
+    pub(super) fn sc_clear_cache(self: &Rc<Self>) {
+        crate::sc::clear_cache();
+        self.sc_load_settings();
+        self.toast("Кэш треков очищен");
+    }
+
+    pub(super) fn sc_set_economy(self: &Rc<Self>, on: bool) {
+        crate::sc::set_economy(on);
+        self.ui().global::<App>().set_sc_economy(on);
+        self.toast(if on { "Режим экономии трафика включён" } else { "Качество потока: лучшее" });
     }
 
     pub(super) fn sc_clear_history(self: &Rc<Self>) {
@@ -578,6 +607,9 @@ pub(super) fn register(app: &App) {
     app.on_sc_open_favorites(|| with_ctx(|c| c.navigate(Page::ScFavorites, None, true)));
     app.on_sc_open_history(|| with_ctx(|c| c.navigate(Page::ScHistory, None, true)));
     app.on_sc_open_playlists(|| with_ctx(|c| c.navigate(Page::ScPlaylists, None, true)));
+    app.on_sc_open_settings(|| with_ctx(|c| c.navigate(Page::ScSettings, None, true)));
+    app.on_sc_clear_cache(|| with_ctx(|c| c.sc_clear_cache()));
+    app.on_sc_set_economy(|on| with_ctx(|c| c.sc_set_economy(on)));
     app.on_sc_wave(|| with_ctx(|c| c.sc_play_wave()));
     app.on_sc_search_edited(|text| with_ctx(|c| c.sc_search_edited(text.to_string())));
     app.on_sc_search_submitted(|text| with_ctx(|c| c.sc_submit(text.to_string())));

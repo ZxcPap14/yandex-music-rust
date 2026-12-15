@@ -783,6 +783,7 @@ impl Ctx {
             Page::ScFavorites => self.sc_load_favorites(),
             Page::ScHistory => self.sc_load_history(),
             Page::ScPlaylists => self.sc_load_playlists(),
+            Page::ScSettings => self.sc_load_settings(),
             Page::Grid => {
                 if let Some(k) = key {
                     self.st.borrow_mut().grid_key = Some(k);
@@ -5129,6 +5130,16 @@ fn register_extra(app: &App) {
     });
     app.on_open_current_artist(|i| {
         with_ctx(|c| {
+            if let Some(track) = c.player.state().track.clone() {
+                if track.id.starts_with("sc:") {
+                    if let Some(a) = track.artist_list.get(i.max(0) as usize) {
+                        let id = a.id.trim_start_matches("sc:").to_string();
+                        c.ui().global::<App>().set_fullscreen(false);
+                        c.navigate(Page::ScArtist, Some(id), true);
+                    }
+                    return;
+                }
+            }
             if let Some(a) = c.player.state().track.and_then(|t| t.artist_list.get(i.max(0) as usize).cloned()) {
                 c.ui().global::<App>().set_fullscreen(false);
                 c.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);

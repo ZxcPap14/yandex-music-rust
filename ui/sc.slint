@@ -78,6 +78,9 @@ component ClockGlyph inherits StrokeGlyph {
 component ListGlyph inherits StrokeGlyph {
     commands: "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18";
 }
+component GearGlyph inherits StrokeGlyph {
+    commands: "M 12 8 C 9.8 8 8 9.8 8 12 C 8 14.2 9.8 16 12 16 C 14.2 16 16 14.2 16 12 C 16 9.8 14.2 8 12 8 Z M 12 3 L 12 5 M 12 19 L 12 21 M 4.6 5.6 L 6 7 M 18 17 L 19.4 18.4 M 3 12 L 5 12 M 19 12 L 21 12 M 4.6 18.4 L 6 17 M 18 7 L 19.4 5.6";
+}
 
 
 component Divider inherits Rectangle {
@@ -108,6 +111,7 @@ component ScNavLink inherits Rectangle {
     if kind == "heart": HeartGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
     if kind == "clock": ClockGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
     if kind == "list": ListGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
+    if kind == "gear": GearGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
     Text {
         x: 44px;
         y: 0;
@@ -146,10 +150,12 @@ component ColItem inherits Rectangle {
     in property <string> sub;
     in property <brush> bg;
     in property <string> kind;
+    in property <bool> selected: false;
     callback clicked();
     height: 46px;
     border-radius: 10px;
-    background: ta.has-hover ? #ffffff0d : transparent;
+    background: root.selected ? #ffffff12 : ta.has-hover ? #ffffff0d : transparent;
+    animate background { duration: App.motion ? 150ms : 0ms; }
     Rectangle {
         x: 6px;
         y: 6px;
@@ -160,6 +166,7 @@ component ColItem inherits Rectangle {
     }
     if kind == "heart": HeartFillGlyph { x: 15px; y: 15px; gsize: 16px; ink: #ffffff; }
     if kind == "clock": ClockGlyph { x: 15px; y: 15px; gsize: 16px; ink: #ffffff; }
+    if kind == "list": ListGlyph { x: 15px; y: 15px; gsize: 16px; ink: #ffffff; }
     Text {
         x: 50px;
         y: 4px;
@@ -242,25 +249,6 @@ export component ScNavbar inherits Rectangle {
             selected: App.page == Page.sc-home;
             clicked => { App.sc-open-home(); }
         }
-        ScNavLink {
-            text: "Мне нравится";
-            kind: "heart";
-            selected: App.page == Page.sc-favorites;
-            clicked => { App.sc-open-favorites(); }
-        }
-        ScNavLink {
-            text: "История";
-            kind: "clock";
-            selected: App.page == Page.sc-history;
-            clicked => { App.sc-open-history(); }
-        }
-        ScNavLink {
-            text: "Плейлисты";
-            kind: "list";
-            selected: App.page == Page.sc-playlists;
-            clicked => { App.sc-open-playlists(); }
-        }
-
         Rectangle { height: 8px; }
         Divider { }
         Rectangle { height: 4px; }
@@ -271,17 +259,37 @@ export component ScNavbar inherits Rectangle {
             sub: App.sc-likes-count > 0 ? App.sc-likes-count + " треков" : "Лайки";
             bg: @linear-gradient(135deg, #ff5500 0%, #ff8a00 100%);
             kind: "heart";
+            selected: App.page == Page.sc-favorites;
             clicked => { App.sc-open-favorites(); }
+        }
+        ColItem {
+            title: "Плейлисты";
+            sub: "Ваши подборки";
+            bg: @linear-gradient(135deg, #f97316 0%, #ec4899 100%);
+            kind: "list";
+            selected: App.page == Page.sc-playlists;
+            clicked => { App.sc-open-playlists(); }
         }
         ColItem {
             title: "Недавно играли";
             sub: "История";
             bg: @linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
             kind: "clock";
+            selected: App.page == Page.sc-history;
             clicked => { App.sc-open-history(); }
         }
 
         Rectangle { vertical-stretch: 1; }
+
+        ScNavLink {
+            text: "Настройки";
+            kind: "gear";
+            selected: App.page == Page.sc-settings;
+            clicked => { App.sc-open-settings(); }
+        }
+
+        // Запас под переключатель сервисов (он абсолютный: y = height - 104).
+        Rectangle { height: 46px; }
 
         // Профиль. Без входа — кнопка «Войти в SoundCloud».
         Rectangle {
@@ -341,9 +349,9 @@ export component ScNavbar inherits Rectangle {
     // Мини-меню аккаунта над профилем.
     if App.sc-account-open: Rectangle {
         x: 8px;
-        y: parent.height - 258px;
+        y: parent.height - 294px;
         width: parent.width - 16px;
-        height: 196px;
+        height: 232px;
         border-radius: 14px;
         background: #16161a;
         border-width: 1px;
@@ -410,9 +418,19 @@ export component ScNavbar inherits Rectangle {
             Text { x: 10px; text: "Выйти из аккаунта"; font-size: 12px; color: #ff8d7a; vertical-alignment: center; }
             ta-out := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-logout(); } }
         }
-        if !App.sc-logged-in: Rectangle {
+        Rectangle {
             x: 6px;
             y: 162px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-set.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Настройки"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            ta-set := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-settings(); } }
+        }
+        if !App.sc-logged-in: Rectangle {
+            x: 6px;
+            y: 198px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
@@ -614,44 +632,48 @@ component ScPlaylistGrid inherits Rectangle {
     property <length> gap: 14px;
     property <length> cw: (self.width - 3 * self.gap) / 4;
     property <length> ch: root.cover-h > 0px ? root.cover-h : root.cw;
-    height: ceil(root.shown / 4) * (root.ch + 46px);
+    height: ceil(root.shown / 4) * (root.ch + 54px);
     for card[i] in root.items: Rectangle {
         visible: i < root.limit;
         x: mod(i, 4) * (root.cw + root.gap);
-        y: floor(i / 4) * (root.ch + 46px);
+        y: floor(i / 4) * (root.ch + 54px);
         width: root.cw;
-        height: root.ch + 42px;
-        Rectangle {
+        height: root.ch + 50px;
+        VerticalLayout {
+            x: 0;
+            y: 0;
             width: parent.width;
-            height: root.ch;
-            border-radius: 14px;
-            clip: true;
-            background: @linear-gradient(135deg, #ff8a2b 0%, #ff2d78 55%, #7c3aed 100%);
-            if card.cover.width > 0: Cover {
-                width: parent.width;
-                height: parent.height;
-                radius: 14px;
-                source: card.cover;
+            height: parent.height;
+            spacing: 0px;
+            padding: 0px;
+            Rectangle {
+                height: root.ch;
+                border-radius: 14px;
+                clip: true;
+                background: @linear-gradient(135deg, #ff8a2b 0%, #ff2d78 55%, #7c3aed 100%);
+                if card.cover.width > 0: Cover {
+                    width: parent.width;
+                    height: parent.height;
+                    radius: 14px;
+                    source: card.cover;
+                }
             }
-        }
-        Text {
-            x: 0;
-            y: root.ch + 7px;
-            width: parent.width;
-            text: card.title;
-            overflow: elide;
-            font-size: 13px;
-            font-weight: 700;
-            color: #f4f4f5;
-        }
-        Text {
-            x: 0;
-            y: root.ch + 25px;
-            width: parent.width;
-            text: card.subtitle;
-            overflow: elide;
-            font-size: 11px;
-            color: #8d8d95;
+            Rectangle { height: 10px; }
+            Text {
+                text: card.title;
+                overflow: elide;
+                font-size: 13px;
+                font-weight: 700;
+                color: #f4f4f5;
+            }
+            Rectangle { height: 4px; }
+            Text {
+                text: card.subtitle;
+                overflow: elide;
+                font-size: 11px;
+                color: #8d8d95;
+            }
+            Rectangle { vertical-stretch: 1; }
         }
         TouchArea {
             mouse-cursor: MouseCursor.pointer;
@@ -1528,7 +1550,7 @@ export component ScHistoryPage inherits Rectangle {
 
 export component ScPlaylistsPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 150px + ceil(min(App.sc-playlists.length, 24) / 4) * ((root.width - 64px - 42px) / 4 + 46px) + 40px;
+    property <length> body-h: 160px + ceil(min(App.sc-playlists.length, 24) / 4) * ((root.width - 64px - 42px) / 4 + 54px) + 40px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1602,6 +1624,289 @@ export component ScPlaylistsPage inherits Rectangle {
             limit: 24;
             open(id) => { App.sc-open-playlist(id); }
         }
+    }
+        }
+    }
+}
+
+export component ScSettingsPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: 720px;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+
+    // Шапка.
+    Rectangle {
+        x: 32px;
+        y: 30px;
+        width: 88px;
+        height: 88px;
+        border-radius: 20px;
+        clip: true;
+        background: @linear-gradient(135deg, #ff5500 0%, #c026d3 100%);
+        GearGlyph { x: 23px; y: 23px; gsize: 42px; ink: #ffffff; }
+    }
+    Text {
+        x: 142px;
+        y: 38px;
+        text: "SOUNDCLOUD";
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: #ffb188;
+    }
+    Text {
+        x: 142px;
+        y: 58px;
+        text: "Настройки";
+        font-size: 27px;
+        font-weight: 800;
+        color: #f4f4f5;
+    }
+    Text {
+        x: 142px;
+        y: 96px;
+        width: parent.width - 180px;
+        text: "Аккаунт, качество потока и кэш треков";
+        font-size: 12.5px;
+        color: #8d8d95;
+    }
+
+    // Аккаунт.
+    Rectangle {
+        x: 32px;
+        y: 140px;
+        width: parent.width - 64px;
+        height: 96px;
+        border-radius: 18px;
+        background: #141417;
+        border-width: 1px;
+        border-color: #ffffff12;
+
+        Text { x: 20px; y: 14px; text: "Аккаунт"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        Rectangle {
+            x: 20px;
+            y: 44px;
+            width: 38px;
+            height: 38px;
+            border-radius: 19px;
+            background: @linear-gradient(135deg, #ff5500 0%, #c026d3 100%);
+            CloudGlyph { x: 8px; y: 11px; width: 22px; height: 17px; ink: #ffffff; }
+            if App.sc-user-avatar.width > 0 && App.sc-logged-in: Cover {
+                width: 38px;
+                height: 38px;
+                round: true;
+                source: App.sc-user-avatar;
+            }
+        }
+        Text {
+            x: 68px;
+            y: 42px;
+            width: parent.width - 220px;
+            overflow: elide;
+            text: App.sc-logged-in ? App.sc-user-name : "Гость";
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #f4f4f5;
+        }
+        Text {
+            x: 68px;
+            y: 60px;
+            width: parent.width - 220px;
+            overflow: elide;
+            text: App.sc-logged-in ? "Аккаунт SoundCloud подключён" : "Без входа лайки и история хранятся локально";
+            font-size: 11px;
+            color: #8d8d95;
+        }
+        Rectangle {
+            x: parent.width - 116px;
+            y: 29px;
+            width: 96px;
+            height: 38px;
+            border-radius: 19px;
+            background: !App.sc-logged-in ? (ta-acc.has-hover ? #ff6a1f : #ff5500) : (ta-acc.has-hover ? #ffffff14 : transparent);
+            border-width: App.sc-logged-in ? 1px : 0px;
+            border-color: #ffffff2e;
+            Text {
+                text: App.sc-logged-in ? "Выйти" : "Войти";
+                font-size: 12.5px;
+                font-weight: 700;
+                color: #ffffff;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            ta-acc := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if App.sc-logged-in { App.sc-logout(); } else { App.navigate(Page.sc-login); }
+                }
+            }
+        }
+    }
+
+    // Качество потока.
+    Rectangle {
+        x: 32px;
+        y: 252px;
+        width: parent.width - 64px;
+        height: 136px;
+        border-radius: 18px;
+        background: #141417;
+        border-width: 1px;
+        border-color: #ffffff12;
+
+        Text { x: 20px; y: 14px; text: "Качество потока"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        Text {
+            x: 20px;
+            y: 34px;
+            width: parent.width - 40px;
+            wrap: word-wrap;
+            text: "Экономный режим берёт поток 96 kbps вместо 160 kbps — меньше трафика. Новый выбор сработает со следующего трека.";
+            font-size: 11px;
+            color: #8d8d95;
+        }
+        Rectangle {
+            x: 20px;
+            y: 84px;
+            width: 340px;
+            height: 40px;
+            border-radius: 12px;
+            background: #0e0e11;
+            border-width: 1px;
+            border-color: #ffffff14;
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                width: (parent.width - 12px) / 2;
+                height: 30px;
+                border-radius: 9px;
+                background: !App.sc-economy ? #ff5500 : (ta-q1.has-hover ? #ffffff10 : transparent);
+                animate background { duration: App.motion ? 150ms : 0ms; }
+                Text {
+                    text: "Лучшее · 160 kbps";
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: !App.sc-economy ? #ffffff : #a7a7b0;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ta-q1 := TouchArea { mouse-cursor: pointer; clicked => { App.sc-set-economy(false); } }
+            }
+            Rectangle {
+                x: parent.width / 2 + 2px;
+                y: 4px;
+                width: (parent.width - 12px) / 2;
+                height: 30px;
+                border-radius: 9px;
+                background: App.sc-economy ? #ff5500 : (ta-q2.has-hover ? #ffffff10 : transparent);
+                animate background { duration: App.motion ? 150ms : 0ms; }
+                Text {
+                    text: "Экономное · 96 kbps";
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: App.sc-economy ? #ffffff : #a7a7b0;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ta-q2 := TouchArea { mouse-cursor: pointer; clicked => { App.sc-set-economy(true); } }
+            }
+        }
+    }
+
+    // Кэш треков.
+    Rectangle {
+        x: 32px;
+        y: 400px;
+        width: parent.width - 64px;
+        height: 128px;
+        border-radius: 18px;
+        background: #141417;
+        border-width: 1px;
+        border-color: #ffffff12;
+
+        Text { x: 20px; y: 14px; text: "Кэш треков"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        Text {
+            x: 20px;
+            y: 34px;
+            width: parent.width - 220px;
+            wrap: word-wrap;
+            text: "Прослушанные треки сохраняются на диск (до 600 МБ) и в следующий раз включаются мгновенно.";
+            font-size: 11px;
+            color: #8d8d95;
+        }
+        Text {
+            x: 20px;
+            y: 86px;
+            text: App.sc-cache-info;
+            font-size: 12px;
+            font-weight: 600;
+            color: App.sc-has-cache ? #ffb188 : #8d8d95;
+        }
+        Rectangle {
+            x: parent.width - 152px;
+            y: 74px;
+            width: 132px;
+            height: 38px;
+            border-radius: 19px;
+            background: App.sc-has-cache && ta-cache.has-hover ? #ffffff14 : transparent;
+            border-width: 1px;
+            border-color: #ffffff2e;
+            Text {
+                text: "Очистить кэш";
+                font-size: 12.5px;
+                font-weight: 700;
+                color: App.sc-has-cache ? #e4e4e8 : #6a6a72;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            ta-cache := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { if App.sc-has-cache { App.sc-clear-cache(); } }
+            }
+        }
+    }
+
+    // Горячие клавиши.
+    Rectangle {
+        x: 32px;
+        y: 540px;
+        width: parent.width - 64px;
+        height: 122px;
+        border-radius: 18px;
+        background: #141417;
+        border-width: 1px;
+        border-color: #ffffff12;
+
+        Text { x: 20px; y: 14px; text: "Горячие клавиши"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        Rectangle {
+            x: 20px;
+            y: 44px;
+            width: 120px;
+            height: 26px;
+            border-radius: 7px;
+            background: #ffffff12;
+            border-width: 1px;
+            border-color: #ffffff1f;
+            Text { text: "Ctrl + K"; font-size: 11px; font-weight: 700; color: #e4e4e8; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        Text { x: 156px; y: 44px; height: 26px; vertical-alignment: center; text: "Поиск по SoundCloud"; font-size: 12px; color: #c9c9d1; }
+        Rectangle {
+            x: 20px;
+            y: 80px;
+            width: 120px;
+            height: 26px;
+            border-radius: 7px;
+            background: #ffffff12;
+            border-width: 1px;
+            border-color: #ffffff1f;
+            Text { text: "Ctrl + Shift + S"; font-size: 10.5px; font-weight: 700; color: #e4e4e8; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        Text { x: 156px; y: 80px; height: 26px; vertical-alignment: center; text: "Переключить Яндекс ⇄ SoundCloud"; font-size: 12px; color: #c9c9d1; }
     }
         }
     }
