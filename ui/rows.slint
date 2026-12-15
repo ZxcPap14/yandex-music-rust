@@ -107,7 +107,7 @@ export component TrackRow inherits Rectangle {
         Icon {
             source: item.liked ? Icons.liked-small : Icons.like-small;
             size: 20px;
-            colorize: item.liked && App.service == 1 ? #ff5500 : (like-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled);
+            colorize: item.liked && App.service == 2 ? #ff0000 : item.liked && App.service == 1 ? #ff5500 : (like-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled);
         }
         like-ta := TouchArea {
             mouse-cursor: MouseCursor.pointer;
@@ -156,7 +156,7 @@ export component TrackRow inherits Rectangle {
         text: item.duration;
         font-size: Theme.font-size-label-m;
         font-weight: 500;
-        color: App.service == 1 ? #8d8d95 : Theme.controls-color-primary-text-enabled;
+        color: App.service != 0 ? #8d8d95 : Theme.controls-color-primary-text-enabled;
     }
 }
 

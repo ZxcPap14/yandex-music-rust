@@ -147,7 +147,7 @@ impl Ctx {
             return true;
         }
         if shortcut && mods.shift_key() && key == PhysicalKey::Code(KeyCode::KeyS) {
-            if !repeat { self.service(1 - app.get_service()); }
+            if !repeat { self.service((app.get_service() + 1) % 3); }
             return true;
         }
         if !app.get_quick_open() { return false; }

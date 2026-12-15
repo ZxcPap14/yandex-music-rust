@@ -81,6 +81,9 @@ component ListGlyph inherits StrokeGlyph {
 component GearGlyph inherits StrokeGlyph {
     commands: "M 12 8 C 9.8 8 8 9.8 8 12 C 8 14.2 9.8 16 12 16 C 14.2 16 16 14.2 16 12 C 16 9.8 14.2 8 12 8 Z M 12 3 L 12 5 M 12 19 L 12 21 M 4.6 5.6 L 6 7 M 18 17 L 19.4 18.4 M 3 12 L 5 12 M 19 12 L 21 12 M 4.6 18.4 L 6 17 M 18 7 L 19.4 5.6";
 }
+component PlayGlyph inherits FillGlyph {
+    commands: "M 8 5 L 19 12 L 8 19 Z";
+}
 
 
 component Divider inherits Rectangle {
@@ -102,16 +105,17 @@ component ScNavLink inherits Rectangle {
     in property <bool> selected;
     in property <string> kbd;
     in property <string> kind;
+    in property <brush> accent: #ff5500;
     callback clicked();
     height: 44px;
     border-radius: 10px;
     background: ta.has-hover ? #ffffff0d : transparent;
-    if kind == "search": SearchGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
-    if kind == "home": HomeGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
-    if kind == "heart": HeartGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
-    if kind == "clock": ClockGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
-    if kind == "list": ListGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
-    if kind == "gear": GearGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
+    if kind == "search": SearchGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
+    if kind == "home": HomeGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
+    if kind == "heart": HeartGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
+    if kind == "clock": ClockGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
+    if kind == "list": ListGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
+    if kind == "gear": GearGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
     Text {
         x: 44px;
         y: 0;
@@ -436,17 +440,148 @@ export component ScNavbar inherits Rectangle {
     }
 }
 
+// Левая панель режима YouTube Music: логотип, поиск, библиотека, переключатель сервиса.
+export component YtNavbar inherits Rectangle {
+    width: 204px;
+
+    ServiceSwitcher {
+        x: 8px;
+        y: parent.height - 104px;
+        width: parent.width - 16px;
+    }
+
+    VerticalLayout {
+        x: 10px;
+        y: 14px;
+        width: parent.width - 20px;
+        height: parent.height - 28px;
+        spacing: 4px;
+
+        Rectangle {
+            height: 52px;
+            Rectangle {
+                x: 8px;
+                y: 10px;
+                width: 32px;
+                height: 32px;
+                border-radius: 10px;
+                background: #ff0000;
+                PlayGlyph { x: 5px; y: 5px; gsize: 22px; ink: #ffffff; }
+            }
+            HorizontalLayout {
+                x: 48px;
+                y: 0;
+                height: 52px;
+                alignment: start;
+                spacing: 0px;
+                Text {
+                    text: "YouTube";
+                    font-size: 18px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                    color: #f4f4f5;
+                }
+                Text {
+                    text: " Music";
+                    font-size: 18px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                    color: #ff3b30;
+                }
+            }
+        }
+
+        ScNavLink {
+            text: "Поиск";
+            kind: "search";
+            accent: #ff0000;
+            kbd: "Ctrl+K";
+            selected: App.page == Page.sc-search || App.page == Page.sc-artist || App.page == Page.sc-playlist;
+            clicked => { App.sc-open-search(); }
+        }
+        Rectangle { height: 8px; }
+        Divider { }
+        Rectangle { height: 4px; }
+
+        SecLabel { text: "БИБЛИОТЕКА"; }
+        ColItem {
+            title: "Мне нравится";
+            sub: App.sc-likes-count > 0 ? App.sc-likes-count + " треков" : "Лайки";
+            bg: @linear-gradient(135deg, #ff0000 0%, #ff8a00 100%);
+            kind: "heart";
+            selected: App.page == Page.sc-favorites;
+            clicked => { App.sc-open-favorites(); }
+        }
+        ColItem {
+            title: "Недавно играли";
+            sub: "История";
+            bg: @linear-gradient(135deg, #b91c1c 0%, #f43f5e 100%);
+            kind: "clock";
+            selected: App.page == Page.sc-history;
+            clicked => { App.sc-open-history(); }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // Запас под переключатель сервисов (он абсолютный: y = height - 104).
+        Rectangle { height: 46px; }
+
+        Rectangle {
+            height: 46px;
+            border-radius: 12px;
+            background: #ffffff08;
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                width: 38px;
+                height: 38px;
+                border-radius: 19px;
+                background: @linear-gradient(135deg, #ff0000 0%, #b91c1c 100%);
+                PlayGlyph { x: 8px; y: 8px; gsize: 22px; ink: #ffffff; }
+            }
+            Text {
+                x: 50px;
+                y: 4px;
+                width: parent.width - 54px;
+                text: "YouTube Music";
+                overflow: elide;
+                font-size: 12.5px;
+                font-weight: 600;
+                color: #f4f4f5;
+            }
+            Rectangle {
+                x: 50px;
+                y: 22px;
+                width: yt-tag.preferred-width + 14px;
+                height: 16px;
+                border-radius: 8px;
+                background: #ff000024;
+                yt-tag := Text {
+                    x: 7px;
+                    y: 0;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: "аудио и видео";
+                    font-size: 9px;
+                    font-weight: 700;
+                    color: #ff8a80;
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Общие элементы страниц
 // ---------------------------------------------------------------------------
 
 component ScSearchBox inherits Rectangle {
-    in property <string> ph: "Исполнитель, трек или жанр — ищем прямо в SoundCloud";
+    in property <string> ph: App.service == 2 ? "Песни, исполнители, клипы — ищем в YouTube Music" : "Исполнитель, трек или жанр — ищем прямо в SoundCloud";
     height: 50px;
     border-radius: 25px;
     background: #1a1a1e;
     border-width: 1px;
-    border-color: field.has-focus ? #ff5500aa : #ffffff17;
+    border-color: field.has-focus ? (App.service == 2 ? #ff0000aa : #ff5500aa) : #ffffff17;
     SearchGlyph { x: 16px; y: 15px; ink: #8d8d95; }
     if App.sc-query == "": Text {
         x: 48px;
@@ -1044,7 +1179,7 @@ export component ScHomePage inherits Rectangle {
 
 export component ScSearchPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: App.sc-tab == 0 ? (178px + ceil(min(App.sc-tracks.length, 20) / 2) * 56px + 40px) : App.sc-tab == 1 ? (170px + ceil(min(App.sc-playlists.length, 8) / 4) * ((root.width - 64px - 42px) / 4 + 46px) + 40px) : App.sc-tab == 2 ? (170px + ceil(min(App.sc-artists.length, 8) / 4) * 170px + 40px) : 760px;
+    property <length> body-h: App.service == 2 ? (150px + ceil(min(App.sc-tracks.length, 20) / 2) * 56px + 40px) : App.sc-tab == 0 ? (178px + ceil(min(App.sc-tracks.length, 20) / 2) * 56px + 40px) : App.sc-tab == 1 ? (170px + ceil(min(App.sc-playlists.length, 8) / 4) * ((root.width - 64px - 42px) / 4 + 46px) + 40px) : App.sc-tab == 2 ? (170px + ceil(min(App.sc-artists.length, 8) / 4) * 170px + 40px) : 760px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1061,7 +1196,7 @@ export component ScSearchPage inherits Rectangle {
         height: 48px;
     }
 
-    HorizontalLayout {
+    if App.service != 2: HorizontalLayout {
         x: body.pad;
         y: 80px;
         height: 34px;
@@ -1074,14 +1209,14 @@ export component ScSearchPage inherits Rectangle {
 
     if App.sc-loading: StatusText {
         x: body.pad;
-        y: 150px;
+        y: App.service == 2 ? 96px : 150px;
         width: parent.width - 2 * body.pad;
-        text: "Загружаем SoundCloud…";
+        text: App.service == 2 ? "Загружаем YouTube Music…" : "Загружаем SoundCloud…";
     }
 
     if !App.sc-loading && App.sc-error != "": Rectangle {
         x: body.pad;
-        y: 150px;
+        y: App.service == 2 ? 96px : 150px;
         width: parent.width - 2 * body.pad;
         height: 70px;
         StatusText { width: parent.width; text: App.sc-error; error: true; }
@@ -1095,16 +1230,16 @@ export component ScSearchPage inherits Rectangle {
 
     if !App.sc-loading && App.sc-error == "" && App.sc-empty != "": StatusText {
         x: body.pad;
-        y: 150px;
+        y: App.service == 2 ? 96px : 150px;
         width: parent.width - 2 * body.pad;
         text: App.sc-empty;
     }
 
-    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.sc-tab == 0: Rectangle {
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && (App.service == 2 || App.sc-tab == 0): Rectangle {
         x: body.pad;
-        y: 130px;
+        y: App.service == 2 ? 96px : 130px;
         width: parent.width - 2 * body.pad;
-        PageHeading { x: 0; y: 0; width: parent.width; title: "Треки"; sub: "результаты SoundCloud"; }
+        PageHeading { x: 0; y: 0; width: parent.width; title: "Треки"; sub: App.service == 2 ? "результаты YouTube Music" : "результаты SoundCloud"; }
         ScTracks {
             y: 48px;
             width: parent.width;
@@ -1115,7 +1250,7 @@ export component ScSearchPage inherits Rectangle {
         }
     }
 
-    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.sc-tab == 1: Rectangle {
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.service != 2 && App.sc-tab == 1: Rectangle {
         x: body.pad;
         y: 130px;
         width: parent.width - 2 * body.pad;
@@ -1128,7 +1263,7 @@ export component ScSearchPage inherits Rectangle {
         }
     }
 
-    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.sc-tab == 2: Rectangle {
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.service != 2 && App.sc-tab == 2: Rectangle {
         x: body.pad;
         y: 130px;
         width: parent.width - 2 * body.pad;
@@ -1141,7 +1276,7 @@ export component ScSearchPage inherits Rectangle {
         }
     }
 
-    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.sc-tab == 3: Rectangle {
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty == "" && App.service != 2 && App.sc-tab == 3: Rectangle {
         x: body.pad;
         y: 126px;
         width: parent.width - 2 * body.pad;

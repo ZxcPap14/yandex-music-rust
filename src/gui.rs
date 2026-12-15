@@ -5,6 +5,7 @@ slint::include_modules!();
 mod history_ui;
 mod landing_ui;
 mod sc_ui;
+mod yt_video;
 mod multivibe;
 mod quick_actions;
 mod track_rows;
@@ -401,13 +402,13 @@ impl Ctx {
             }
             if cfg!(target_os = "macos") { self.load_wave_words(&t, &s.source); }
         }
-        app.set_liked(if t.id.starts_with("sc:") { crate::sc::is_liked(&t.id) } else { self.player.is_liked(&t.id) });
+        app.set_liked(if t.id.starts_with("sc:") || t.id.starts_with("yt:") { crate::sc::is_liked(&t.id) } else { self.player.is_liked(&t.id) });
         let changed = self.st.borrow().track_id.as_deref() != Some(t.id.as_str());
         if app.get_track_id().as_str() != t.id {
             app.set_track_id(t.id.clone().into());
         }
         if changed {
-            if t.id.starts_with("sc:") {
+            if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
                 crate::sc::history_add(&t);
             }
             self.st.borrow_mut().track_id = Some(t.id.clone());
@@ -717,7 +718,7 @@ impl Ctx {
         }
         app.set_can_back(!self.st.borrow().history.is_empty());
         app.set_can_forward(!self.st.borrow().forward.is_empty());
-        ui.global::<Theme>().set_dark(page == Page::Wave || self.st.borrow().dark || app.get_service() == 1);
+        ui.global::<Theme>().set_dark(page == Page::Wave || self.st.borrow().dark || app.get_service() != 0);
         match page {
             Page::List => {
                 if let Some(k) = key {
@@ -2318,9 +2319,15 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
 
     register_extra(&app);
     sc_ui::register(&app);
+    yt_video::register(&app);
     if crate::sc::last_service() == 1 {
         app.set_service(1);
         app.set_page(Page::ScHome);
+        with_ctx(|c| c.sc_refresh_account());
+    } else if crate::sc::last_service() == 2 {
+        app.set_service(2);
+        app.set_page(Page::ScSearch);
+        app.set_sc_empty("Найдите трек или клип в YouTube Music".into());
         with_ctx(|c| c.sc_refresh_account());
     }
     multivibe::register(&app);
@@ -2576,7 +2583,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             }
             c.st.borrow_mut().dark = dark;
             let ui = c.ui();
-            ui.global::<Theme>().set_dark(ui.global::<App>().get_page() == Page::Wave || dark || ui.global::<App>().get_service() == 1);
+            ui.global::<Theme>().set_dark(ui.global::<App>().get_page() == Page::Wave || dark || ui.global::<App>().get_service() != 0);
         })
     });
 
@@ -3503,7 +3510,7 @@ impl Ctx {
                 st.cfg.theme = mode.to_string();
                 st.cfg.save();
             }
-            ui.global::<Theme>().set_dark(app.get_page() == Page::Wave || dark || app.get_service() == 1);
+            ui.global::<Theme>().set_dark(app.get_page() == Page::Wave || dark || app.get_service() != 0);
             return;
         }
         if id == "explicit" {

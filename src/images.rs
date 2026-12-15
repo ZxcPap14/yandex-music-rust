@@ -94,6 +94,17 @@ fn sc_part(http: &Client, rest: &str, from: u64, to: u64, start: usize) -> Resul
     Err(last)
 }
 
+fn ytimg_client() -> &'static Client {
+    static C: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        Client::builder()
+            .proxy(reqwest::Proxy::all(crate::yt::PROXY).expect("proxy"))
+            .timeout(Duration::from_secs(6))
+            .build()
+            .expect("proxy http client")
+    })
+}
+
 fn fetch_sc_image(http: &Client, src: &str, url: &str) -> Result<Vec<u8>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -101,7 +112,19 @@ fn fetch_sc_image(http: &Client, src: &str, url: &str) -> Result<Vec<u8>, String
         .iter()
         .find_map(|p| src.strip_prefix(p));
     let Some(rest) = rest else {
-        return match http.get(src).timeout(SC_TIMEOUT).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes()) {
+        // Обложки YouTube (i.ytimg.com): сначала напрямую (zapret), если не вышло — резервный прокси.
+        let is_yt = src.contains("ytimg.com");
+        let to = if is_yt { Duration::from_secs(6) } else { SC_TIMEOUT };
+        let first = http.get(src).timeout(to).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes());
+        let got = match first {
+            Ok(b) => Ok(b),
+            Err(e) if is_yt => {
+                log(format!("обложка {url}: напрямую не вышло ({}) — пробую прокси", crate::config::chain(&e)));
+                ytimg_client().get(src).timeout(to).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes())
+            }
+            Err(e) => Err(e),
+        };
+        return match got {
             Ok(b) => Ok(b.to_vec()),
             Err(e) => {
                 let msg = crate::config::chain(&e);

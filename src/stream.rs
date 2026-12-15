@@ -103,7 +103,7 @@ pub struct Buf {
     pub replacement: bool,
     //shortcut: стриминговый буфер прикидывается несикаемым, пока не докачается: иначе
     //symphonia isomp4 в try_new сканирует весь файл атом за атомом до конца трека.
-    hide_seekable: bool,
+    hide_seekable: std::sync::atomic::AtomicBool,
     state: Mutex<State>,
     cv: Condvar,
 }
@@ -158,7 +158,13 @@ impl Buf {
     /// Пустой буфер известной длины: сюда дозаписывает загрузчик (SoundCloud-стрим).
     pub fn streaming(len: Option<u64>) -> io::Result<Arc<Buf>> {
         let state = State { len, data: Storage::with_length(len)?, ..Default::default() };
-        Ok(Arc::new(Buf { hide_seekable: true, state: Mutex::new(state), ..Default::default() }))
+        Ok(Arc::new(Buf { hide_seekable: true.into(), state: Mutex::new(state), ..Default::default() }))
+    }
+
+    /// Пометить буфер скачивания как «не seekable до конца» (для YouTube: symphonia иначе
+    /// сканирует весь fMP4 до старта).
+    pub fn hide_seekable(&self) {
+        self.hide_seekable.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn push(&self, bytes: &[u8]) -> io::Result<()> {
@@ -232,7 +238,7 @@ pub struct Reader {
 impl symphonia::core::io::MediaSource for Reader {
     fn is_seekable(&self) -> bool {
         let state = self.buf.state.lock().unwrap();
-        if self.buf.hide_seekable {
+        if self.buf.hide_seekable.load(std::sync::atomic::Ordering::Relaxed) {
             return state.done;
         }
         if state.done { true } else { state.len.is_some() }

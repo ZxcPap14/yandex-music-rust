@@ -1,4 +1,4 @@
-// Единый переключатель сервиса [★ Яндекс | ☁ SoundCloud] — одинаковый в обоих навбарах.
+// Единый переключатель сервиса [★ Яндекс | ☁ SC | ▶ YT] — одинаковый во всех навбарах.
 // Место задаёт вызывающий (x 8, y parent.height - 104px, width parent.width - 16px, height 38px).
 
 import { App } from "state.slint";
@@ -9,11 +9,12 @@ export component ServiceSwitcher inherits Rectangle {
     background: #16161a;
     border-width: 1px;
     border-color: #ffffff1f;
+    property <length> seg-w: (self.width - 16px) / 3;
 
     Rectangle {
         x: 4px;
         y: 4px;
-        width: (parent.width - 12px) / 2;
+        width: parent.seg-w;
         height: parent.height - 8px;
         border-radius: 9px;
         background: App.service == 0
@@ -21,7 +22,7 @@ export component ServiceSwitcher inherits Rectangle {
             : (ya-ta.has-hover ? #ffffff14 : transparent);
         Text {
             text: "★ Яндекс";
-            font-size: 11px;
+            font-size: 9.5px;
             font-weight: 700;
             color: App.service == 0 ? #1a1400 : #a7a7b0;
             horizontal-alignment: center;
@@ -34,15 +35,15 @@ export component ServiceSwitcher inherits Rectangle {
     }
 
     Rectangle {
-        x: parent.width / 2 + 2px;
+        x: parent.seg-w + 6px;
         y: 4px;
-        width: (parent.width - 12px) / 2;
+        width: parent.seg-w;
         height: parent.height - 8px;
         border-radius: 9px;
         background: App.service == 1 ? #ff5500 : (sc-ta.has-hover ? #ffffff14 : transparent);
         Text {
-            text: "☁ SoundCloud";
-            font-size: 10.5px;
+            text: "☁ SC";
+            font-size: 10px;
             font-weight: 700;
             color: App.service == 1 ? #ffffff : #ffb188;
             horizontal-alignment: center;
@@ -51,6 +52,27 @@ export component ServiceSwitcher inherits Rectangle {
         sc-ta := TouchArea {
             mouse-cursor: MouseCursor.pointer;
             clicked => { if App.service != 1 { App.service-select(1); } }
+        }
+    }
+
+    Rectangle {
+        x: parent.seg-w * 2 + 8px;
+        y: 4px;
+        width: parent.seg-w;
+        height: parent.height - 8px;
+        border-radius: 9px;
+        background: App.service == 2 ? #ff0000 : (yt-ta.has-hover ? #ffffff14 : transparent);
+        Text {
+            text: "▶ YT";
+            font-size: 10px;
+            font-weight: 700;
+            color: App.service == 2 ? #ffffff : #ff9d96;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        yt-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { if App.service != 2 { App.service-select(2); } }
         }
     }
 }

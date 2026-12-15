@@ -44,6 +44,7 @@ mod tags;
 mod tray;
 mod update;
 mod yandex_id;
+mod yt;
 
 fn main() -> Result<(), slint::PlatformError> {
     #[cfg(target_os = "linux")]

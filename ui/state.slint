@@ -672,6 +672,12 @@ export global App {
     in property <string> sc-cache-info;
     in property <bool> sc-has-cache;
     in property <bool> sc-economy;
+    // YouTube Music: видео-режим (кадры ffmpeg в полноэкранном плеере).
+    in-out property <bool> yt-video: true;
+    in-out property <string> yt-quality: "1080";
+    in-out property <image> yt-frame;
+    callback yt-video-toggle();
+    callback yt-quality-cycle();
     callback service-select(int);
     callback sc-open-home();
     callback sc-open-search();

@@ -158,6 +158,13 @@ struct ScFile {
     /// Экономия трафика: брать lq-поток (96 kbps) вместо sq (160 kbps).
     #[serde(default)]
     economy: bool,
+    /// Качество видео YouTube Music: "360", "480", "720" или "1080" (высота в пикселях).
+    #[serde(default = "default_yt_quality")]
+    yt_quality: String,
+}
+
+fn default_yt_quality() -> String {
+    "1080".into()
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -988,6 +995,25 @@ pub fn set_like(t: &Track, liked: bool) -> Res<()> {
     remote
 }
 
+/// Лайк без SoundCloud API (YouTube Music): только локальные лайки в sc.json.
+pub fn set_local_like(t: &Track, liked: bool) {
+    let key = format!("sc:{}", bare_id(&t.id));
+    let mut cache = likes_cache().lock().unwrap();
+    let set = cache.get_or_insert_with(|| liked_ids().into_iter().collect());
+    if liked {
+        set.insert(key.clone());
+    } else {
+        set.remove(&key);
+    }
+    drop(cache);
+    with_file(|f| {
+        f.liked.retain(|x| x.id != key);
+        if liked {
+            f.liked.insert(0, ScSavedTrack::from_track(t));
+        }
+    });
+}
+
 // ---------------------------------------------------------------------------
 // История прослушивания (локальная, новые сверху)
 // ---------------------------------------------------------------------------
@@ -1027,7 +1053,7 @@ fn cache_dir() -> PathBuf {
     crate::config::dir().join("sc_cache")
 }
 
-fn load_disk(id: &str) -> Option<Vec<u8>> {
+pub(crate) fn load_disk(id: &str) -> Option<Vec<u8>> {
     let data = std::fs::read(cache_dir().join(format!("{}.m4a", bare_id(id)))).ok()?;
     if data.is_empty() {
         return None;
@@ -1036,7 +1062,7 @@ fn load_disk(id: &str) -> Option<Vec<u8>> {
     Some(data)
 }
 
-fn save_disk(id: &str, data: &[u8]) {
+pub(crate) fn save_disk(id: &str, data: &[u8]) {
     let dir = cache_dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return;
@@ -1084,6 +1110,16 @@ pub fn economy() -> bool {
 
 pub fn set_economy(on: bool) {
     with_file(|f| f.economy = on);
+}
+
+pub fn yt_quality() -> String {
+    let q = store().lock().unwrap().yt_quality.clone();
+    if q.is_empty() { default_yt_quality() } else { q }
+}
+
+pub fn set_yt_quality(q: &str) {
+    let q = q.to_string();
+    with_file(|f| f.yt_quality = q);
 }
 
 /// (байты на диске, число файлов) в кэше треков.

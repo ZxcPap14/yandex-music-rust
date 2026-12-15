@@ -19,7 +19,7 @@ import { TrackMenu, SoundSettings } from "popups.slint";
 import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, WaveFilterGroup, WaveFilterOption, WaveRoomItem, ChartRow, LyricLine, MenuEntry } from "state.slint";
 import { LandingPage, ChartPage, ConcertCityDialog } from "landing.slint";
 import { HistoryPage } from "history.slint";
-import { ScNavbar, ScHomePage, ScSearchPage, ScArtistPage, ScPlaylistPage, ScFavoritesPage, ScHistoryPage, ScPlaylistsPage, ScLoginPage, ScSettingsPage } from "sc.slint";
+import { ScNavbar, YtNavbar, ScHomePage, ScSearchPage, ScArtistPage, ScPlaylistPage, ScFavoritesPage, ScHistoryPage, ScPlaylistsPage, ScLoginPage, ScSettingsPage } from "sc.slint";
 
 export { Theme, Icons, App, T, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, WaveFilterGroup, WaveFilterOption, WaveRoomItem, ChartRow, LyricLine, MenuEntry }
 
@@ -121,6 +121,13 @@ export component AppWindow inherits Window {
         width: 204px;
         height: parent.height - self.y - pad-r;
     }
+    if App.service == 2: YtNavbar {
+        visible: !App.mini;
+        x: pad;
+        y: App.macos ? 36px : top - 16px;
+        width: 204px;
+        height: parent.height - self.y - pad-r;
+    }
 
     content := Rectangle {
         visible: !App.mini;
@@ -131,7 +138,7 @@ export component AppWindow inherits Window {
         border-radius: new-vibe ? 0 : Theme.radius-size-xl;
         border-width: new-vibe ? 0 : 1px;
         border-color: Theme.outline-color-primary-disabled;
-        background: new-vibe ? transparent : (App.service == 1 ? #0b0b0d : Theme.background-color-primary-enabled-content);
+        background: new-vibe ? transparent : (App.service != 0 ? #0b0b0d : Theme.background-color-primary-enabled-content);
         // На волне пятно выходит за край контента: обрезка дала бы видимую границу.
         clip: !new-vibe;
 

@@ -144,9 +144,9 @@ component Poster inherits Rectangle {
                 width: 67px;
                 height: 67px;
                 border-radius: 34px;
-                background: App.service == 1 ? (play-ta.has-hover ? #ff6a1f : #ff5500) : (play-ta.has-hover ? Theme.controls-color-primary-default-hovered : #ffff00);
+                background: App.service == 2 ? (play-ta.has-hover ? #e60000 : #ff0000) : App.service == 1 ? (play-ta.has-hover ? #ff6a1f : #ff5500) : (play-ta.has-hover ? Theme.controls-color-primary-default-hovered : #ffff00);
                 animate background { duration: App.motion ? 150ms : 0ms; }
-                Icon { source: App.playing ? Icons.pause-m : Icons.play-m; size: 34px; colorize: App.service == 1 ? #ffffff : #1a1a1ae6; }
+                Icon { source: App.playing ? Icons.pause-m : Icons.play-m; size: 34px; colorize: App.service != 0 ? #ffffff : #1a1a1ae6; }
                 play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.play-pause(); } }
             }
             RoundButton { x: 240px; y: 178px; size: 44px; icon: Icons.next-small; icon-size: 20px; clicked => { App.next(); } }
@@ -157,7 +157,7 @@ component Poster inherits Rectangle {
                 icon: App.repeat == 2 ? Icons.repeat-one-small : Icons.repeat-small;
                 icon-size: 20px;
                 enabled: !App.is-wave;
-                ink: App.repeat > 0 ? (App.service == 1 ? #ff5500 : Theme.controls-color-primary-default-enabled) : #ffffff80;
+                ink: App.repeat > 0 ? (App.service == 2 ? #ff0000 : App.service == 1 ? #ff5500 : Theme.controls-color-primary-default-enabled) : #ffffff80;
                 clicked => { App.cycle-repeat(); }
             }
             RoundButton {
@@ -224,7 +224,7 @@ component Poster inherits Rectangle {
             x: 0;
             width: parent.width * shown;
             border-radius: 2px;
-            background: seek.has-hover || seek.pressed ? (App.service == 1 ? #ff5500 : Theme.controls-color-primary-default-enabled) : #ffffffcc;
+            background: seek.has-hover || seek.pressed ? (App.service == 2 ? #ff0000 : App.service == 1 ? #ff5500 : Theme.controls-color-primary-default-enabled) : #ffffffcc;
             animate background { duration: App.motion ? 150ms : 0ms; }
         }
     }
@@ -470,6 +470,10 @@ export component FullscreenPlayer inherits Rectangle {
     background: App.tint;
     property <bool> side: App.fs-mode != 0;
     property <length> py: (self.height - 510px) / 2;
+    // Видео-режим YouTube Music: клип на весь экран вместо обложки.
+    property <bool> video-mode: App.service == 2 && App.yt-video;
+    property <float> vdrag: -1;
+    property <float> vprog: vdrag >= 0 ? vdrag : App.track-progress;
 
     // Движение мыши показывает строки текста выше текущей.
     TouchArea {
@@ -477,14 +481,194 @@ export component FullscreenPlayer inherits Rectangle {
         changed mouse-y => { if App.fs-mode == 2 { App.lyrics-mouse(); } }
     }
 
-    Poster {
+    if root.video-mode: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000;
+        if App.yt-frame.width > 0: Image {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            source: App.yt-frame;
+        }
+        if App.yt-frame.width <= 0: Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            text: "Загружаем видео…";
+            font-size: 18px;
+            font-weight: 600;
+            color: #ffffff99;
+        }
+        // Затемнение снизу под подписи и управление.
+        Rectangle {
+            x: 0;
+            y: parent.height - 214px;
+            width: parent.width;
+            height: 214px;
+            background: @linear-gradient(180deg, #00000000 0%, #000000e6 100%);
+        }
+        // Кнопка возврата к аудио-режиму (обложке).
+        Rectangle {
+            x: 45px;
+            y: 45px;
+            width: 138px;
+            height: 40px;
+            border-radius: 20px;
+            background: vta.has-hover ? #ffffff2e : #ffffff17;
+            Text {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                text: "Аудио-режим";
+                font-size: 12px;
+                font-weight: 600;
+                color: #ffffff;
+            }
+            vta := TouchArea { mouse-cursor: pointer; clicked => { App.yt-video-toggle(); } }
+        }
+        Text {
+            x: 48px;
+            y: parent.height - 204px;
+            width: parent.width - 96px;
+            text: App.title;
+            overflow: elide;
+            font-size: 20px;
+            font-weight: 700;
+            color: #ffffff;
+        }
+        Text {
+            x: 48px;
+            y: parent.height - 174px;
+            width: parent.width - 96px;
+            text: App.artists;
+            overflow: elide;
+            font-size: 13px;
+            color: #ffffffb3;
+        }
+        // Полоса прогресса с перемоткой.
+        Rectangle {
+            x: 48px;
+            y: parent.height - 72px;
+            width: parent.width - 96px;
+            height: 4px;
+            border-radius: 2px;
+            background: #ffffff33;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.vprog;
+                height: parent.height;
+                border-radius: 2px;
+                background: #ff0000;
+            }
+        }
+        Rectangle {
+            x: 48px + (parent.width - 96px) * root.vprog - 6px;
+            y: parent.height - 78px;
+            width: 12px;
+            height: 16px;
+            border-radius: 6px;
+            background: #ffffff;
+        }
+        vseek := TouchArea {
+            x: 48px;
+            y: parent.height - 82px;
+            width: parent.width - 96px;
+            height: 24px;
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    root.vdrag = max(0, min(1, self.mouse-x / self.width));
+                }
+                if e.kind == PointerEventKind.up && root.vdrag >= 0 {
+                    App.seek(root.vdrag * App.duration);
+                    root.vdrag = -1;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.vdrag = max(0, min(1, self.mouse-x / self.width));
+                }
+            }
+        }
+        Text {
+            x: 48px;
+            y: parent.height - 62px;
+            text: App.format-time(root.vprog * App.duration);
+            font-size: 11px;
+            color: #ffffffb3;
+        }
+        Text {
+            x: 48px;
+            y: parent.height - 62px;
+            width: parent.width - 96px;
+            horizontal-alignment: right;
+            text: App.format-time(App.duration);
+            font-size: 11px;
+            color: #ffffffb3;
+        }
+        // Управление поверх видео.
+        HorizontalLayout {
+            x: 0;
+            y: parent.height - 138px;
+            width: parent.width;
+            height: 54px;
+            alignment: center;
+            spacing: 14px;
+            RoundButton { size: 44px; icon: Icons.prev-small; icon-size: 20px; enabled: App.can-prev; clicked => { App.prev(); } }
+            Rectangle {
+                width: 54px;
+                height: 54px;
+                border-radius: 27px;
+                background: vplay.has-hover ? #e60000 : #ff0000;
+                Icon { source: App.playing ? Icons.pause-m : Icons.play-m; size: 26px; colorize: #ffffff; }
+                vplay := TouchArea { mouse-cursor: pointer; clicked => { App.play-pause(); } }
+            }
+            RoundButton { size: 44px; icon: Icons.next-small; icon-size: 20px; clicked => { App.next(); } }
+            RoundButton { size: 44px; icon: App.liked ? Icons.liked-m : Icons.like-m; icon-size: 20px; ink: App.liked ? #ff0000 : #ffffff; clicked => { App.like(); } }
+        }
+    }
+
+    if !root.video-mode: Poster {
         x: side ? root.width / 4 - 200px : (root.width - 400px) / 2;
         y: py;
         animate x { duration: App.motion ? 800ms : 0ms; easing: ease-in-out; }
     }
 
+    // В аудио-режиме YouTube Music — кнопка включения видео.
+    if App.service == 2 && !root.video-mode: Rectangle {
+        x: 45px;
+        y: 45px;
+        width: 138px;
+        height: 40px;
+        border-radius: 20px;
+        background: vta2.has-hover ? #ffffff2e : #ffffff17;
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            text: "Видео-режим";
+            font-size: 12px;
+            font-weight: 600;
+            color: #ffffff;
+        }
+        vta2 := TouchArea { mouse-cursor: pointer; clicked => { App.yt-video-toggle(); } }
+    }
+
     // Очередь: «Сейчас играет …», текущий трек, «Далее в очереди».
-    if App.fs-mode == 1: Flickable {
+    if App.fs-mode == 1 && !root.video-mode: Flickable {
         x: root.width / 2 - 35px;
         y: py;
         width: root.width - self.x - 52px;
@@ -544,13 +728,36 @@ export component FullscreenPlayer inherits Rectangle {
     }
 
     // Текст песни справа от обложки, как SyncLyrics оригинала.
-    if App.fs-mode == 2: SyncLyrics {
+    if App.fs-mode == 2 && !root.video-mode: SyncLyrics {
         x: root.width / 2 - 44px;
         y: 0;
         width: root.width / 2;
         height: root.height * 0.91;
         window-height: root.height;
         window-width: root.width;
+    }
+
+    // Качество видео YouTube Music (360p / 480p / 720p / 1080p) — клик переключает по кругу.
+    if root.video-mode: Rectangle {
+        x: root.width - 236px;
+        y: 49px;
+        width: 128px;
+        height: 40px;
+        border-radius: 20px;
+        background: qta.has-hover ? #ffffff2e : #ffffff17;
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            text: "Качество · " + App.yt-quality + "p";
+            font-size: 12px;
+            font-weight: 600;
+            color: #ffffff;
+        }
+        qta := TouchArea { mouse-cursor: pointer; clicked => { App.yt-quality-cycle(); } }
     }
 
     Rectangle {

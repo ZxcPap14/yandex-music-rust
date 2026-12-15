@@ -510,6 +510,12 @@ fn load_track(api: &Api, t: &Track, enabled: bool, budget: Duration) -> Res<Audi
         let dec = Decoder::new_buffered(buf.clone()).map_err(|e| format!("не удалось декодировать: {e}"))?;
         return Ok((buf, dec));
     }
+    // YouTube Music: аудио itag 140 (m4a) через googlevideo, трафик — прокси Hiddify.
+    if let Some(id) = t.id.strip_prefix("yt:") {
+        let buf = crate::yt::track_stream(id)?;
+        let dec = Decoder::new_buffered(buf.clone()).map_err(|e| format!("не удалось декодировать: {e}"))?;
+        return Ok((buf, dec));
+    }
     crate::anticensor::resolve(&t.id, enabled && crate::api::allow_explicit(), budget, || load_original(api, t))
 }
 

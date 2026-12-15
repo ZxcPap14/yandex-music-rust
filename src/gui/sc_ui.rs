@@ -8,7 +8,13 @@ impl Ctx {
         let app = ui.global::<App>();
         let logged = crate::sc::is_logged_in();
         app.set_sc_logged_in(logged);
-        app.set_sc_likes_count(crate::sc::local_likes().len() as i32);
+        let likes_all = crate::sc::local_likes();
+        let likes_n = if app.get_service() == 2 {
+            likes_all.iter().filter(|t| t.id.starts_with("yt:")).count()
+        } else {
+            likes_all.len()
+        };
+        app.set_sc_likes_count(likes_n as i32);
         if !logged {
             app.set_sc_user_name(SharedString::new());
             app.set_sc_user_avatar(Image::default());
@@ -23,7 +29,10 @@ impl Ctx {
             let liked = crate::sc::liked_tracks().map(|t| t.len() as i32).ok();
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
                 if let Some(n) = liked {
-                    c.ui().global::<App>().set_sc_likes_count(n);
+                    let ui = c.ui();
+                    if ui.global::<App>().get_service() != 2 {
+                        ui.global::<App>().set_sc_likes_count(n);
+                    }
                 }
                 let Ok(u) = me else { return };
                 if let Some(ui) = weak.upgrade() {
@@ -44,7 +53,7 @@ impl Ctx {
     }
 
     pub(super) fn service(self: &Rc<Self>, svc: i32) {
-        let svc = if svc == 0 { 0 } else { 1 };
+        let svc = svc.clamp(0, 2);
         let ui = self.ui();
         let app = ui.global::<App>();
         if app.get_service() == svc {
@@ -54,7 +63,25 @@ impl Ctx {
         crate::sc::set_last_service(svc);
         app.set_sc_account_open(false);
         self.sc_refresh_account();
-        if svc == 1 {
+        if svc == 2 {
+            // YouTube Music: стартуем с поиска (главной-ленты без входа нет).
+            app.set_sc_query(SharedString::new());
+            app.set_sc_loading(false);
+            app.set_sc_error(SharedString::new());
+            app.set_sc_empty("Найдите трек или клип в YouTube Music".into());
+            app.set_sc_tracks(ModelRc::default());
+            app.set_sc_playlists(ModelRc::default());
+            app.set_sc_artists(ModelRc::default());
+            {
+                let mut st = self.st.borrow_mut();
+                st.sc_gen += 1;
+                st.sc_tracks.clear();
+                st.sc_playlists.clear();
+                st.sc_artists.clear();
+                st.sc_query.clear();
+            }
+            self.navigate(Page::ScSearch, None, true);
+        } else if svc == 1 {
             self.navigate(Page::ScHome, None, true);
         } else {
             self.navigate(Page::Wave, None, true);
@@ -141,6 +168,34 @@ impl Ctx {
         }
         app.set_sc_loading(true);
         self.st.borrow_mut().sc_tracks.clear();
+        if app.get_service() == 2 {
+            app.set_sc_playlists(ModelRc::default());
+            app.set_sc_artists(ModelRc::default());
+            self.st.borrow_mut().sc_playlists.clear();
+            self.st.borrow_mut().sc_artists.clear();
+            crate::net::background(move || {
+                let tracks = crate::yt::search(&text, 20);
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                    if c.st.borrow().sc_gen != gen {
+                        return;
+                    }
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    app.set_sc_loading(false);
+                    match tracks {
+                        Ok(list) => {
+                            c.st.borrow_mut().sc_tracks = list.clone();
+                            app.set_sc_tracks(c.track_model(&list));
+                            if list.is_empty() {
+                                app.set_sc_empty("Ничего не нашлось — попробуйте другой запрос".into());
+                            }
+                        }
+                        Err(e) => app.set_sc_error(e.into()),
+                    }
+                }));
+            });
+            return;
+        }
         crate::net::background(move || {
             let tracks = crate::sc::search(&text);
             let playlists = crate::sc::search_playlists(&text).unwrap_or_default();
@@ -324,6 +379,18 @@ impl Ctx {
     pub(super) fn sc_load_favorites(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
+        if app.get_service() == 2 {
+            // YouTube Music: лайки только локальные (sc.json, ключи sc:yt:…).
+            self.st.borrow_mut().sc_gen += 1;
+            let tracks: Vec<Track> = crate::sc::local_likes().into_iter().filter(|t| t.id.starts_with("yt:")).collect();
+            app.set_sc_loading(false);
+            app.set_sc_error(SharedString::new());
+            app.set_sc_empty(SharedString::new());
+            app.set_sc_meta(format!("{} треков", tracks.len()).into());
+            app.set_sc_likes_count(tracks.len() as i32);
+            self.sc_show_list(tracks);
+            return;
+        }
         let gen = {
             let mut st = self.st.borrow_mut();
             st.sc_gen += 1;
@@ -361,9 +428,15 @@ impl Ctx {
         let app = ui.global::<App>();
         app.set_sc_list_query(SharedString::new());
         {
+            let mut list = crate::sc::history_list();
+            if app.get_service() == 2 {
+                list.retain(|t| t.id.starts_with("yt:"));
+            } else {
+                list.retain(|t| !t.id.starts_with("yt:"));
+            }
             let mut st = self.st.borrow_mut();
             st.sc_gen += 1;
-            st.sc_list_tracks = crate::sc::history_list();
+            st.sc_list_tracks = list;
         }
         let tracks = self.st.borrow().sc_list_tracks.clone();
         app.set_sc_error(SharedString::new());
@@ -458,8 +531,9 @@ impl Ctx {
             self.player.send(Cmd::PlayPause);
             return;
         }
+        let (src_id, src_title) = if t.id.starts_with("yt:") { ("yt", "YouTube Music") } else { ("sc", "SoundCloud") };
         self.player.send(Cmd::PlayList {
-            source: Source::List { kind: ListKind::Tracks, id: "sc".into(), title: "SoundCloud".into() },
+            source: Source::List { kind: ListKind::Tracks, id: src_id.into(), title: src_title.into() },
             tracks: tracks.into(),
             start: i,
             selected: true,
@@ -469,11 +543,17 @@ impl Ctx {
     }
 
     pub(super) fn sc_toggle_like(self: &Rc<Self>, t: Track) {
-        if !t.id.starts_with("sc:") {
+        let is_yt = t.id.starts_with("yt:");
+        if !t.id.starts_with("sc:") && !is_yt {
             return;
         }
         let liked = !crate::sc::is_liked(&t.id);
-        let remote = crate::sc::set_like(&t, liked);
+        let remote = if is_yt {
+            crate::sc::set_local_like(&t, liked);
+            Ok(())
+        } else {
+            crate::sc::set_like(&t, liked)
+        };
         let ui = self.ui();
         let app = ui.global::<App>();
         for model in [app.get_sc_tracks(), app.get_sc_list_tracks()] {
