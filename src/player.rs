@@ -150,6 +150,7 @@ enum Msg {
     WaveFilters { source: Source, res: Res<Batch>, gen: u64, finish: WaveFilterResult },
     Audio { gen: u64, res: Res<Audio>, cue: f32 },
     Prefetch { id: String, revision: u64, res: Res<Audio> },
+    Output(Option<String>),
     Error(String),
 }
 
@@ -581,11 +582,11 @@ struct Engine {
     overlap: Option<Overlap>,
     mix_probe: Option<MixProbe>,
     next_tick: Duration,
-    /// Выход Windows по умолчанию, на котором открыт звук, и когда его последний раз сверяли.
+    /// Выход Windows по умолчанию, на котором открыт звук (обновляет audio-watch).
     #[cfg(windows)]
     out_name: Option<String>,
     #[cfg(windows)]
-    out_checked: Instant,
+    output_known: bool,
     /// Выход пропал посреди трека: с этого места трек продолжится по Play.
     held_pos: Option<f32>,
     api: Option<Api>,
@@ -671,7 +672,7 @@ impl Engine {
             #[cfg(windows)]
             out_name: None,
             #[cfg(windows)]
-            out_checked: Instant::now(),
+            output_known: false,
             held_pos: None,
             api: None,
             uid: String::new(),
@@ -717,6 +718,21 @@ impl Engine {
     }
 
     fn run(mut self, rx: Receiver<Msg>) {
+        // Опрос аудиовыхода — в отдельном потоке: cpal/WASAPI может залипнуть после отключения
+        // наушников, и тогда движок перестаёт обрабатывать команды (не переключаются треки).
+        #[cfg(windows)]
+        {
+            let tx = self.tx.clone();
+            let _ = thread::Builder::new().name("audio-watch".into()).spawn(move || {
+                let first = default_output_name();
+                if tx.send(Msg::Output(first)).is_err() { return; }
+                loop {
+                    thread::sleep(Duration::from_secs(1));
+                    let name = default_output_name();
+                    if tx.send(Msg::Output(name)).is_err() { break; }
+                }
+            });
+        }
         loop {
             match rx.recv_timeout(self.next_tick) {
                 Ok(msg) => {
@@ -745,13 +761,7 @@ impl Engine {
         if self.audio.is_none() {
             match open_output() {
                 Ok((stream, handle)) => match Sink::try_new(&handle) {
-                    Ok(sink) => {
-                        self.audio = Some((stream, handle, sink));
-                        #[cfg(windows)]
-                        {
-                            self.out_name = default_output_name();
-                        }
-                    }
+                    Ok(sink) => self.audio = Some((stream, handle, sink)),
                     Err(e) => log(format!("sink: {e}")),
                 },
                 Err(e) => log(format!("audio device: {e}")),
@@ -775,15 +785,15 @@ impl Engine {
         }
     }
 
-    /// Звук открыт на одном устройстве и сам за выходом Windows не переходит. Раз в секунду
-    /// сверяем выход по умолчанию: сменился или пропал — переоткрываем.
+    /// Звук открыт на одном устройстве и сам за выходом Windows не переходит. Имя выхода по
+    /// умолчанию присылает фоновый поток (audio-watch): сменился или пропал — переоткрываем.
     #[cfg(windows)]
-    fn check_output(&mut self) {
-        if self.audio.is_none() || self.out_checked.elapsed() < Duration::from_secs(1) {
+    fn output_event(&mut self, now: Option<String>) {
+        if !self.output_known {
+            self.output_known = true;
+            self.out_name = now;
             return;
         }
-        self.out_checked = Instant::now();
-        let now = default_output_name();
         if now == self.out_name {
             return;
         }
@@ -791,7 +801,7 @@ impl Engine {
         let pos = self.pos();
         self.cancel_overlap();
         self.audio = None;
-        self.out_name = None;
+        self.out_name = now.clone();
         if !self.loaded {
             return;
         }
@@ -1150,8 +1160,6 @@ impl Engine {
                 self.mix_probe = None;
             }
         }
-        #[cfg(windows)]
-        self.check_output();
         if let Some(at) = self.retry_at {
             if Instant::now() >= at {
                 self.retry_at = None;
@@ -1297,6 +1305,12 @@ impl Engine {
                         }
                     }
                 }
+            }
+            Msg::Output(name) => {
+                #[cfg(windows)]
+                self.output_event(name);
+                #[cfg(not(windows))]
+                let _ = name;
             }
             Msg::Error(e) => self.error(e),
         }
