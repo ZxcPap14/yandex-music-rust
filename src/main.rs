@@ -45,6 +45,7 @@ mod tray;
 mod update;
 mod yandex_id;
 mod yt;
+mod yt_login;
 mod yt_stream;
 
 fn main() -> Result<(), slint::PlatformError> {

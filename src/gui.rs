@@ -1084,7 +1084,7 @@ impl Ctx {
             artists: t.artists.clone().into(),
             duration: mm_ss(t.duration_ms).into(),
             cover: Image::default(),
-            liked: if t.id.starts_with("sc:") { crate::sc::is_liked(&t.id) } else { player.is_liked(&t.id) },
+            liked: if t.id.starts_with("sc:") || t.id.starts_with("yt:") { crate::sc::is_liked(&t.id) } else { player.is_liked(&t.id) },
             explicit: t.explicit,
             available: true,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
@@ -2326,9 +2326,11 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
         with_ctx(|c| c.sc_refresh_account());
     } else if crate::sc::last_service() == 2 {
         app.set_service(2);
-        app.set_page(Page::ScSearch);
-        app.set_sc_empty("Найдите трек или клип в YouTube Music".into());
-        with_ctx(|c| c.sc_refresh_account());
+        app.set_page(Page::ScPlaylists);
+        with_ctx(|c| {
+            c.sc_refresh_account();
+            c.sc_load_playlists();
+        });
     }
     multivibe::register(&app);
     landing_ui::register(&app);

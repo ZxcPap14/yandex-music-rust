@@ -492,6 +492,13 @@ export component YtNavbar inherits Rectangle {
         }
 
         ScNavLink {
+            text: "Главная";
+            kind: "home";
+            accent: #ff0000;
+            selected: App.page == Page.sc-playlists || App.page == Page.sc-home;
+            clicked => { App.sc-open-home(); }
+        }
+        ScNavLink {
             text: "Поиск";
             kind: "search";
             accent: #ff0000;
@@ -529,7 +536,7 @@ export component YtNavbar inherits Rectangle {
         Rectangle {
             height: 46px;
             border-radius: 12px;
-            background: #ffffff08;
+            background: ta-yt-prof.has-hover ? #ffffff0d : transparent;
             Rectangle {
                 x: 4px;
                 y: 4px;
@@ -543,7 +550,7 @@ export component YtNavbar inherits Rectangle {
                 x: 50px;
                 y: 4px;
                 width: parent.width - 54px;
-                text: "YouTube Music";
+                text: App.yt-login-busy ? "Вход…" : (App.yt-logged-in ? App.yt-user-name : "Войти в YouTube Music");
                 overflow: elide;
                 font-size: 12.5px;
                 font-weight: 600;
@@ -561,11 +568,100 @@ export component YtNavbar inherits Rectangle {
                     y: 0;
                     height: parent.height;
                     vertical-alignment: center;
-                    text: "аудио и видео";
+                    text: App.yt-logged-in ? "YouTube Music" : "вход через браузер";
                     font-size: 9px;
                     font-weight: 700;
                     color: #ff8a80;
                 }
+            }
+            ta-yt-prof := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    if !App.yt-login-busy { App.yt-account-open = !App.yt-account-open; }
+                }
+            }
+        }
+    }
+
+    // Мини-меню входа YouTube Music (над профилем): выбор браузера или выход.
+    if App.yt-account-open: Rectangle {
+        x: 10px;
+        property <length> acc-h: App.yt-logged-in ? 78px : (58px + max(App.yt-browsers.length, 1) * 30px + 6px);
+        y: parent.height - 64px - self.acc-h;
+        width: parent.width - 20px;
+        height: self.acc-h;
+        border-radius: 12px;
+        background: #16161a;
+        border-width: 1px;
+        border-color: #ffffff1f;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000080;
+        if App.yt-logged-in: Text {
+            x: 12px;
+            y: 10px;
+            width: parent.width - 24px;
+            text: App.yt-user-name;
+            overflow: elide;
+            font-size: 13px;
+            font-weight: 700;
+            color: #f4f4f5;
+        }
+        if App.yt-logged-in: Text {
+            x: 12px;
+            y: 28px;
+            width: parent.width - 24px;
+            text: "Аккаунт YouTube Music подключён";
+            overflow: elide;
+            font-size: 10px;
+            color: #8d8d95;
+        }
+        if App.yt-logged-in: Rectangle {
+            x: 6px;
+            y: 48px;
+            width: parent.width - 12px;
+            height: 24px;
+            border-radius: 8px;
+            background: ta-yt-out.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Выйти из аккаунта"; font-size: 11.5px; color: #ff8d7a; vertical-alignment: center; }
+            ta-yt-out := TouchArea { mouse-cursor: pointer; clicked => { App.yt-account-open = false; App.yt-logout(); } }
+        }
+        if !App.yt-logged-in: Text {
+            x: 12px;
+            y: 10px;
+            width: parent.width - 24px;
+            text: "Войти в YouTube Music";
+            overflow: elide;
+            font-size: 13px;
+            font-weight: 700;
+            color: #f4f4f5;
+        }
+        if !App.yt-logged-in: Text {
+            x: 12px;
+            y: 28px;
+            width: parent.width - 24px;
+            text: App.yt-browsers.length > 0 ? "Выберите браузер для входа" : "Поддерживаемые браузеры не найдены";
+            overflow: elide;
+            font-size: 10px;
+            color: #8d8d95;
+        }
+        for b[i] in App.yt-browsers: Rectangle {
+            visible: !App.yt-logged-in;
+            x: 6px;
+            y: 48px + i * 30px;
+            width: parent.width - 12px;
+            height: 30px;
+            border-radius: 8px;
+            background: ta-yt-br.has-hover ? #ffffff14 : #ffffff08;
+            Text {
+                x: 10px;
+                text: b;
+                font-size: 12px;
+                color: #e6e6ea;
+                vertical-alignment: center;
+            }
+            ta-yt-br := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { App.yt-account-open = false; App.yt-login(b); }
             }
         }
     }
@@ -1754,22 +1850,22 @@ export component ScPlaylistsPage inherits Rectangle {
         height: 88px;
         border-radius: 20px;
         clip: true;
-        background: @linear-gradient(135deg, #ff8a00 0%, #ff5500 55%, #c026d3 100%);
+        background: App.service == 2 ? @linear-gradient(135deg, #ff2d20 0%, #e60000 55%, #7f1d1d 100%) : @linear-gradient(135deg, #ff8a00 0%, #ff5500 55%, #c026d3 100%);
         ListGlyph { x: 23px; y: 23px; gsize: 42px; ink: #ffffff; }
     }
     Text {
         x: 142px;
         y: 38px;
-        text: "КОЛЛЕКЦИЯ";
+        text: App.service == 2 ? "YOUTUBE MUSIC" : "КОЛЛЕКЦИЯ";
         font-size: 11px;
         font-weight: 700;
         letter-spacing: 1px;
-        color: #ffb188;
+        color: App.service == 2 ? #ff6b62 : #ffb188;
     }
     Text {
         x: 142px;
         y: 58px;
-        text: "Плейлисты";
+        text: App.service == 2 ? "Миксы и подборки" : "Плейлисты";
         font-size: 27px;
         font-weight: 800;
         color: #f4f4f5;
@@ -1778,7 +1874,7 @@ export component ScPlaylistsPage inherits Rectangle {
         x: 142px;
         y: 96px;
         width: parent.width - 180px;
-        text: "Ваши плейлисты SoundCloud — включая приватные";
+        text: App.service == 2 ? "YouTube Music — миксы, плейлисты и альбомы" : "Ваши плейлисты SoundCloud — включая приватные";
         font-size: 12.5px;
         color: #8d8d95;
     }
@@ -1787,7 +1883,7 @@ export component ScPlaylistsPage inherits Rectangle {
         x: 32px;
         y: 160px;
         width: parent.width - 64px;
-        text: "Загружаем плейлисты…";
+        text: App.service == 2 ? "Загружаем подборки…" : "Загружаем плейлисты…";
     }
     if !App.sc-loading && App.sc-error != "": StatusText {
         x: 32px;

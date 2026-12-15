@@ -4,12 +4,86 @@
 //! ffmpeg (см. gui/yt_video.rs); здесь только метаданные и аудиопоток.
 
 use crate::api::{Named, Res, Track};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Вход в YouTube Music: куки Google/YouTube, добытые из Chrome, и ник аккаунта.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct YtAuth {
+    /// Пары name=value (домены google.com/youtube.com).
+    pub cookies: Vec<(String, String)>,
+    pub sapisid: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+impl YtAuth {
+    fn cookie_header(&self) -> String {
+        self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ")
+    }
+
+    /// `SAPISIDHASH <ts>_<sha1(ts + " " + SAPISID + " https://music.youtube.com")>`.
+    fn auth_header(&self) -> String {
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let input = format!("{ts} {} https://music.youtube.com", self.sapisid);
+        format!("SAPISIDHASH {ts}_{}", sha1_hex(input.as_bytes()))
+    }
+}
+
+/// SHA-1 (hex): нужен для SAPISIDHASH; отдельная зависимость ради 20 строк не нужна.
+fn sha1_hex(data: &[u8]) -> String {
+    let mut h: [u32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+    let mut msg = data.to_vec();
+    let bit_len = (data.len() as u64) * 8;
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for (i, b) in chunk.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5a827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ed9eba1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1bbcdc),
+                _ => (b ^ c ^ d, 0xca62c1d6),
+            };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+pub fn logged_in() -> bool {
+    crate::sc::yt_auth().is_some_and(|a| !a.sapisid.is_empty())
+}
+
+pub fn stored_name() -> String {
+    crate::sc::yt_auth().map(|a| a.name).unwrap_or_default()
+}
 
 /// Резервный прокси (Hiddify), используется только если прямой запрос не удался.
 /// Основной путь — напрямую, DPI обходит zapret.
@@ -86,14 +160,21 @@ fn track_from_video(id: &str, title: &str, uploader: &str, channel_id: &str, dur
     }
 }
 
-/// Поиск через `yt-dlp ytsearchN:запрос` (flat-playlist, быстро).
+/// Поиск по каталогу YouTube Music (`music.youtube.com/search`, flat-playlist через yt-dlp).
 pub fn search(query: &str, limit: usize) -> Res<Vec<Track>> {
     let q = query.trim();
     if q.is_empty() {
         return Ok(Vec::new());
     }
-    let search = format!("ytsearch{}:{q}", limit.clamp(1, 30));
-    let out = run_ytdlp(&["--no-warnings", "--flat-playlist", "--dump-json", &search])?;
+    let encoded: String = q
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    let url = format!("https://music.youtube.com/search?q={encoded}");
+    let out = run_ytdlp(&["--no-warnings", "-4", "--flat-playlist", "--dump-json", &url])?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!("YouTube: поиск не удался ({})", err.lines().last().unwrap_or("").chars().take(120).collect::<String>()));
@@ -104,13 +185,17 @@ pub fn search(query: &str, limit: usize) -> Res<Vec<Track>> {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         let id = v["id"].as_str().unwrap_or_default();
         let title = v["title"].as_str().unwrap_or_default();
-        if id.is_empty() || title.is_empty() {
+        // В выдаче music.youtube.com кроме треков есть миксы/плейлисты/артисты (YoutubeTab).
+        if id.is_empty() || title.is_empty() || id.len() != 11 || v["ie_key"].as_str() != Some("Youtube") {
             continue;
         }
-        let uploader = v["uploader"].as_str().or_else(|| v["channel"].as_str()).unwrap_or("YouTube");
+        let uploader = v["uploader"].as_str().or_else(|| v["channel"].as_str()).unwrap_or("YouTube Music");
         let channel_id = v["channel_id"].as_str().unwrap_or_default();
         let duration_ms = v["duration"].as_f64().unwrap_or(0.0).max(0.0) as u64 * 1000;
         tracks.push(track_from_video(id, title, uploader, channel_id, duration_ms));
+        if tracks.len() >= limit.clamp(1, 30) {
+            break;
+        }
     }
     Ok(tracks)
 }
@@ -137,7 +222,7 @@ pub fn info(id: &str) -> Res<Info> {
     if let Some(v) = info_cache().lock().unwrap().get(id) {
         return Ok(v.clone());
     }
-    let url = format!("https://www.youtube.com/watch?v={id}");
+    let url = format!("https://music.youtube.com/watch?v={id}");
     // -4: ссылки googlevideo привязываются к IPv4-адресу клиента (IPv6-маршрут нестабилен).
     let out = run_ytdlp(&["--no-warnings", "-4", "-J", &url])?;
     if !out.status.success() {
@@ -252,6 +337,444 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
     Ok(buf)
 }
 
+fn vtext(v: &Value) -> String {
+    if let Some(s) = v.as_str() {
+        return s.to_string();
+    }
+    if let Some(s) = v.get("simpleText").and_then(|x| x.as_str()) {
+        return s.to_string();
+    }
+    if let Some(runs) = v.get("runs").and_then(|r| r.as_array()) {
+        return runs.iter().filter_map(|r| r.get("text").and_then(|t| t.as_str())).collect::<Vec<_>>().join("");
+    }
+    String::new()
+}
+
+fn deep_text(v: &Value) -> String {
+    let direct = vtext(v);
+    if !direct.is_empty() {
+        return direct;
+    }
+    if let Some(a) = v.as_array() {
+        for x in a {
+            let t = deep_text(x);
+            if !t.is_empty() {
+                return t;
+            }
+        }
+    }
+    if let Some(o) = v.as_object() {
+        for x in o.values() {
+            let t = deep_text(x);
+            if !t.is_empty() {
+                return t;
+            }
+        }
+    }
+    String::new()
+}
+
+/// Текст колонки списка. Ключи serde_json::Value отсортированы, поэтому обход
+/// `deep_text` по колонке цепляет `displayPriority` раньше `text` — берём text напрямую.
+fn col_text(c: &Value) -> String {
+    for key in ["musicResponsiveListItemFlexColumnRenderer", "musicResponsiveListItemFixedColumnRenderer"] {
+        if let Some(t) = c.get(key).and_then(|r| r.get("text")) {
+            let s = vtext(t);
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    deep_text(c)
+}
+
+fn walk_json<'a>(v: &'a Value, f: &mut impl FnMut(&'a Value)) {
+    f(v);
+    if let Some(a) = v.as_array() {
+        for x in a {
+            walk_json(x, f);
+        }
+    } else if let Some(o) = v.as_object() {
+        for x in o.values() {
+            walk_json(x, f);
+        }
+    }
+}
+
+fn pick_thumbnail(v: &Value) -> String {
+    let mut best: (u64, String) = (0, String::new());
+    walk_json(v, &mut |node| {
+        if let Some(ts) = node.get("thumbnails").and_then(|t| t.as_array()) {
+            if let Some(t) = ts.last() {
+                let w = t.get("width").and_then(|w| w.as_u64()).unwrap_or(0);
+                let u = t.get("url").and_then(|u| u.as_str()).unwrap_or("");
+                if !u.is_empty() && w >= best.0 {
+                    best = (w, u.to_string());
+                }
+            }
+        }
+    });
+    best.1
+}
+
+/// Длительность из подписи/таймкода: «3:45», «1:02:03» или «3 минуты 5 секунд».
+fn parse_duration_text(s: &str) -> u64 {
+    let t = s.trim();
+    if !t.is_empty() && t.contains(':') && t.chars().all(|c| c.is_ascii_digit() || c == ':') {
+        let mut ms = 0u64;
+        for part in t.split(':') {
+            if let Ok(n) = part.parse::<u64>() {
+                ms = ms * 60 + n;
+            }
+        }
+        return ms * 1000;
+    }
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut digits = false;
+    for c in t.chars() {
+        if c.is_ascii_digit() {
+            if !digits && !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            digits = true;
+            cur.push(c);
+        } else if c.is_alphabetic() {
+            if digits && !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            digits = false;
+            cur.extend(c.to_lowercase());
+        } else if !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+            digits = false;
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    let (mut h, mut m, mut sec) = (0u64, 0u64, 0u64);
+    let mut i = 0;
+    while i + 1 < tokens.len() {
+        if let Ok(n) = tokens[i].parse::<u64>() {
+            let unit = &tokens[i + 1];
+            if unit.starts_with("час") {
+                h = n;
+                i += 2;
+                continue;
+            } else if unit.starts_with("мин") {
+                m = n;
+                i += 2;
+                continue;
+            } else if unit.starts_with("сек") {
+                sec = n;
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    (h * 3600 + m * 60 + sec) * 1000
+}
+
+fn innertube(endpoint: &str, body: Value) -> Res<Value> {
+    let auth = crate::sc::yt_auth();
+    innertube_with(endpoint, body, auth.as_ref())
+}
+
+fn innertube_with(endpoint: &str, body: Value, auth: Option<&YtAuth>) -> Res<Value> {
+    let mut payload = body;
+    if let Some(o) = payload.as_object_mut() {
+        o.insert(
+            "context".into(),
+            serde_json::json!({ "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20241202.01.00",
+                "hl": "ru",
+                "gl": "RU",
+                "userLanguage": "ru"
+            }}),
+        );
+    }
+    let send = |client: &reqwest::blocking::Client| -> Result<Value, String> {
+        let mut req = client
+            .post(format!("https://music.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false"))
+            .header("Content-Type", "application/json")
+            .header("X-YouTube-Client-Name", "67")
+            .header("X-YouTube-Client-Version", "1.20241202.01.00");
+        if let Some(a) = auth {
+            req = req
+                .header("Cookie", a.cookie_header())
+                .header("Authorization", a.auth_header())
+                .header("X-Goog-AuthUser", "0")
+                .header("Origin", "https://music.youtube.com");
+        }
+        let r = req
+            .json(&payload)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .map_err(|e| format!("YouTube Music: {e}"))?;
+        if !r.status().is_success() {
+            return Err(format!("YouTube Music: HTTP {}", r.status().as_u16()));
+        }
+        r.json::<Value>().map_err(|e| format!("YouTube Music: ответ — {e}"))
+    };
+    let direct = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .pool_max_idle_per_host(0)
+        .build()
+        .map_err(|e| format!("YouTube Music: клиент — {e}"))?;
+    let last = match send(&direct) {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    if let Ok(proxy) = reqwest::Proxy::all(PROXY) {
+        if let Ok(cli) = reqwest::blocking::Client::builder().proxy(proxy).timeout(Duration::from_secs(15)).build() {
+            if let Ok(v) = send(&cli) {
+                return Ok(v);
+            }
+        }
+    }
+    Err(last)
+}
+
+fn response_logged_in(v: &Value) -> bool {
+    let mut yes = false;
+    walk_json(v, &mut |node| {
+        if node.get("key").and_then(|k| k.as_str()) == Some("logged_in") && node.get("value").and_then(|k| k.as_str()) == Some("1") {
+            yes = true;
+        }
+    });
+    yes
+}
+
+fn account_name_of(v: &Value) -> String {
+    let mut name = String::new();
+    walk_json(v, &mut |node| {
+        if !name.is_empty() {
+            return;
+        }
+        if let Some(h) = node.get("activeAccountHeaderRenderer") {
+            let n = vtext(h.get("accountName").unwrap_or(&Value::Null));
+            let e = vtext(h.get("email").unwrap_or(&Value::Null));
+            if !n.is_empty() {
+                name = n;
+            } else if !e.is_empty() {
+                name = e;
+            }
+        } else if let Some(n) = node.get("accountName") {
+            let t = vtext(n);
+            if !t.is_empty() {
+                name = t;
+            }
+        }
+    });
+    name
+}
+
+/// Проверить куки: запрос `account/account_menu` с этой авторизацией.
+pub fn verify_auth(auth: &YtAuth) -> Res<String> {
+    let v = innertube_with("account/account_menu", serde_json::json!({}), Some(auth))?;
+    if !response_logged_in(&v) {
+        return Err("YouTube Music: вход не подтверждён".into());
+    }
+    let name = account_name_of(&v);
+    Ok(if name.is_empty() { "YouTube Music".into() } else { name })
+}
+
+/// Войти через выбранный браузер (отдельный профиль, куки через CDP).
+pub fn login(browser: &str) -> Res<String> {
+    crate::yt_login::login(browser)
+}
+
+/// Названия установленных браузеров для выбора при входе.
+pub fn browsers() -> Vec<String> {
+    crate::yt_login::browsers().into_iter().map(|(n, _, _)| n).collect()
+}
+
+pub fn logout() {
+    crate::sc::set_yt_auth(None);
+}
+
+/// Лайк/дизлайк на YouTube Music (`like/like` / `like/removelike`). Без входа — no-op.
+pub fn set_like(id: &str, liked: bool) -> Res<()> {
+    if !logged_in() {
+        return Ok(());
+    }
+    let vid = bare_id(id);
+    let endpoint = if liked { "like/like" } else { "like/removelike" };
+    innertube(endpoint, serde_json::json!({ "target": { "videoId": vid } }))?;
+    Ok(())
+}
+
+/// Метаданные «Мне нравится» из аккаунта (browseId `FEmusic_liked_videos`).
+pub fn liked_tracks() -> Res<Vec<Track>> {
+    if !logged_in() {
+        return Ok(Vec::new());
+    }
+    Ok(parse_playlist(&innertube("browse", serde_json::json!({ "browseId": "FEmusic_liked_videos" }))?).tracks)
+}
+
+/// Карточка подборки/микса/альбома с главной YouTube Music.
+#[derive(Clone)]
+pub struct YtCard {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub cover: String,
+}
+
+fn cards_from(v: &Value) -> Vec<YtCard> {
+    let mut out: Vec<YtCard> = Vec::new();
+    walk_json(v, &mut |node| {
+        let Some(item) = node.get("musicTwoRowItemRenderer") else { return };
+        let Some(browse) = item
+            .get("navigationEndpoint")
+            .and_then(|n| n.get("browseEndpoint"))
+            .and_then(|b| b.get("browseId"))
+            .and_then(|b| b.as_str())
+        else {
+            return;
+        };
+        let title = vtext(item.get("title").unwrap_or(&Value::Null));
+        if title.is_empty() || browse.starts_with("UC") || out.iter().any(|c| c.id == browse) {
+            return;
+        }
+        let subtitle = vtext(item.get("subtitle").unwrap_or(&Value::Null));
+        let cover = pick_thumbnail(item);
+        if cover.is_empty() {
+            return;
+        }
+        out.push(YtCard { id: browse.to_string(), title, subtitle, cover });
+    });
+    out
+}
+
+/// Миксы, плейлисты и альбомы с главной YouTube Music (`FEmusic_home`; с входом — личные).
+pub fn home_lists() -> Res<Vec<YtCard>> {
+    let v = innertube("browse", serde_json::json!({ "browseId": "FEmusic_home" }))?;
+    Ok(cards_from(&v))
+}
+
+/// Плейлисты пользователя из библиотеки (`FEmusic_library_landing`).
+pub fn library_lists() -> Res<Vec<YtCard>> {
+    if !logged_in() {
+        return Ok(Vec::new());
+    }
+    let v = innertube("browse", serde_json::json!({ "browseId": "FEmusic_library_landing" }))?;
+    let mut cards = cards_from(&v);
+    // VLLM — «Понравившаяся музыка»: без params пустой ответ, а в сайдбаре уже есть «Мне нравится».
+    cards.retain(|c| c.id.starts_with("VL") && c.id != "VLLM");
+    // «Мне нравится» и прочие личные подборки не дублируем с главной.
+    let home = home_lists().unwrap_or_default();
+    cards.retain(|c| !home.iter().any(|h| h.id == c.id));
+    Ok(cards)
+}
+
+pub struct YtList {
+    pub title: String,
+    pub subtitle: String,
+    pub cover: String,
+    pub tracks: Vec<Track>,
+}
+
+/// Треки микса/плейлиста/альбома YouTube Music по `browseId` (VL…, MPREb_…).
+pub fn browse_playlist(browse_id: &str) -> Res<YtList> {
+    let v = innertube("browse", serde_json::json!({ "browseId": browse_id }))?;
+    let list = parse_playlist(&v);
+    if list.tracks.is_empty() {
+        return Err("YouTube Music: в подборке нет доступных треков".into());
+    }
+    Ok(list)
+}
+
+fn parse_playlist(v: &Value) -> YtList {
+    let mut title = String::new();
+    let mut subtitle = String::new();
+    let mut cover = String::new();
+    walk_json(&v, &mut |node| {
+        if !title.is_empty() {
+            return;
+        }
+        for key in ["musicDetailHeaderRenderer", "musicResponsiveHeaderRenderer", "musicEditablePlaylistDetailHeaderRenderer"] {
+            if let Some(h) = node.get(key) {
+                let t = vtext(h.get("title").unwrap_or(&Value::Null));
+                if !t.is_empty() {
+                    title = t;
+                    subtitle = vtext(h.get("subtitle").unwrap_or(&Value::Null));
+                    cover = pick_thumbnail(h);
+                    return;
+                }
+            }
+        }
+    });
+    let mut tracks: Vec<Track> = Vec::new();
+    walk_json(&v, &mut |node| {
+        if let Some(r) = node.get("musicResponsiveListItemRenderer") {
+            let Some(vid) = r
+                .get("playlistItemData")
+                .and_then(|p| p.get("videoId"))
+                .and_then(|x| x.as_str())
+                .or_else(|| {
+                    r.get("navigationEndpoint")
+                        .and_then(|n| n.get("watchEndpoint"))
+                        .and_then(|w| w.get("videoId"))
+                        .and_then(|x| x.as_str())
+                })
+            else {
+                return;
+            };
+            if vid.len() != 11 || tracks.iter().any(|t| t.id == format!("yt:{vid}")) {
+                return;
+            }
+            let cols = r.get("flexColumns").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+            let t = cols.first().map(|c| col_text(c)).unwrap_or_default();
+            if t.is_empty() {
+                return;
+            }
+            let artist_raw = cols.get(1).map(|c| col_text(c)).unwrap_or_default();
+            let artist = artist_raw.split(" • ").next().unwrap_or("").trim().to_string();
+            let artist = if artist.is_empty() { "YouTube Music".to_string() } else { artist };
+            let mut dur = 0u64;
+            if let Some(fixed) = r.get("fixedColumns").and_then(|c| c.as_array()) {
+                for c in fixed {
+                    let text = col_text(c);
+                    if text.contains(':') {
+                        dur = parse_duration_text(&text);
+                        if dur > 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+            if dur == 0 {
+                let label = r
+                    .get("overlay")
+                    .and_then(|o| o.get("musicItemThumbnailOverlayRenderer"))
+                    .and_then(|o| o.get("content"))
+                    .and_then(|c| c.get("musicPlayButtonRenderer"))
+                    .and_then(|p| p.get("accessibilityPlayData"))
+                    .and_then(|a| a.get("accessibilityData"))
+                    .and_then(|a| a.get("label"))
+                    .and_then(|l| l.as_str())
+                    .unwrap_or("");
+                dur = parse_duration_text(label);
+            }
+            let mut tr = track_from_video(vid, &t, &artist, "", dur);
+            tr.album_title = title.clone();
+            tr.cover = Some(format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg"));
+            tracks.push(tr);
+        }
+    });
+    if title.is_empty() {
+        title = "YouTube Music".into();
+    }
+    if cover.is_empty() {
+        cover = tracks.first().and_then(|t| t.cover.clone()).unwrap_or_default();
+    }
+    YtList { title, subtitle, cover, tracks }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +783,11 @@ mod tests {
     fn video_id_helpers() {
         assert_eq!(bare_id("yt:abc123"), "abc123");
         assert_eq!(bare_id("abc123"), "abc123");
+    }
+
+    #[test]
+    fn sha1_known_vector() {
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(sha1_hex(b""), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
     }
 }

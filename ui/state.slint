@@ -676,8 +676,16 @@ export global App {
     in-out property <bool> yt-video: true;
     in-out property <string> yt-quality: "1080";
     in-out property <image> yt-frame;
+    // Вход в YouTube Music (куки Google из Chrome).
+    in-out property <bool> yt-logged-in;
+    in-out property <string> yt-user-name;
+    in-out property <bool> yt-login-busy;
+    in-out property <bool> yt-account-open;
+    in-out property <[string]> yt-browsers;
     callback yt-video-toggle();
     callback yt-quality-cycle();
+    callback yt-login(string);
+    callback yt-logout();
     callback service-select(int);
     callback sc-open-home();
     callback sc-open-search();

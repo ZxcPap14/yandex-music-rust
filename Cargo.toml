@@ -83,8 +83,8 @@ slint-build = "1.18"
 
 [profile.release]
 opt-level = 3
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 10
 strip = true
 panic = "abort"
 

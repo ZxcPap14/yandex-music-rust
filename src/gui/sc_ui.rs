@@ -3,7 +3,18 @@
 use super::*;
 
 impl Ctx {
+    pub(super) fn yt_refresh_account(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let auth = crate::sc::yt_auth();
+        app.set_yt_logged_in(auth.is_some());
+        app.set_yt_user_name(auth.map(|a| a.name).unwrap_or_default().into());
+        let browsers: Vec<SharedString> = crate::yt::browsers().into_iter().map(SharedString::from).collect();
+        app.set_yt_browsers(ModelRc::from(Rc::new(VecModel::from(browsers))));
+    }
+
     pub(super) fn sc_refresh_account(self: &Rc<Self>) {
+        self.yt_refresh_account();
         let ui = self.ui();
         let app = ui.global::<App>();
         let logged = crate::sc::is_logged_in();
@@ -64,11 +75,11 @@ impl Ctx {
         app.set_sc_account_open(false);
         self.sc_refresh_account();
         if svc == 2 {
-            // YouTube Music: стартуем с поиска (главной-ленты без входа нет).
+            // YouTube Music: главная — миксы, плейлисты и альбомы из music.youtube.com.
             app.set_sc_query(SharedString::new());
             app.set_sc_loading(false);
             app.set_sc_error(SharedString::new());
-            app.set_sc_empty("Найдите трек или клип в YouTube Music".into());
+            app.set_sc_empty(SharedString::new());
             app.set_sc_tracks(ModelRc::default());
             app.set_sc_playlists(ModelRc::default());
             app.set_sc_artists(ModelRc::default());
@@ -80,7 +91,7 @@ impl Ctx {
                 st.sc_artists.clear();
                 st.sc_query.clear();
             }
-            self.navigate(Page::ScSearch, None, true);
+            self.navigate(Page::ScPlaylists, None, true);
         } else if svc == 1 {
             self.navigate(Page::ScHome, None, true);
         } else {
@@ -111,6 +122,25 @@ impl Ctx {
                 id: p.id.clone().into(),
                 title: p.title.clone().into(),
                 subtitle: format!("{} · {} треков", p.author, p.track_count).into(),
+                cover: Image::default(),
+                round: false,
+            })
+            .collect();
+        let model = Rc::new(VecModel::from(items));
+        for (i, p) in pls.iter().enumerate() {
+            self.load_cover(&model, i, Some(p.cover.as_str()), 160.0, |r, img| r.cover = img);
+        }
+        ModelRc::from(model)
+    }
+
+    /// Модель карточек для подборок YouTube Music (`author` уже содержит готовую подпись).
+    fn yt_playlist_model(&self, pls: &[crate::sc::ScPlaylist]) -> ModelRc<ScCard> {
+        let items: Vec<ScCard> = pls
+            .iter()
+            .map(|p| ScCard {
+                id: p.id.clone().into(),
+                title: p.title.clone().into(),
+                subtitle: p.author.clone().into(),
                 cover: Image::default(),
                 round: false,
             })
@@ -296,6 +326,36 @@ impl Ctx {
         app.set_sc_kind_label("Плейлист".into());
         app.set_sc_cover(Image::default());
         app.set_sc_list_tracks(ModelRc::default());
+        if let Some(browse) = id.strip_prefix("ytbrowse:") {
+            let browse = browse.to_string();
+            crate::net::background(move || {
+                let res = crate::yt::browse_playlist(&browse);
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                    if c.st.borrow().sc_gen != gen {
+                        return;
+                    }
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    app.set_sc_loading(false);
+                    match res {
+                        Ok(list) => {
+                            app.set_sc_kind_label("YouTube Music".into());
+                            app.set_sc_title(list.title.clone().into());
+                            let meta = if list.subtitle.is_empty() {
+                                format!("{} треков", list.tracks.len())
+                            } else {
+                                format!("{} · {} треков", list.subtitle, list.tracks.len())
+                            };
+                            app.set_sc_meta(meta.into());
+                            c.sc_show_list(list.tracks.clone());
+                            c.sc_set_cover(&list.cover, 164.0);
+                        }
+                        Err(e) => app.set_sc_error(e.into()),
+                    }
+                }));
+            });
+            return;
+        }
         crate::net::background(move || {
             let res = crate::sc::playlist(&id);
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
@@ -380,7 +440,45 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         if app.get_service() == 2 {
-            // YouTube Music: лайки только локальные (sc.json, ключи sc:yt:…).
+            if crate::yt::logged_in() {
+                let gen = {
+                    let mut st = self.st.borrow_mut();
+                    st.sc_gen += 1;
+                    st.sc_retry = Some((3, String::new()));
+                    st.sc_gen
+                };
+                app.set_sc_loading(true);
+                app.set_sc_error(SharedString::new());
+                app.set_sc_empty(SharedString::new());
+                crate::net::background(move || {
+                    let res = crate::yt::liked_tracks();
+                    let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                        if c.st.borrow().sc_gen != gen {
+                            return;
+                        }
+                        let ui = c.ui();
+                        let app = ui.global::<App>();
+                        app.set_sc_loading(false);
+                        match res {
+                            Ok(tracks) if !tracks.is_empty() => {
+                                crate::sc::sync_yt_likes(&tracks);
+                                app.set_sc_meta(format!("{} треков", tracks.len()).into());
+                                app.set_sc_likes_count(tracks.len() as i32);
+                                c.sc_show_list(tracks);
+                            }
+                            _ => {
+                                // Нет ответа/пусто — показываем локальные лайки.
+                                let tracks: Vec<Track> = crate::sc::local_likes().into_iter().filter(|t| t.id.starts_with("yt:")).collect();
+                                app.set_sc_meta(format!("{} треков", tracks.len()).into());
+                                app.set_sc_likes_count(tracks.len() as i32);
+                                c.sc_show_list(tracks);
+                            }
+                        }
+                    }));
+                });
+                return;
+            }
+            // YouTube Music без входа: лайки только локальные (sc.json, ключи sc:yt:…).
             self.st.borrow_mut().sc_gen += 1;
             let tracks: Vec<Track> = crate::sc::local_likes().into_iter().filter(|t| t.id.starts_with("yt:")).collect();
             app.set_sc_loading(false);
@@ -457,6 +555,59 @@ impl Ctx {
         app.set_sc_error(SharedString::new());
         app.set_sc_empty(SharedString::new());
         app.set_sc_playlists(ModelRc::default());
+        if app.get_service() == 2 {
+            crate::net::background(move || {
+                let lib = crate::yt::library_lists().unwrap_or_default();
+                let res = crate::yt::home_lists().map(|home| {
+                    let _ = crate::config::log(format!(
+                        "YouTube Music: подборки — библиотека {} {:?}, главная {} {:?}",
+                        lib.len(),
+                        lib.iter().take(4).map(|c| c.title.clone()).collect::<Vec<_>>(),
+                        home.len(),
+                        home.iter().take(6).map(|c| c.title.clone()).collect::<Vec<_>>()
+                    ));
+                    let mut cards = lib;
+                    for c in home {
+                        if !cards.iter().any(|x| x.id == c.id) {
+                            cards.push(c);
+                        }
+                    }
+                    cards
+                });
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                    if c.st.borrow().sc_gen != gen {
+                        return;
+                    }
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    app.set_sc_loading(false);
+                    match res {
+                        Ok(cards) => {
+                            if cards.is_empty() {
+                                app.set_sc_empty("Подборок и миксов не найдено".into());
+                            }
+                            let pls: Vec<crate::sc::ScPlaylist> = cards
+                                .into_iter()
+                                .map(|x| crate::sc::ScPlaylist {
+                                    id: format!("ytbrowse:{}", x.id),
+                                    title: x.title,
+                                    author: x.subtitle,
+                                    author_id: String::new(),
+                                    track_count: 0,
+                                    duration_ms: 0,
+                                    cover: x.cover,
+                                    tracks: Vec::new(),
+                                })
+                                .collect();
+                            c.st.borrow_mut().sc_playlists = pls.clone();
+                            app.set_sc_playlists(c.yt_playlist_model(&pls));
+                        }
+                        Err(e) => app.set_sc_error(e.into()),
+                    }
+                }));
+            });
+            return;
+        }
         let uid = crate::sc::session().map(|s| s.user_id).unwrap_or_default();
         if uid.is_empty() {
             app.set_sc_loading(false);
@@ -493,8 +644,9 @@ impl Ctx {
             st.sc_gen
         };
         self.toast("Собираю «Мою волну»…");
+        let current = self.player.state().track.as_ref().map(|t| t.id.clone());
         crate::net::background(move || {
-            let res = crate::sc::wave_tracks();
+            let res = crate::sc::wave_tracks(current);
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
                 if c.st.borrow().sc_gen != gen {
                     return;
@@ -549,8 +701,9 @@ impl Ctx {
         }
         let liked = !crate::sc::is_liked(&t.id);
         let remote = if is_yt {
+            let res = crate::yt::set_like(&t.id, liked);
             crate::sc::set_local_like(&t, liked);
-            Ok(())
+            res
         } else {
             crate::sc::set_like(&t, liked)
         };
@@ -568,7 +721,9 @@ impl Ctx {
             app.set_liked(liked);
         }
         if remote.is_err() {
-            self.toast(if liked {
+            self.toast(if is_yt {
+                if liked { "Лайк сохранён локально — YouTube Music отклонил запрос" } else { "Убран локально — YouTube Music отклонил запрос" }
+            } else if liked {
                 "Лайк сохранён локально — SoundCloud отклонил запрос"
             } else {
                 "Убран локально — SoundCloud отклонил запрос"
@@ -581,8 +736,58 @@ impl Ctx {
             });
         }
         self.sc_refresh_account();
-        if app.get_page() == Page::ScFavorites {
+        // Для YouTube Music список не перезапрашиваем: сервер отдаёт «Мне нравится»
+        // с задержкой и мог бы вернуть старую строку с прежним сердечком.
+        if app.get_page() == Page::ScFavorites && !is_yt {
             self.sc_load_favorites();
+        }
+    }
+
+    pub(super) fn yt_login(self: &Rc<Self>, browser: String) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_yt_login_busy() {
+            return;
+        }
+        app.set_yt_login_busy(true);
+        app.set_yt_account_open(false);
+        self.toast(format!("Открыл {browser} — войдите в Google, окно закроется само"));
+        crate::net::background(move || {
+            let res = crate::yt::login(&browser);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                app.set_yt_login_busy(false);
+                match res {
+                    Ok(name) => {
+                        c.yt_refresh_account();
+                        c.toast(format!("YouTube Music: вход выполнен ({name})"));
+                        if app.get_service() == 2 {
+                            match app.get_page() {
+                                Page::ScPlaylists => c.sc_load_playlists(),
+                                Page::ScFavorites => c.sc_load_favorites(),
+                                _ => {}
+                            }
+                        }
+                    }
+                    Err(e) => c.toast(format!("YouTube Music: {e}")),
+                }
+            }));
+        });
+    }
+
+    pub(super) fn yt_logout(self: &Rc<Self>) {
+        crate::yt::logout();
+        self.yt_refresh_account();
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        self.toast("Вы вышли из YouTube Music");
+        if app.get_service() == 2 {
+            match app.get_page() {
+                Page::ScPlaylists => self.sc_load_playlists(),
+                Page::ScFavorites => self.sc_load_favorites(),
+                _ => {}
+            }
         }
     }
 
@@ -703,7 +908,13 @@ impl Ctx {
 
 pub(super) fn register(app: &App) {
     app.on_service_select(|svc| with_ctx(|c| c.service(svc)));
-    app.on_sc_open_home(|| with_ctx(|c| c.navigate(Page::ScHome, None, true)));
+    app.on_sc_open_home(|| with_ctx(|c| {
+        if c.ui().global::<App>().get_service() == 2 {
+            c.navigate(Page::ScPlaylists, None, true);
+        } else {
+            c.navigate(Page::ScHome, None, true);
+        }
+    }));
     app.on_sc_open_search(|| with_ctx(|c| {
         let q = c.st.borrow().sc_query.clone();
         if c.ui().global::<App>().get_page() != Page::ScSearch {
@@ -747,6 +958,8 @@ pub(super) fn register(app: &App) {
     app.on_sc_login(|| with_ctx(|c| c.sc_login()));
     app.on_sc_login_link(|url| with_ctx(|c| c.sc_login_with_url(url.as_str())));
     app.on_sc_logout(|| with_ctx(|c| c.sc_logout()));
+    app.on_yt_login(|browser| with_ctx(|c| c.yt_login(browser.to_string())));
+    app.on_yt_logout(|| with_ctx(|c| c.yt_logout()));
     app.on_sc_clear_history(|| with_ctx(|c| c.sc_clear_history()));
     app.on_sc_retry(|| with_ctx(|c| c.sc_retry()));
     app.on_sc_account_toggle(|| with_ctx(|c| {

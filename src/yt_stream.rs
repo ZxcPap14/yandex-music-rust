@@ -11,7 +11,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CHUNK: usize = 512 * 1024;
 const AHEAD: usize = 6;
@@ -85,19 +85,24 @@ fn fetch_range(url: &str, start: u64, end: u64, stop: &AtomicBool) -> Option<Vec
         .pool_max_idle_per_host(0)
         .build()
         .ok();
+    let mut last_err = String::from("нет попыток");
     for attempt in 0..8u32 {
         if stop.load(Ordering::Relaxed) {
             return None;
         }
-        let use_proxy = attempt % 3 == 2;
+        let attempt_start = Instant::now();
+        let use_proxy = attempt % 2 == 1;
         let cli = if use_proxy { proxy.as_ref() } else { direct.as_ref() };
-        let Some(cli) = cli else { continue };
+        let Some(cli) = cli else {
+            last_err = "клиент не создан".into();
+            continue;
+        };
         let res: Result<Vec<u8>, String> = (|| {
             let r = cli
                 .get(url)
                 .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
                 .header(reqwest::header::ACCEPT, "*/*")
-                .timeout(Duration::from_secs(if use_proxy { 8 } else { 6 }))
+                .timeout(Duration::from_secs(if use_proxy { 4 } else { 3 }))
                 .send()
                 .map_err(|e| e.to_string())?;
             if !r.status().is_success() {
@@ -106,13 +111,29 @@ fn fetch_range(url: &str, start: u64, end: u64, stop: &AtomicBool) -> Option<Vec
             let b = r.bytes().map_err(|e| e.to_string())?;
             Ok(b.to_vec())
         })();
-        if let Ok(b) = res {
-            if b.len() as u64 == want {
+        let ms = attempt_start.elapsed().as_millis();
+        match res {
+            Ok(b) if b.len() as u64 == want => {
+                if attempt > 0 || ms > 1200 {
+                    let _ = crate::config::log(format!(
+                        "YouTube stream: кусок {start}-{end} {ms} мс, попытка {n}, {via}",
+                        n = attempt + 1,
+                        via = if use_proxy { "прокси" } else { "напрямую" }
+                    ));
+                }
                 return Some(b);
             }
+            Ok(b) => last_err = format!("короткий ответ {}/{}", b.len(), want),
+            Err(e) => last_err = e,
         }
+        let _ = crate::config::log(format!(
+            "YouTube stream: кусок {start}-{end} попытка {} не удалась за {ms} мс ({}): {last_err}",
+            attempt + 1,
+            if use_proxy { "прокси" } else { "напрямую" }
+        ));
         thread::sleep(Duration::from_millis(120 * (attempt as u64 + 1)));
     }
+    let _ = crate::config::log(format!("YouTube stream: кусок {start}-{end} не скачан за 8 попыток: {last_err}"));
     None
 }
 
@@ -126,30 +147,41 @@ fn spawn_fetch(shared: Shared, url: Arc<String>, total: u64, idx: usize, stop: A
     let _ = thread::Builder::new().name("yt-chunk".into()).spawn(move || {
         let start = (idx * CHUNK) as u64;
         let end = ((idx + 1) * CHUNK - 1).min(total.saturating_sub(1) as usize) as u64;
-        let data = fetch_range(&url, start, end, &stop).unwrap_or_default();
+        let data = fetch_range(&url, start, end, &stop);
         let mut s = shared.0.lock().unwrap();
         s.inflight.remove(&idx);
         if !s.stop {
-            s.chunks.insert(idx, Arc::new(data));
+            if let Some(d) = data {
+                s.chunks.insert(idx, Arc::new(d));
+            }
         }
         shared.1.notify_all();
     });
 }
 
-fn wait_chunk(shared: &Shared, url: &Arc<String>, total: u64, stop: &Arc<AtomicBool>, idx: usize) -> Arc<Vec<u8>> {
+fn wait_chunk(shared: &Shared, url: &Arc<String>, total: u64, stop: &Arc<AtomicBool>, idx: usize) -> Option<Arc<Vec<u8>>> {
     let count = (total as usize + CHUNK - 1) / CHUNK;
-    for i in idx..(idx + AHEAD).min(count) {
-        spawn_fetch(shared.clone(), url.clone(), total, i, stop.clone());
-    }
-    let mut s = shared.0.lock().unwrap();
     loop {
-        if let Some(c) = s.chunks.get(&idx) {
-            return c.clone();
+        {
+            let s = shared.0.lock().unwrap();
+            if let Some(c) = s.chunks.get(&idx) {
+                return Some(c.clone());
+            }
+            if s.stop || stop.load(Ordering::Relaxed) {
+                return None;
+            }
+        }
+        for i in idx..(idx + AHEAD).min(count) {
+            spawn_fetch(shared.clone(), url.clone(), total, i, stop.clone());
+        }
+        let s = shared.0.lock().unwrap();
+        if s.chunks.contains_key(&idx) {
+            continue;
         }
         if s.stop || stop.load(Ordering::Relaxed) {
-            return Arc::new(Vec::new());
+            return None;
         }
-        s = shared.1.wait(s).unwrap();
+        let _ = shared.1.wait_timeout(s, Duration::from_millis(400)).unwrap();
     }
 }
 
@@ -210,26 +242,31 @@ fn handle_conn(mut stream: TcpStream, shared: Shared, url: Arc<String>, total: u
             "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
         )
     };
+    let _ = crate::config::log(format!("YouTube stream: запрос {first} bytes={start}-{end} (из {total})"));
     if stream.write_all(headers.as_bytes()).is_err() || is_head {
         return;
     }
     let mut pos = start;
+    let mut reason = "до конца";
     while pos <= end && !stop.load(Ordering::Relaxed) {
         let idx = (pos as usize) / CHUNK;
-        let chunk = wait_chunk(&shared, &url, total, &stop, idx);
-        if chunk.is_empty() {
+        let Some(chunk) = wait_chunk(&shared, &url, total, &stop, idx) else {
+            reason = "остановлен/нет куска";
             break;
-        }
+        };
         let in_chunk = (pos as usize) - idx * CHUNK;
         if in_chunk >= chunk.len() {
+            reason = "кусок короче ожидаемого";
             break;
         }
         let n = (chunk.len() - in_chunk).min((end - pos + 1) as usize);
         if stream.write_all(&chunk[in_chunk..in_chunk + n]).is_err() {
+            reason = "клиент закрыл соединение";
             break;
         }
         pos += n as u64;
     }
+    let _ = crate::config::log(format!("YouTube stream: соединение закрыто ({reason}), отдано {} байт", pos - start));
 }
 
 /// Поднимает локальный сервер для файла `url` размера `size` (0 — размер выясняется запросом).
@@ -240,6 +277,7 @@ pub fn serve(url: &str, size: u64) -> Result<VideoServer, String> {
     }
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("YouTube видео: локальный сервер ({e})"))?;
     let port = listener.local_addr().map_err(|e| format!("YouTube видео: адрес сервера ({e})"))?.port();
+    let _ = crate::config::log(format!("YouTube stream: сервер 127.0.0.1:{port}, размер {total} байт"));
     listener.set_nonblocking(true).map_err(|e| format!("YouTube видео: сервер ({e})"))?;
     let shared: Shared = Arc::new((Mutex::new(State { chunks: HashMap::new(), inflight: HashSet::new(), stop: false }), Condvar::new()));
     let stop = Arc::new(AtomicBool::new(false));

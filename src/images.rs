@@ -113,7 +113,7 @@ fn fetch_sc_image(http: &Client, src: &str, url: &str) -> Result<Vec<u8>, String
         .find_map(|p| src.strip_prefix(p));
     let Some(rest) = rest else {
         // Обложки YouTube (i.ytimg.com): сначала напрямую (zapret), если не вышло — резервный прокси.
-        let is_yt = src.contains("ytimg.com");
+        let is_yt = src.contains("ytimg.com") || src.contains("googleusercontent.com") || src.contains("ggpht.com");
         let to = if is_yt { Duration::from_secs(6) } else { SC_TIMEOUT };
         let first = http.get(src).timeout(to).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes());
         let got = match first {

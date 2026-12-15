@@ -161,6 +161,9 @@ struct ScFile {
     /// Качество видео YouTube Music: "360", "480", "720" или "1080" (высота в пикселях).
     #[serde(default = "default_yt_quality")]
     yt_quality: String,
+    /// Вход в YouTube Music (куки Google/YouTube, добытые из Chrome).
+    #[serde(default)]
+    yt_auth: Option<crate::yt::YtAuth>,
 }
 
 fn default_yt_quality() -> String {
@@ -847,23 +850,63 @@ pub fn related(id: &str) -> Res<Vec<Track>> {
     Ok(v["collection"].as_array().map(|a| a.iter().filter_map(track_from).collect()).unwrap_or_default())
 }
 
-/// «Моя волна»: похожие треки на основе истории, лайков и (если пусто) поиска.
-pub fn wave_tracks() -> Res<Vec<Track>> {
+/// Чарт SoundCloud (запасной источник, когда истории и лайков ещё нет).
+fn chart_tracks() -> Res<Vec<Track>> {
+    let v = api_get("/charts", &[("kind", "trending"), ("genre", "soundcloud:genres:all-music"), ("limit", "30")])?;
+    Ok(v["collection"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|it| if it.get("track").is_some() { track_from(&it["track"]) } else { track_from(it) })
+                .filter(|t| t.id.starts_with("sc:"))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// «Моя волна»: похожие треки на основе текущего трека, истории и лайков SoundCloud;
+/// если истории нет (только запустили) — берём поиск/чарт, чтобы волна собралась всегда.
+pub fn wave_tracks(current: Option<String>) -> Res<Vec<Track>> {
     let mut seeds: Vec<String> = Vec::new();
+    if let Some(id) = current {
+        if id.starts_with("sc:") {
+            seeds.push(bare_id(&id).to_string());
+        }
+    }
     for t in history_list().into_iter().chain(local_likes()) {
+        // Треки YouTube Music в SoundCloud-волну не годятся как опора.
+        if !t.id.starts_with("sc:") {
+            continue;
+        }
         let key = bare_id(&t.id).to_string();
         if !seeds.contains(&key) {
             seeds.push(key);
         }
     }
+    let mut fallback: Vec<Track> = Vec::new();
     if seeds.is_empty() {
-        let found = search("lofi").map(|s| s.tracks).unwrap_or_default();
-        seeds = found.iter().take(2).map(|t| bare_id(&t.id).to_string()).collect();
+        let mut found = search("lofi").map(|s| s.tracks).unwrap_or_default();
+        if found.is_empty() {
+            found = search("music").map(|s| s.tracks).unwrap_or_default();
+        }
+        if found.is_empty() {
+            found = chart_tracks().unwrap_or_default();
+        }
+        let _ = crate::config::log(format!("SoundCloud: волна без истории — опорных треков {}", found.len()));
+        seeds = found.iter().take(4).map(|t| bare_id(&t.id).to_string()).collect();
+        fallback = found;
     }
     let mut out: Vec<Track> = Vec::new();
     let mut seen: HashSet<String> = seeds.iter().cloned().collect();
+    let mut last_err = String::new();
     for seed in seeds.iter().take(4) {
-        let Ok(list) = related(seed) else { continue };
+        let list = match related(seed) {
+            Ok(list) => list,
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
+        };
         for t in list {
             if seen.insert(bare_id(&t.id).to_string()) {
                 out.push(t);
@@ -877,6 +920,11 @@ pub fn wave_tracks() -> Res<Vec<Track>> {
         }
     }
     if out.is_empty() {
+        // related не ответил — волной становится то, что уже нашли (поиск/чарт).
+        out = fallback;
+    }
+    if out.is_empty() {
+        let _ = crate::config::log(format!("SoundCloud: волна не собралась — related: {last_err}"));
         return Err("SoundCloud: не удалось собрать волну".into());
     }
     crate::player::shuffle(&mut out);
@@ -893,7 +941,14 @@ fn likes_cache() -> &'static Mutex<Option<HashSet<String>>> {
 }
 
 fn liked_ids() -> Vec<String> {
-    store().lock().unwrap().liked.iter().map(|s| s.id.clone()).collect()
+    // Лайки YouTube хранятся с id "yt:…", а is_liked ищет ключ "sc:yt:…".
+    store()
+        .lock()
+        .unwrap()
+        .liked
+        .iter()
+        .map(|s| if s.id.starts_with("yt:") { format!("sc:{}", s.id) } else { s.id.clone() })
+        .collect()
 }
 
 fn sync_likes_cache() {
@@ -1007,7 +1062,7 @@ pub fn set_local_like(t: &Track, liked: bool) {
     }
     drop(cache);
     with_file(|f| {
-        f.liked.retain(|x| x.id != key);
+        f.liked.retain(|x| x.id != key && x.id != t.id);
         if liked {
             f.liked.insert(0, ScSavedTrack::from_track(t));
         }
@@ -1120,6 +1175,32 @@ pub fn yt_quality() -> String {
 pub fn set_yt_quality(q: &str) {
     let q = q.to_string();
     with_file(|f| f.yt_quality = q);
+}
+
+pub fn yt_auth() -> Option<crate::yt::YtAuth> {
+    store().lock().unwrap().yt_auth.clone()
+}
+
+pub fn set_yt_auth(a: Option<crate::yt::YtAuth>) {
+    with_file(|f| f.yt_auth = a);
+}
+
+/// Заменить локальные лайки YouTube Music списком из аккаунта («Мне нравится»).
+pub fn sync_yt_likes(tracks: &[Track]) {
+    let mut cache = likes_cache().lock().unwrap();
+    let set = cache.get_or_insert_with(|| liked_ids().into_iter().collect());
+    set.retain(|k| !k.starts_with("sc:yt:"));
+    for t in tracks {
+        set.insert(format!("sc:{}", t.id));
+    }
+    drop(cache);
+    with_file(|f| {
+        // Старые записи YT могли храниться и как "yt:…", и как "sc:yt:…".
+        f.liked.retain(|x| !x.id.starts_with("yt:") && !x.id.starts_with("sc:yt:"));
+        let mut fresh: Vec<ScSavedTrack> = tracks.iter().map(ScSavedTrack::from_track).collect();
+        fresh.extend(std::mem::take(&mut f.liked));
+        f.liked = fresh;
+    });
 }
 
 /// (байты на диске, число файлов) в кэше треков.

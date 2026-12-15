@@ -474,6 +474,8 @@ export component FullscreenPlayer inherits Rectangle {
     property <bool> video-mode: App.service == 2 && App.yt-video;
     property <float> vdrag: -1;
     property <float> vprog: vdrag >= 0 ? vdrag : App.track-progress;
+    property <length> vseekw: min(720px, root.width - 96px);
+    property <length> vseek-x: (root.width - self.vseekw) / 2;
 
     // Движение мыши показывает строки текста выше текущей.
     TouchArea {
@@ -555,11 +557,11 @@ export component FullscreenPlayer inherits Rectangle {
             font-size: 13px;
             color: #ffffffb3;
         }
-        // Полоса прогресса с перемоткой.
+        // Полоса прогресса с перемоткой — по центру, ширина ограничена.
         Rectangle {
-            x: 48px;
+            x: root.vseek-x;
             y: parent.height - 72px;
-            width: parent.width - 96px;
+            width: root.vseekw;
             height: 4px;
             border-radius: 2px;
             background: #ffffff33;
@@ -572,7 +574,7 @@ export component FullscreenPlayer inherits Rectangle {
             }
         }
         Rectangle {
-            x: 48px + (parent.width - 96px) * root.vprog - 6px;
+            x: root.vseek-x + root.vseekw * root.vprog - 6px;
             y: parent.height - 78px;
             width: 12px;
             height: 16px;
@@ -580,9 +582,9 @@ export component FullscreenPlayer inherits Rectangle {
             background: #ffffff;
         }
         vseek := TouchArea {
-            x: 48px;
+            x: root.vseek-x;
             y: parent.height - 82px;
-            width: parent.width - 96px;
+            width: root.vseekw;
             height: 24px;
             mouse-cursor: pointer;
             pointer-event(e) => {
@@ -601,40 +603,63 @@ export component FullscreenPlayer inherits Rectangle {
             }
         }
         Text {
-            x: 48px;
+            x: root.vseek-x;
             y: parent.height - 62px;
             text: App.format-time(root.vprog * App.duration);
             font-size: 11px;
             color: #ffffffb3;
         }
         Text {
-            x: 48px;
+            x: root.vseek-x + root.vseekw - 80px;
             y: parent.height - 62px;
-            width: parent.width - 96px;
+            width: 80px;
             horizontal-alignment: right;
             text: App.format-time(App.duration);
             font-size: 11px;
             color: #ffffffb3;
         }
-        // Управление поверх видео.
-        HorizontalLayout {
-            x: 0;
-            y: parent.height - 138px;
-            width: parent.width;
+        // Управление поверх видео: перемотка/пауза по центру, лайк отдельно справа.
+        RoundButton {
+            x: parent.width / 2 - 27px - 14px - 44px;
+            y: parent.height - 129px;
+            size: 44px;
+            icon: Icons.prev-small;
+            icon-size: 20px;
+            enabled: App.can-prev;
+            clicked => { App.prev(); }
+        }
+        Rectangle {
+            x: parent.width / 2 - 27px;
+            y: parent.height - 134px;
+            width: 54px;
             height: 54px;
-            alignment: center;
-            spacing: 14px;
-            RoundButton { size: 44px; icon: Icons.prev-small; icon-size: 20px; enabled: App.can-prev; clicked => { App.prev(); } }
-            Rectangle {
-                width: 54px;
-                height: 54px;
-                border-radius: 27px;
-                background: vplay.has-hover ? #e60000 : #ff0000;
-                Icon { source: App.playing ? Icons.pause-m : Icons.play-m; size: 26px; colorize: #ffffff; }
-                vplay := TouchArea { mouse-cursor: pointer; clicked => { App.play-pause(); } }
+            border-radius: 27px;
+            background: vplay.has-hover ? #e60000 : #ff0000;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: App.playing ? Icons.pause-m : Icons.play-m;
+                size: 26px;
+                colorize: #ffffff;
             }
-            RoundButton { size: 44px; icon: Icons.next-small; icon-size: 20px; clicked => { App.next(); } }
-            RoundButton { size: 44px; icon: App.liked ? Icons.liked-m : Icons.like-m; icon-size: 20px; ink: App.liked ? #ff0000 : #ffffff; clicked => { App.like(); } }
+            vplay := TouchArea { mouse-cursor: pointer; clicked => { App.play-pause(); } }
+        }
+        RoundButton {
+            x: parent.width / 2 + 27px + 14px;
+            y: parent.height - 129px;
+            size: 44px;
+            icon: Icons.next-small;
+            icon-size: 20px;
+            clicked => { App.next(); }
+        }
+        RoundButton {
+            x: parent.width - 48px - 44px;
+            y: parent.height - 129px;
+            size: 44px;
+            icon: App.liked ? Icons.liked-m : Icons.like-m;
+            icon-size: 20px;
+            ink: App.liked ? #ff0000 : #ffffff;
+            clicked => { App.like(); }
         }
     }
 
