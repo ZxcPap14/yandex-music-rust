@@ -506,7 +506,7 @@ fn load_track(api: &Api, t: &Track, enabled: bool, budget: Duration) -> Res<Audi
     // SoundCloud: fMP4-поток из чанков по 16 КБ (или готовый буфер из кэша) — декодер стартует, не дожидаясь конца файла.
     if let Some(id) = t.id.strip_prefix("sc:") {
         let buf = crate::sc::track_stream(id)?;
-        let dec = Decoder::new(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
+        let dec = Decoder::new_buffered(buf.clone()).map_err(|e| format!("не удалось декодировать: {e}"))?;
         return Ok((buf, dec));
     }
     crate::anticensor::resolve(&t.id, enabled && crate::api::allow_explicit(), budget, || load_original(api, t))
@@ -1360,7 +1360,9 @@ impl Engine {
                 }
                 if self.loaded {
                     if let Some(s) = self.sink() {
-                        if let Err(e) = s.try_seek(Duration::from_secs_f32(sec.max(0.0))) {
+                        let r = s.try_seek(Duration::from_secs_f32(sec.max(0.0)));
+                        log(format!("seek: sec={sec:.2} res={r:?} pos={:.2}", s.get_pos().as_secs_f32()));
+                        if let Err(e) = r {
                             log(format!("seek: {e:?}"));
                         } else { self.song_cue = 0.0; self.song_tempo = None; }
                     } else if self.held_pos.is_some() {

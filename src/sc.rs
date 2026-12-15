@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,10 +21,11 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 const API: &str = "https://api-v2.soundcloud.com";
 const AUTHORIZE: &str = "https://secure.soundcloud.com/authorize";
 const TOKEN_URL: &str = "https://secure.soundcloud.com/oauth/token";
-const REDIRECT_URI: &str = "http://127.0.0.1:8765/callback";
-/// Веб-клиент SoundCloud: его токен принимает api-v2. У CLI-клиента из soundcloud/api
-/// токен проходит только в api-reg (проверено: /me и /users дают 403).
-const LOGIN_CLIENT_ID: &str = "cmBYJoehwPPHLkKD9pjZXL0lIPgeYNb2";
+/// OAuth-клиент веб-входа SoundCloud (из бандла soundcloud.com, `client_id` конфига),
+/// его токен принимает api-v2. `cmBYJoe...` — client_id запросов api-web, для OAuth не годится
+/// (redirect_uri mismatch). У CLI-клиента из soundcloud/api токен проходит только в api-reg.
+const LOGIN_CLIENT_ID: &str = "AIHZZjzO6rIdedSyW65nc3VZfwnq6n8n";
+const REDIRECT_URI: &str = "https://soundcloud.com/signin/callback";
 /// Обложки у SoundCloud живут на i1.sndcdn.com, а он закрыт; i2..i4 отвечают нормально.
 const COVER_HOST: &str = "i2.sndcdn.com";
 const CID_TTL: Duration = Duration::from_secs(3600);
@@ -378,7 +377,19 @@ fn token_request(form: &[(&str, &str)]) -> Res<TokenResp> {
     if !status.is_success() {
         return Err(format!("SoundCloud: вход не удался ({status}): {}", text.chars().take(160).collect::<String>()));
     }
-    serde_json::from_str(&text).map_err(|e| format!("SoundCloud: непонятный ответ входа ({e})"))
+    // Ответ веб-клиента может содержать null в expires_in/refresh_token — берём поля по одному.
+    let v: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("SoundCloud: непонятный ответ входа ({e}): {}", text.chars().take(160).collect::<String>()))?;
+    let access_token = v["access_token"].as_str().unwrap_or_default().to_string();
+    if access_token.is_empty() {
+        return Err(format!("SoundCloud: в ответе входа нет access_token: {}", text.chars().take(160).collect::<String>()));
+    }
+    Ok(TokenResp {
+        access_token,
+        refresh_token: v["refresh_token"].as_str().unwrap_or_default().to_string(),
+        // expires_in=null у веб-клиента значит «без срока»: не считаем токен протухшим через час.
+        expires_in: v["expires_in"].as_u64().unwrap_or(30 * 24 * 3600),
+    })
 }
 
 /// `sub` из JWT access_token: `soundcloud:users:1420460331` -> `1420460331`.
@@ -428,86 +439,89 @@ fn fresh_token() -> Res<Option<String>> {
     refresh_session().map(Some)
 }
 
-fn login_page_ok() -> &'static str {
-    "<!doctype html><meta charset=utf-8><body style='background:#101012;color:#eee;font-family:Segoe UI,Arial;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h1 style='color:#ff5500'>Готово</h1><p>Вход выполнен. Можно закрыть вкладку и вернуться в приложение.</p></div></body>"
-}
-
-fn login_page_err(msg: &str) -> String {
-    format!(
-        "<!doctype html><meta charset=utf-8><body style='background:#101012;color:#eee;font-family:Segoe UI,Arial;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h1 style='color:#ff5500'>Ошибка входа</h1><p>{}</p></div></body>",
-        msg.replace('<', "&lt;").replace('>', "&gt;")
-    )
-}
-
-fn send_http(stream: &mut std::net::TcpStream, status: &str, body: &str) {
-    let resp = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(resp.as_bytes());
-    let _ = stream.flush();
-}
-
-/// Вход через системный браузер: PKCE + локальный callback на 127.0.0.1:8765.
-/// Блокирующий — вызывать из фонового потока; ждёт до 5 минут.
-pub fn login() -> Res<()> {
-    let (verifier, challenge) = pkce_pair();
-    let state = random_b64(16);
-    let listener = TcpListener::bind(("127.0.0.1", 8765))
-        .map_err(|e| format!("SoundCloud: не занять порт 8765 для входа ({e})"))?;
-    listener.set_nonblocking(true).map_err(|e| format!("SoundCloud: {e}"))?;
-    let url = format!(
-        "{AUTHORIZE}?client_id={LOGIN_CLIENT_ID}&redirect_uri={}&response_type=code&code_challenge={challenge}&code_challenge_method=S256&state={state}",
-        pct_encode(REDIRECT_URI)
-    );
-    let _ = crate::config::log("SoundCloud: открываю браузер для входа");
-    open_browser(&url);
-
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let code = loop {
-        if Instant::now() > deadline {
-            return Err("SoundCloud: время ожидания входа истекло".into());
+/// Текст из буфера обмена (Windows; в остальных ОС пусто).
+#[cfg(target_os = "windows")]
+fn read_clipboard() -> String {
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(h: isize) -> i32;
+        fn GetClipboardData(fmt: u32) -> isize;
+        fn CloseClipboard() -> i32;
+        fn IsClipboardFormatAvailable(fmt: u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalLock(h: isize) -> *const u16;
+        fn GlobalUnlock(h: isize) -> i32;
+    }
+    unsafe {
+        if IsClipboardFormatAvailable(13) == 0 || OpenClipboard(0) == 0 {
+            return String::new();
         }
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let request = String::from_utf8_lossy(&buf[..n]).into_owned();
-                let target = request.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("");
-                let (path, query) = target.split_once('?').unwrap_or((target, ""));
-                if path != "/callback" && path != "/callback/" {
-                    send_http(&mut stream, "404 Not Found", "not found");
-                    continue;
+        let mut out = String::new();
+        let h = GetClipboardData(13);
+        if h != 0 {
+            let p = GlobalLock(h);
+            if !p.is_null() {
+                let mut len = 0usize;
+                while *p.add(len) != 0 {
+                    len += 1;
                 }
-                let params = parse_query(query);
-                let err = params.get("error").cloned().unwrap_or_default();
-                let st = params.get("state").cloned().unwrap_or_default();
-                let got = params.get("code").cloned().unwrap_or_default();
-                if !err.is_empty() {
-                    let text = params.get("error_description").cloned().unwrap_or_else(|| err.clone());
-                    send_http(&mut stream, "400 Bad Request", &login_page_err(&text));
-                    return Err(format!("SoundCloud: вход отклонён — {err}: {text}"));
-                }
-                if st != state {
-                    send_http(&mut stream, "400 Bad Request", &login_page_err("Параметр state не совпал."));
-                    return Err("SoundCloud: состояние входа не совпало".into());
-                }
-                if got.is_empty() {
-                    send_http(&mut stream, "400 Bad Request", &login_page_err("В ответе нет кода авторизации."));
-                    continue;
-                }
-                send_http(&mut stream, "200 OK", login_page_ok());
-                break got;
+                out = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+                GlobalUnlock(h);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(120));
+        }
+        CloseClipboard();
+        out
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn read_clipboard() -> String {
+    String::new()
+}
+
+/// Незавершённый вход: (verifier, state). Живёт между вызовами, чтобы код из браузера
+/// можно было подсунуть и автоматически (буфер обмена), и вручную (вставка ссылки).
+static PENDING_LOGIN: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// Достаёт `state` и `code` из вставленной callback-ссылки (или из буфера обмена).
+fn parse_callback(text: &str) -> Res<(String, String)> {
+    let text = text.trim();
+    let query = text
+        .find('?')
+        .map(|q| text[q + 1..].split('#').next().unwrap_or("").to_string())
+        .filter(|q| q.contains("code=") && q.contains("state="))
+        .ok_or_else(|| "SoundCloud: в ссылке нет code и state — скопируйте весь адрес из браузера (Ctrl+L, Ctrl+C)".to_string())?;
+    let params = parse_query(&query);
+    let err = params.get("error").cloned().unwrap_or_default();
+    if !err.is_empty() {
+        let msg = params.get("error_description").cloned().unwrap_or_else(|| err.clone());
+        return Err(format!("SoundCloud: вход отклонён — {err}: {msg}"));
+    }
+    let state = params.get("state").cloned().unwrap_or_default();
+    let code = params.get("code").cloned().unwrap_or_default();
+    if state.is_empty() || code.is_empty() {
+        return Err("SoundCloud: в ссылке нет code или state".into());
+    }
+    Ok((state, code))
+}
+
+/// Обменивает `code` из callback-ссылки на токен. `verifier` берётся из ожидающего входа,
+/// `state` обязан совпасть с тем, что мы выдали.
+fn complete_login(text: &str) -> Res<()> {
+    let (state, code) = parse_callback(text)?;
+    let verifier = {
+        let mut pending = PENDING_LOGIN.lock().unwrap();
+        match pending.clone() {
+            Some((v, s)) if s == state => {
+                pending.take();
+                v
             }
-            Err(e) => return Err(format!("SoundCloud: {e}")),
+            Some(_) => return Err("SoundCloud: ссылка от другой попытки входа — нажмите «Войти в SoundCloud» ещё раз".into()),
+            None => return Err("SoundCloud: вход не начат — нажмите «Войти в SoundCloud» ещё раз".into()),
         }
     };
-    drop(listener);
-
     let tok = token_request(&[
         ("grant_type", "authorization_code"),
         ("client_id", LOGIN_CLIENT_ID),
@@ -530,6 +544,47 @@ pub fn login() -> Res<()> {
     set_session(Some(s));
     *likes_cache().lock().unwrap() = None;
     Ok(())
+}
+
+/// Вход по вставленной вручную ссылке `https://soundcloud.com/signin/callback?code=…&state=…`.
+pub fn login_with_url(url: &str) -> Res<()> {
+    complete_login(url)
+}
+
+/// Вход через системный браузер: PKCE, redirect — `https://soundcloud.com/signin/callback`
+/// (у этого client_id зарегистрирован только такой адрес, loopback он отклоняет).
+/// Страница callback код не принимает, поэтому после входа пользователь копирует адрес
+/// из браузера (Ctrl+L, Ctrl+C), а мы ловим URL с `code=` из буфера и меняем его на токен.
+/// Блокирующий — вызывать из фонового потока; ждёт до 5 минут.
+pub fn login() -> Res<()> {
+    let (verifier, challenge) = pkce_pair();
+    let state = random_b64(16);
+    *PENDING_LOGIN.lock().unwrap() = Some((verifier, state.clone()));
+    let url = format!(
+        "{AUTHORIZE}?client_id={LOGIN_CLIENT_ID}&redirect_uri={}&response_type=code&code_challenge={challenge}&code_challenge_method=S256&state={state}",
+        pct_encode(REDIRECT_URI)
+    );
+    let _ = crate::config::log("SoundCloud: открываю браузер для входа");
+    open_browser(&url);
+
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let mut seen = String::new();
+    loop {
+        if Instant::now() > deadline {
+            return Err("SoundCloud: время ожидания входа истекло — можно вставить скопированную ссылку в поле на странице входа".into());
+        }
+        let clip = read_clipboard();
+        if clip != seen && clip.contains("code=") && clip.contains("state=") {
+            seen = clip.clone();
+            if let Ok((st, _)) = parse_callback(&clip) {
+                let ours = PENDING_LOGIN.lock().unwrap().as_ref().is_some_and(|(_, s)| *s == st);
+                if ours {
+                    return complete_login(&clip);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
 }
 
 pub fn logout() {
@@ -693,9 +748,74 @@ pub fn user_tracks(id: &str) -> Res<Vec<Track>> {
     Ok(v["collection"].as_array().map(|a| a.iter().filter_map(track_from).collect()).unwrap_or_default())
 }
 
+fn get_json(url: &str) -> Res<Value> {
+    http()
+        .get(url)
+        .send()
+        .and_then(|r| r.text())
+        .map_err(|e| format!("SoundCloud: {e}"))?
+        .parse::<Value>()
+        .map_err(|e| format!("SoundCloud: непонятный ответ ({e})"))
+}
+
+/// Плейлисты пользователя: приватные и секретные видны только с токеном.
 pub fn user_playlists(id: &str) -> Res<Vec<ScPlaylist>> {
-    let v = api_get(&format!("/users/{}/playlists", bare_id(id)), &[("limit", "50"), ("linked_partitioning", "1")])?;
+    let path = format!("/users/{}/playlists", bare_id(id));
+    let params = [("limit", "50"), ("linked_partitioning", "1")];
+    let v = if is_logged_in() {
+        match api_auth(reqwest::Method::GET, &path, &params) {
+            Ok(v) => v,
+            Err(e) => {
+                crate::config::log(format!("SoundCloud: плейлисты с токеном не пришли ({e}), пробую без входа"));
+                api_get(&path, &params)?
+            }
+        }
+    } else {
+        api_get(&path, &params)?
+    };
     Ok(v["collection"].as_array().map(|a| a.iter().map(playlist_from).collect()).unwrap_or_default())
+}
+
+/// Похожие треки — основа для «Моей волны» (эндпоинта станций у SoundCloud нет).
+pub fn related(id: &str) -> Res<Vec<Track>> {
+    let v = api_get(&format!("/tracks/{}/related", bare_id(id)), &[("limit", "25"), ("linked_partitioning", "1")])?;
+    Ok(v["collection"].as_array().map(|a| a.iter().filter_map(track_from).collect()).unwrap_or_default())
+}
+
+/// «Моя волна»: похожие треки на основе истории, лайков и (если пусто) поиска.
+pub fn wave_tracks() -> Res<Vec<Track>> {
+    let mut seeds: Vec<String> = Vec::new();
+    for t in history_list().into_iter().chain(local_likes()) {
+        let key = bare_id(&t.id).to_string();
+        if !seeds.contains(&key) {
+            seeds.push(key);
+        }
+    }
+    if seeds.is_empty() {
+        let found = search("lofi").map(|s| s.tracks).unwrap_or_default();
+        seeds = found.iter().take(2).map(|t| bare_id(&t.id).to_string()).collect();
+    }
+    let mut out: Vec<Track> = Vec::new();
+    let mut seen: HashSet<String> = seeds.iter().cloned().collect();
+    for seed in seeds.iter().take(4) {
+        let Ok(list) = related(seed) else { continue };
+        for t in list {
+            if seen.insert(bare_id(&t.id).to_string()) {
+                out.push(t);
+            }
+            if out.len() >= 60 {
+                break;
+            }
+        }
+        if out.len() >= 60 {
+            break;
+        }
+    }
+    if out.is_empty() {
+        return Err("SoundCloud: не удалось собрать волну".into());
+    }
+    crate::player::shuffle(&mut out);
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -720,20 +840,38 @@ pub fn local_likes() -> Vec<Track> {
     store().lock().unwrap().liked.iter().map(|s| s.to_track()).collect()
 }
 
+/// Все страницы лайков аккаунта: api-v2 отдаёт их по `next_href`, а не одним куском.
+fn liked_pages(user_id: &str) -> Res<Vec<Track>> {
+    let mut v = api_get(&format!("/users/{user_id}/likes"), &[("limit", "200"), ("linked_partitioning", "1")])?;
+    let mut tracks: Vec<Track> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for _ in 0..30 {
+        for it in v["collection"].as_array().into_iter().flatten() {
+            let t = if it.get("track").is_some() { &it["track"] } else { it };
+            if let Some(track) = track_from(t) {
+                if seen.insert(track.id.clone()) {
+                    tracks.push(track);
+                }
+            }
+        }
+        let Some(next) = v["next_href"].as_str().filter(|s| !s.is_empty()) else { break };
+        // В next_href нет client_id — без него api-v2 отвечает 401 и пустым телом.
+        let url = if next.contains("client_id=") {
+            next.to_string()
+        } else {
+            format!("{next}&client_id={}", client_id()?)
+        };
+        v = get_json(&url)?;
+    }
+    Ok(tracks)
+}
+
 /// Понравившиеся: с аккаунтом — из SoundCloud, без него — локальные из sc.json.
 pub fn liked_tracks() -> Res<Vec<Track>> {
     if let Some(s) = session() {
         if !s.user_id.is_empty() {
-            match api_get(&format!("/users/{}/likes", s.user_id), &[("limit", "50"), ("linked_partitioning", "1")]) {
-                Ok(v) => {
-                    let items = v["collection"].as_array().cloned().unwrap_or_default();
-                    let tracks: Vec<Track> = items
-                        .iter()
-                        .filter_map(|it| {
-                            let t = if it.get("track").is_some() { &it["track"] } else { it };
-                            track_from(t)
-                        })
-                        .collect();
+            match liked_pages(&s.user_id) {
+                Ok(tracks) => {
                     let saved: Vec<ScSavedTrack> = tracks.iter().map(ScSavedTrack::from_track).collect();
                     with_file(|f| f.liked = saved);
                     sync_likes_cache();
@@ -757,14 +895,21 @@ pub fn is_liked(track_id: &str) -> bool {
 }
 
 /// Лайк: если есть вход — пробуем и в SoundCloud, но всегда сохраняем локально,
-/// чтобы лайк не терялся при отказе токена.
+/// чтобы лайк не терялся при отказе токена. Ошибка аккаунта возвращается вызывающему
+/// (локальный лайк уже сохранён) — UI показывает честный тост.
 pub fn set_like(t: &Track, liked: bool) -> Res<()> {
     let key = format!("sc:{}", bare_id(&t.id));
+    let mut remote: Res<()> = Ok(());
     if let Some(s) = session() {
         if !s.user_id.is_empty() {
+            // Веб-эндпоинт: старый `/users/{id}/likes/tracks/{track}` отвечает 404.
             let method = if liked { reqwest::Method::PUT } else { reqwest::Method::DELETE };
-            if let Err(e) = api_auth(method, &format!("/users/{}/likes/tracks/{}", s.user_id, bare_id(&t.id)), &[]) {
-                crate::config::log(format!("SoundCloud: лайк не ушёл в аккаунт ({e})"));
+            if let Err(e) = api_auth(method, &format!("/users/{}/track_likes/{}", s.user_id, bare_id(&t.id)), &[]) {
+                // Снятие лайка, которого нет на сервере (локальный лайк после 403 PUT), — не ошибка.
+                if liked || !e.contains("ошибка 404") {
+                    crate::config::log(format!("SoundCloud: лайк не ушёл в аккаунт ({e})"));
+                    remote = Err(e);
+                }
             }
         }
     }
@@ -782,7 +927,7 @@ pub fn set_like(t: &Track, liked: bool) -> Res<()> {
             f.liked.insert(0, ScSavedTrack::from_track(t));
         }
     });
-    Ok(())
+    remote
 }
 
 // ---------------------------------------------------------------------------
@@ -816,13 +961,77 @@ fn audio_cache() -> &'static Mutex<Vec<(String, Arc<Vec<u8>>)>> {
     C.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+// Дисковый кэш прослушанных треков: повторное включение — мгновенно, без сети.
+const CACHE_MAX_BYTES: u64 = 600 << 20;
+const CACHE_MAX_FILES: usize = 300;
+
+fn cache_dir() -> PathBuf {
+    crate::config::dir().join("sc_cache")
+}
+
+fn load_disk(id: &str) -> Option<Vec<u8>> {
+    let data = std::fs::read(cache_dir().join(format!("{}.m4a", bare_id(id)))).ok()?;
+    if data.is_empty() {
+        return None;
+    }
+    remember_audio(id, data.clone());
+    Some(data)
+}
+
+fn save_disk(id: &str, data: &[u8]) {
+    let dir = cache_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let tmp = dir.join(format!("{}.tmp", bare_id(id)));
+    if std::fs::write(&tmp, data).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    if std::fs::rename(&tmp, dir.join(format!("{}.m4a", bare_id(id)))).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    // Чистка: сначала самые старые, пока не уложимся в лимиты.
+    let Ok(rd) = std::fs::read_dir(&dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let meta = e.metadata().ok()?;
+            if !meta.is_file() || e.file_name().to_string_lossy().ends_with(".tmp") {
+                return None;
+            }
+            Some((meta.modified().ok()?, meta.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= CACHE_MAX_BYTES && files.len() <= CACHE_MAX_FILES {
+        return;
+    }
+    files.sort_by_key(|f| f.0);
+    let mut count = files.len();
+    for (_, len, path) in files {
+        if total <= CACHE_MAX_BYTES && count <= CACHE_MAX_FILES {
+            break;
+        }
+        let _ = std::fs::remove_file(&path);
+        total = total.saturating_sub(len);
+        count -= 1;
+    }
+}
+
 fn cached_audio(id: &str) -> Option<Vec<u8>> {
-    let mut cache = audio_cache().lock().unwrap();
-    let pos = cache.iter().position(|(k, _)| k == id)?;
-    let (_, data) = cache.remove(pos);
-    let out = data.as_ref().clone();
-    cache.push((id.to_string(), data));
-    Some(out)
+    let id = bare_id(id);
+    {
+        let mut cache = audio_cache().lock().unwrap();
+        if let Some(pos) = cache.iter().position(|(k, _)| k == id) {
+            let (_, data) = cache.remove(pos);
+            let out = data.as_ref().clone();
+            cache.push((id.to_string(), data));
+            return Some(out);
+        }
+    }
+    load_disk(id)
 }
 
 fn remember_audio(id: &str, data: Vec<u8>) {
@@ -832,25 +1041,6 @@ fn remember_audio(id: &str, data: Vec<u8>) {
     while cache.len() > AUDIO_CACHE {
         cache.remove(0);
     }
-}
-
-/// Предзагрузка следующего трека очереди: пока играет текущий, следующий уже качается.
-pub fn prefetch(track_id: &str) {
-    let id = bare_id(track_id).to_string();
-    if audio_cache().lock().unwrap().iter().any(|(k, _)| k == &id) {
-        return;
-    }
-    static PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let pending = PENDING.get_or_init(|| Mutex::new(HashSet::new()));
-    if !pending.lock().unwrap().insert(id.clone()) {
-        return;
-    }
-    std::thread::spawn(move || {
-        let _ = track_audio(&id);
-        if let Some(p) = PENDING.get() {
-            p.lock().unwrap().remove(&id);
-        }
-    });
 }
 
 /// `id` — без префикса `sc:`.
@@ -875,6 +1065,7 @@ pub fn track_audio(id: &str) -> Res<Vec<u8>> {
     } else {
         hls(t, auth)?
     };
+    save_disk(id, &data);
     remember_audio(id, data.clone());
     Ok(data)
 }
@@ -899,7 +1090,10 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
     };
     if t["format"]["protocol"].as_str() != Some("hls") {
         let url = resolve(t, &auth)?;
-        return Ok(crate::stream::Buf::complete_bytes(fetch(&url)?));
+        let data = fetch(&url)?;
+        save_disk(id, &data);
+        remember_audio(id, data.clone());
+        return Ok(crate::stream::Buf::complete_bytes(data));
     }
     let manifest = resolve(t, &auth)?;
     let body = fetch(&manifest)?;
@@ -984,6 +1178,7 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
                 None => {
                     buf.finish();
                     if all.len() as u64 == total {
+                        save_disk(&id, &all);
                         remember_audio(&id, all);
                     }
                 }

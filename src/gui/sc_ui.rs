@@ -20,7 +20,11 @@ impl Ctx {
         let weak = self.ui.clone();
         crate::net::background(move || {
             let me = crate::sc::me();
+            let liked = crate::sc::liked_tracks().map(|t| t.len() as i32).ok();
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if let Some(n) = liked {
+                    c.ui().global::<App>().set_sc_likes_count(n);
+                }
                 let Ok(u) = me else { return };
                 if let Some(ui) = weak.upgrade() {
                     let app = ui.global::<App>();
@@ -337,6 +341,83 @@ impl Ctx {
         app.set_sc_list_tracks(self.track_model(&tracks));
     }
 
+    pub(super) fn sc_load_playlists(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let gen = {
+            let mut st = self.st.borrow_mut();
+            st.sc_gen += 1;
+            st.sc_retry = Some((4, String::new()));
+            st.sc_playlists.clear();
+            st.sc_gen
+        };
+        app.set_sc_loading(true);
+        app.set_sc_error(SharedString::new());
+        app.set_sc_empty(SharedString::new());
+        app.set_sc_playlists(ModelRc::default());
+        let uid = crate::sc::session().map(|s| s.user_id).unwrap_or_default();
+        if uid.is_empty() {
+            app.set_sc_loading(false);
+            app.set_sc_empty("Войдите в SoundCloud, чтобы увидеть свои плейлисты".into());
+            return;
+        }
+        crate::net::background(move || {
+            let res = crate::sc::user_playlists(&uid);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if c.st.borrow().sc_gen != gen {
+                    return;
+                }
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                app.set_sc_loading(false);
+                match res {
+                    Ok(pls) => {
+                        if pls.is_empty() {
+                            app.set_sc_empty("Плейлистов пока нет".into());
+                        }
+                        c.st.borrow_mut().sc_playlists = pls.clone();
+                        app.set_sc_playlists(c.sc_playlist_model(&pls));
+                    }
+                    Err(e) => app.set_sc_error(e.into()),
+                }
+            }));
+        });
+    }
+
+    pub(super) fn sc_play_wave(self: &Rc<Self>) {
+        let gen = {
+            let mut st = self.st.borrow_mut();
+            st.sc_gen += 1;
+            st.sc_gen
+        };
+        self.toast("Собираю «Мою волну»…");
+        crate::net::background(move || {
+            let res = crate::sc::wave_tracks();
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                if c.st.borrow().sc_gen != gen {
+                    return;
+                }
+                match res {
+                    Ok(tracks) => {
+                        c.st.borrow_mut().sc_list_tracks = tracks.clone();
+                        c.player.send(Cmd::PlayList {
+                            source: Source::List { kind: ListKind::Tracks, id: "sc-wave".into(), title: "Моя волна".into() },
+                            tracks: tracks.into(),
+                            start: 0,
+                            selected: true,
+                            after: After::Loop,
+                        });
+                        c.start();
+                    }
+                    Err(e) => {
+                        crate::config::log(format!("SoundCloud: волна не собралась ({e})"));
+                        c.toast("Не удалось собрать «Мою волну»");
+                    }
+                }
+            }));
+        });
+    }
+
     pub(super) fn sc_play(self: &Rc<Self>, block: i32, index: i32) {
         let tracks = {
             let st = self.st.borrow();
@@ -348,7 +429,6 @@ impl Ctx {
             self.player.send(Cmd::PlayPause);
             return;
         }
-        let next_id = tracks.get(i + 1).or_else(|| tracks.first()).filter(|n| n.id != t.id).map(|n| n.id.clone());
         self.player.send(Cmd::PlayList {
             source: Source::List { kind: ListKind::Tracks, id: "sc".into(), title: "SoundCloud".into() },
             tracks: tracks.into(),
@@ -357,9 +437,6 @@ impl Ctx {
             after: After::Loop,
         });
         self.start();
-        if let Some(id) = next_id {
-            crate::sc::prefetch(&id);
-        }
     }
 
     pub(super) fn sc_toggle_like(self: &Rc<Self>, t: Track) {
@@ -367,7 +444,7 @@ impl Ctx {
             return;
         }
         let liked = !crate::sc::is_liked(&t.id);
-        let _ = crate::sc::set_like(&t, liked);
+        let remote = crate::sc::set_like(&t, liked);
         let ui = self.ui();
         let app = ui.global::<App>();
         for model in [app.get_sc_tracks(), app.get_sc_list_tracks()] {
@@ -381,11 +458,19 @@ impl Ctx {
         if app.get_track_id().as_str() == t.id.as_str() {
             app.set_liked(liked);
         }
-        self.toast(if liked {
-            format!("Трек «{}» добавлен в «Мне нравится»", t.title)
+        if remote.is_err() {
+            self.toast(if liked {
+                "Лайк сохранён локально — SoundCloud отклонил запрос"
+            } else {
+                "Убран локально — SoundCloud отклонил запрос"
+            });
         } else {
-            format!("Трек «{}» убран из «Мне нравится»", t.title)
-        });
+            self.toast(if liked {
+                format!("Трек «{}» добавлен в «Мне нравится»", t.title)
+            } else {
+                format!("Трек «{}» убран из «Мне нравится»", t.title)
+            });
+        }
         self.sc_refresh_account();
         if app.get_page() == Page::ScFavorites {
             self.sc_load_favorites();
@@ -399,6 +484,7 @@ impl Ctx {
             Some((1, id)) => self.sc_load_artist(id),
             Some((2, id)) => self.sc_load_playlist(id),
             Some((3, _)) => self.sc_load_favorites(),
+            Some((4, _)) => self.sc_load_playlists(),
             _ => {}
         }
     }
@@ -429,12 +515,45 @@ impl Ctx {
         });
     }
 
+    pub(super) fn sc_login_with_url(self: &Rc<Self>, url: &str) {
+        let url = url.trim().to_string();
+        if url.is_empty() {
+            return;
+        }
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_sc_login_busy() {
+            return;
+        }
+        app.set_sc_login_busy(true);
+        app.set_sc_login_error(SharedString::new());
+        crate::net::background(move || {
+            let res = crate::sc::login_with_url(&url);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                app.set_sc_login_busy(false);
+                match res {
+                    Ok(()) => {
+                        app.set_sc_login_url(SharedString::new());
+                        c.sc_refresh_account();
+                        c.toast("SoundCloud подключён");
+                        c.navigate(Page::ScHome, None, true);
+                    }
+                    Err(e) => app.set_sc_login_error(e.into()),
+                }
+            }));
+        });
+    }
+
     pub(super) fn sc_logout(self: &Rc<Self>) {
         crate::sc::logout();
         self.sc_refresh_account();
         self.toast("Вы вышли из SoundCloud");
         if self.ui().global::<App>().get_page() == Page::ScFavorites {
             self.sc_load_favorites();
+        } else if self.ui().global::<App>().get_page() == Page::ScPlaylists {
+            self.sc_load_playlists();
         }
     }
 
@@ -458,6 +577,8 @@ pub(super) fn register(app: &App) {
     }));
     app.on_sc_open_favorites(|| with_ctx(|c| c.navigate(Page::ScFavorites, None, true)));
     app.on_sc_open_history(|| with_ctx(|c| c.navigate(Page::ScHistory, None, true)));
+    app.on_sc_open_playlists(|| with_ctx(|c| c.navigate(Page::ScPlaylists, None, true)));
+    app.on_sc_wave(|| with_ctx(|c| c.sc_play_wave()));
     app.on_sc_search_edited(|text| with_ctx(|c| c.sc_search_edited(text.to_string())));
     app.on_sc_search_submitted(|text| with_ctx(|c| c.sc_submit(text.to_string())));
     app.on_sc_genre(|g| with_ctx(|c| c.sc_submit(g.to_string())));
@@ -479,6 +600,7 @@ pub(super) fn register(app: &App) {
     });
     app.on_sc_open_track(|block, i| with_ctx(|c| c.sc_play(block, i)));
     app.on_sc_login(|| with_ctx(|c| c.sc_login()));
+    app.on_sc_login_link(|url| with_ctx(|c| c.sc_login_with_url(url.as_str())));
     app.on_sc_logout(|| with_ctx(|c| c.sc_logout()));
     app.on_sc_clear_history(|| with_ctx(|c| c.sc_clear_history()));
     app.on_sc_retry(|| with_ctx(|c| c.sc_retry()));

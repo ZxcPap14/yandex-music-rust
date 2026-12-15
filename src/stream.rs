@@ -101,6 +101,9 @@ impl State {
 #[derive(Default)]
 pub struct Buf {
     pub replacement: bool,
+    //shortcut: стриминговый буфер прикидывается несикаемым, пока не докачается: иначе
+    //symphonia isomp4 в try_new сканирует весь файл атом за атомом до конца трека.
+    hide_seekable: bool,
     state: Mutex<State>,
     cv: Condvar,
 }
@@ -155,7 +158,7 @@ impl Buf {
     /// Пустой буфер известной длины: сюда дозаписывает загрузчик (SoundCloud-стрим).
     pub fn streaming(len: Option<u64>) -> io::Result<Arc<Buf>> {
         let state = State { len, data: Storage::with_length(len)?, ..Default::default() };
-        Ok(Arc::new(Buf { state: Mutex::new(state), ..Default::default() }))
+        Ok(Arc::new(Buf { hide_seekable: true, state: Mutex::new(state), ..Default::default() }))
     }
 
     pub fn push(&self, bytes: &[u8]) -> io::Result<()> {
@@ -227,7 +230,13 @@ pub struct Reader {
 }
 
 impl symphonia::core::io::MediaSource for Reader {
-    fn is_seekable(&self) -> bool { self.byte_len().is_some() }
+    fn is_seekable(&self) -> bool {
+        let state = self.buf.state.lock().unwrap();
+        if self.buf.hide_seekable {
+            return state.done;
+        }
+        if state.done { true } else { state.len.is_some() }
+    }
 
     fn byte_len(&self) -> Option<u64> {
         let state = self.buf.state.lock().unwrap();

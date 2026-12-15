@@ -1,7 +1,7 @@
 // Общее состояние интерфейса (глобал App), структуры строк и карточек, переводы (T).
 // Rust пишет сюда данные и подписывается на колбэки.
 
-export enum Page { wave, search, trends, concerts, nonmusic, collection, list, artist, artists, settings, grid, chart, history, sc-home, sc-search, sc-artist, sc-playlist, sc-favorites, sc-history, sc-login }
+export enum Page { wave, search, trends, concerts, nonmusic, collection, list, artist, artists, settings, grid, chart, history, sc-home, sc-search, sc-artist, sc-playlist, sc-favorites, sc-history, sc-playlists, sc-login }
 
 export struct TrackItem {
     id: string,
@@ -667,11 +667,14 @@ export global App {
     in property <[TrackItem]> sc-list-tracks;
     in property <bool> sc-login-busy;
     in property <string> sc-login-error;
+    in-out property <string> sc-login-url;
     callback service-select(int);
     callback sc-open-home();
     callback sc-open-search();
     callback sc-open-favorites();
     callback sc-open-history();
+    callback sc-open-playlists();
+    callback sc-wave();
     callback sc-search-edited(string);
     callback sc-search-submitted(string);
     callback sc-genre(string);
@@ -682,6 +685,7 @@ export global App {
     callback sc-like(int, int);
     callback sc-open-track(int, int);
     callback sc-login();
+    callback sc-login-link(string);
     callback sc-logout();
     callback sc-clear-history();
     callback sc-retry();

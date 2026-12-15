@@ -782,6 +782,7 @@ impl Ctx {
             }
             Page::ScFavorites => self.sc_load_favorites(),
             Page::ScHistory => self.sc_load_history(),
+            Page::ScPlaylists => self.sc_load_playlists(),
             Page::Grid => {
                 if let Some(k) = key {
                     self.st.borrow_mut().grid_key = Some(k);

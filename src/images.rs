@@ -1,11 +1,11 @@
 //! Обложки: загрузка и декодирование в фоне, кэш в UI-потоке с бюджетом по байтам.
-//! Последний запрос обслуживается первым — при прокрутке видимые обложки приходят раньше.
+//! Очередь FIFO: обложки приходят в том порядке, в каком запрошены (сверху вниз по списку).
 
 use crate::config::log;
 use reqwest::blocking::Client;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -17,7 +17,7 @@ const TRIMMED: [usize; 2] = [10 << 20, 4 << 20];
 const WORKERS: usize = 8;
 
 /// (адрес, размер, можно отменить при уходе со страницы)
-type Queue = Arc<(Mutex<Vec<(String, u32, bool)>>, Condvar)>;
+type Queue = Arc<(Mutex<VecDeque<(String, u32, bool)>>, Condvar)>;
 type Waiter = Box<dyn FnOnce(&Image)>;
 
 struct Entry {
@@ -61,7 +61,7 @@ fn decode(bytes: &[u8], px: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
 /// SoundCloud CDN: i1 заблокирован, i2..i4 работают; провайдер рвёт соединение после 16 КБ,
 /// поэтому большие обложки тянем Range-частями по 16 КБ, хост на каждый запрос — по кругу.
 const SC_CHUNK: u64 = 16 * 1024;
-const SC_TIMEOUT: Duration = Duration::from_secs(4);
+const SC_TIMEOUT: Duration = Duration::from_millis(2500);
 
 fn sc_part(http: &Client, rest: &str, from: u64, to: u64, start: usize) -> Result<(Vec<u8>, Option<u64>), String> {
     let mut last = String::new();
@@ -142,7 +142,7 @@ fn worker(http: Client, queue: Queue) {
             while q.is_empty() {
                 q = cv.wait(q).unwrap();
             }
-            let (url, px, _) = q.pop().unwrap();
+            let (url, px, _) = q.pop_front().unwrap();
             (url, px)
         };
         let src = url.rsplit_once('#').map_or(url.as_str(), |(u, _)| u);
@@ -202,7 +202,7 @@ impl Images {
         drop(inner);
         if first {
             let (lock, cv) = &*self.queue;
-            lock.lock().unwrap().push((url.to_string(), px, cancellable));
+            lock.lock().unwrap().push_back((url.to_string(), px, cancellable));
             cv.notify_one();
         }
     }

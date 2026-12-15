@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, MusicMark } from "widgets.slint";
 import { T, App, Page } from "state.slint";
+import { ServiceSwitcher } from "service-switch.slint";
 
 component NavLink inherits Rectangle {
     in property <image> icon;
@@ -201,54 +202,13 @@ export component Navbar inherits TouchArea {
         }
     }
 
-    // Профиль: аватар 34 в кольце 2px через 2px, имя и «Плюс».
-    // Service switcher [Yandex | SoundCloud]: Yandex is active in this navbar.
-    if !c: Rectangle {
+    // Переключатель сервиса — тот же компонент и то же место, что в SoundCloud-навбаре.
+    if !c: ServiceSwitcher {
         x: 8px;
         y: parent.height - 104px;
         width: parent.width - 16px;
-        height: 38px;
-        border-radius: 12px;
-        background: Theme.controls-color-secondary-default-enabled;
-        border-width: 1px;
-        border-color: Theme.outline-color-primary-disabled;
-        Rectangle {
-            x: 4px;
-            y: 4px;
-            width: (parent.width - 12px) / 2;
-            height: 30px;
-            border-radius: 9px;
-            background: @linear-gradient(90deg, #ffdb4d 0%, #ffd000 100%);
-            Text {
-                text: "★ Яндекс";
-                font-size: 11px;
-                font-weight: 700;
-                color: #1a1400;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-        Rectangle {
-            x: parent.width / 2 + 2px;
-            y: 4px;
-            width: (parent.width - 12px) / 2;
-            height: 30px;
-            border-radius: 9px;
-            background: sc-ta.has-hover ? #ffffff14 : transparent;
-            Text {
-                text: "☁ SoundCloud";
-                font-size: 10.5px;
-                font-weight: 700;
-                color: #ffb188;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            sc-ta := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { App.service-select(1); }
-            }
-        }
     }
+    // Профиль: аватар 34 в кольце 2px через 2px, имя и «Плюс».
     Rectangle {
         x: App.macos ? 16px : 15px;
         y: parent.height - 61px;

@@ -202,22 +202,38 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
   `403 application_creation_not_available` (нужна подписка Artist Pro). `GET /me/apps` → 200 пустая коллекция.
 - **`api.soundcloud.com` (v1) геоблокирован**: 403 CloudFront HTML «distribution is configured to block access
   from your country» — официальный API v1 с этой сети недоступен.
-- **Веб-клиент**: SPA входа `secure.soundcloud.com` использует `client_id = cmBYJoehwPPHLkKD9pjZXL0lIPgeYNb2`,
-  ходит в `api-auth.soundcloud.com` (`web-auth/*`, CSRF-заголовок), после логина выдаёт
-  `access_token`/`refresh_token`. Прямая репликация логина сложна (Turnstile-капча, 2FA, промежуточный токен).
-  Запущен тест authorize с этим client_id и loopback-redirect (`sc-web-oauth.mjs`): в обычном Chrome капча
-  прошла (загрузился обычный экран входа), в реальном браузере с залогиненной сессией появилась Cloudflare
-  Turnstile-капча («подтвердите, что вы не робот») — **нужно один раз пройти её вручную**.
-  После этого проверим: (а) принимает ли веб-клиент redirect на 127.0.0.1:8765; (б) работает ли его токен
-  с `api-v2` (`/me`, лайки). Если нет — запасные варианты: веб-сессия/куки, вставка токена из браузера.
+- **Почему был `redirect_uri mismatch`**: `cmBYJoehwPPHLkKD9pjZXL0lIPgeYNb2` — это НЕ OAuth-клиент,
+  а только query-параметр `client_id` для `api-web`/`api-v2` (найден в конфиге веб-бандла). OAuth-клиент
+  самого сайта SoundCloud — **`AIHZZjzO6rIdedSyW65nc3VZfwnq6n8n`** (`client_application_id: 46941`), его
+  зарегистрированный redirect: **`https://soundcloud.com/signin/callback`** (проверено oracle-запросом
+  `POST https://api-auth.soundcloud.com/allow` с CSRF-заголовком из `web_auth.js`: пара даёт 200, любая
+  другая — 403 `redirect_uri_mismatch`). Поэтому loopback `http://127.0.0.1:8765/callback` отклонялся сразу,
+  ещё до формы логина — это не антибот и не сеть.
+- **Рабочий вход в приложении** (`sc::login()`): PKCE S256, authorize `https://secure.soundcloud.com/authorize`
+  с `client_id=AIHZZjzO6rIdedSyW65nc3VZfwnq6n8n`, `redirect_uri=https://soundcloud.com/signin/callback`;
+  браузер открывается системный. После логина SoundCloud редиректит на `…/signin/callback?code=…&state=…`;
+  пользователь копирует адрес из адресной строки (Ctrl+L, Ctrl+C) — приложение опрашивает буфер обмена
+  каждые 400 мс (до 5 мин), сверяет `state`, обменивает `code` на токен на `https://secure.soundcloud.com/oauth/token`
+  (form-urlencoded: `grant_type=authorization_code, client_id, redirect_uri, code_verifier, code`) и сохраняет
+  сессию в `sc.json`. Дополнительно на странице входа есть поле «Или вставьте ссылку из браузера вручную» +
+  кнопка «Войти по ссылке» (`sc::login_with_url`): после таймаута ожидания буфера (или если скопировать адрес
+  не вышло) ссылку можно вставить вручную — `PENDING_LOGIN` (verifier+state) хранится и после таймаута, state
+  сверяется. Ответ токена разбирается как `serde_json::Value`: `expires_in` и `refresh_token` могут быть `null`
+  (fallback `expires_in` при `null` — 30 дней; `refresh_token` пустой → обновить нечем, при 401 нужен повторный
+  вход). Ответ токена у веб-клиента приходит с `expires_in: null` — раньше это давало ошибку десериализации
+  `invalid type: null, expected u64`. Проверено: вход прошёл (`user_id=1420460331`), `sc.json` сохранил сессию,
+  «Мне нравится» подтянуло 49 треков из аккаунта через `api_v2`. Исходники исследования: `%TEMP%\sc_js\55-c7634193.js`,
+  `0-9fa3fe6b.js`.
+  (Клиент `nXIZT4…` из `soundcloud/api` принимает loopback, но его токен работает только на `api-reg` → 403 на `api-v2`.)
 
 **План (актуальный):**
 
-1. `login()` в `src/sc.rs`: PKCE S256 + локальный сервер `127.0.0.1:8765/callback`, открыть браузер,
-   дождаться кода, обменять через `POST https://secure.soundcloud.com/oauth/token` (form-urlencoded:
-   `grant_type=authorization_code, client_id, redirect_uri, code_verifier, code`), сохранить токены.
+1. `login()` в `src/sc.rs`: PKCE S256 + редирект на `https://soundcloud.com/signin/callback`, открыть браузер,
+   забрать адрес callback из буфера обмена, обменять через `POST https://secure.soundcloud.com/oauth/token`,
+   сохранить токены.
 2. `refresh_token` одноразовый: при `grant_type=refresh_token` (`client_id`, `refresh_token`) сохранять **новый**
    `refresh_token` из ответа, иначе сессия теряется. `expires_at = now + expires_in - 30`.
+   ВАЖНО: проверить, что refresh для клиента `AIHZZ…` не требует дополнительных полей (nonce/cookie).
 3. Хранение в `sc.json` (каталог `config::dir()`); `logout()` чистит сессию/кэши.
 4. Запросы от имени пользователя: `api-v2` + `Authorization: OAuth <access_token>`; на 401 — refresh и повтор.
 5. Токены/кэши: см. §7.
@@ -229,8 +245,21 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
   достаточно полей `user` внутри трека/плейлиста); `/users/{id}/tracks`, `/users/{id}/playlists`,
   `/users/{id}/followers`, `/users/{id}/likes?limit=` — 200 анонимно;
 - `/tracks/{id}`, `/playlists/{id}` — 200 (трек проверен, плейлист проверить);
-- **с токеном**: `/me`, `PUT/DELETE` лайка (точный путь в v2 уточнить по факту: вероятно
-  `/users/{user_id}/likes/tracks/{track_id}`, иначе `/me/likes/...`; плюс `/me/playlists`, подписка).
+- **с токеном**: `/me`; лайки — веб-эндпоинты `PUT/DELETE /users/{userId}/track_likes/{trackId}`
+  (проверено: DELETE → 200 `["OK"]`; старый `/users/{id}/likes/tracks/{track}` → 404);
+  `GET /me/track_likes/ids?limit=500` — список id лайков. `PUT` (постановка лайка) из не-браузера
+  режется DataDome: `403` JSON `{"url":"https://geo.captcha-delivery.com/captcha/?..."}` — проверено
+  с разными client_id/UA/заголовками/куками/прокси Hiddify; значит, `set_like` всегда сохраняет лайк
+  локально и возвращает ошибку аккаунта, UI показывает «Лайк сохранён локально — SoundCloud отклонил запрос».
+  `GET /users/{id}/playlists?limit=50&linked_partitioning=1` с токеном отдаёт приватные/секретные
+  плейлисты (3 шт. у 1420460331), анонимно — 0.
+- **Лайки (список)**: `/users/{id}/likes?limit=200&linked_partitioning=1` — постранично, `next_href`
+  НЕ содержит `client_id` (без него 401 и пустое тело) — `liked_pages()` дописывает `client_id` и идёт
+  по страницам (у 1420460331 — 123 лайка, первая страница 118).
+- **Похожие треки**: `/tracks/{id}/related?limit=25&linked_partitioning=1` → 200 `collection` (станций
+  `/stations/...` в api-v2 нет — 404). На этом построена «Моя волна» (`sc::wave_tracks`): сиды из
+  истории и лайков (до 4), related по каждому, дедуп, до 60 треков, перемешивание; если сидов нет —
+  поиск «lofi».
 
 6. **Риски входа**: auth-SPA грузит JS с `secure.sndcdn.com` (доступен) и ходит в `api-auth.soundcloud.com`
    (доступен). `auth-ui.soundcloud.io` недоступен, но упоминается в JS как dev-origin — проверить реальный вход
@@ -321,14 +350,15 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
 
 **Файлы:**
 
-- `src/sc.rs` — SoundCloud API, `sc.json`, локальные лайки/история, HLS-чанки, `track_stream` (потоковый HLS через `stream::Buf`), кэш аудио, `prefetch`; зашифрованные потоки (DRM, `*-encrypted-hls`) отсеиваются в `pick_transcoding`/`encrypted_only`.
-- `src/stream.rs` — `Buf::streaming/push/finish/fail`: буфер с дозаписью, `Reader` блокируется до прихода следующих байт.
-- `src/player.rs` — `load_track` для `sc:` использует `sc::track_stream`.
+- `src/sc.rs` — SoundCloud API, `sc.json`, локальные лайки/история, HLS-чанки, `track_stream` (потоковый HLS через `stream::Buf`), кэш аудио в памяти (3 трека) + дисковый `%APPDATA%\music-rust\sc_cache\<id>.m4a` (лимит 600 МБ / 300 файлов, чистка по mtime при записи; читается сразу и в памяти, и на диске), `related`/`wave_tracks`, `user_playlists` с токеном, `liked_pages` (пагинация `next_href` + `client_id`), `set_like` на `/users/{id}/track_likes/{id}`; зашифрованные потоки (DRM, `*-encrypted-hls`) отсеиваются в `pick_transcoding`/`encrypted_only`.
+- `src/stream.rs` — `Buf::streaming/push/finish/fail`: буфер с дозаписью, `Reader` блокируется до прихода следующих байт. `Buf::streaming` помечает `hide_seekable`: `Reader::is_seekable()` = false, пока буфер не докачан (иначе symphonia `IsoMp4Reader::try_new` сканирует все атомы до конца трека — это и была задержка старта ~5 с); после `finish()` seekable снова true. `Buf::download`/`complete_bytes` не затронуты (Яндекс ведёт себя как раньше).
+- `src/audio_decoder.rs` — `Decoder::new_buffered(buf)` (хранит `Arc<Buf>`): если `format.seek` вернул ошибку или `actual_ts` мимо цели (на 1 с и больше раньше запрошенной позиции), seek переигрывается из буфера (`Self::build` + `fill(Some(ts))` с пропуском сэмплов). Диагностика в лог: `seek decoder: pos=… tb=… required=… actual=…`. Причина бага «перемотка начинает с начала, а ползунок едет дальше»: у фрагментированного mp4 `n_frames=0` → `duration=Some(0)` → `position.min(0-1ms)=0` → `format.seek(0)`; теперь нулевая длительность трактуется как `None` (и берётся `use_duration_hint`), см. `player.rs`: `load_track` для `sc:` использует `Decoder::new_buffered`.
+- `src/player.rs` — `load_track` для `sc:` использует `sc::track_stream` + `Decoder::new_buffered`; `Cmd::Seek` логирует `seek: sec=… res=… pos=…`.
 - `src/gui/sc_ui.rs` — вся логика SC-страниц и подписка на колбэки `App`.
 - `src/gui.rs` — поля SC в `State`, ветки `navigate`, `like`, `sync_player`, старт в SC-режиме.
 - `src/gui/quick_actions.rs` — `Ctrl+Shift+S`.
-- `src/images.rs` — обложки `i*.sndcdn.com`: 8 потоков, каждая картинка качается Range-чанками по 16 КБ, хосты `i2/i3/i4` чередуются по кругу (round-robin по `NEXT`), таймаут 4 с на запрос; без этого один хост тормозил всю очередь.
-- `ui/sc.slint` — `ScNavbar` и 7 страниц; `ui/navbar.slint` — компактный переключатель сервиса; `ui/app.slint`, `ui/rows.slint`, `ui/playerbar.slint`, `ui/search.slint`, `ui/state.slint` — интеграция.
+- `src/images.rs` — обложки `i*.sndcdn.com`: 8 потоков, очередь FIFO (`VecDeque`, `pop_front`) — обложки приходят сверху вниз в порядке запроса; каждая картинка качается Range-чанками по 16 КБ, хосты `i2/i3/i4` чередуются по кругу (round-robin по `NEXT`), таймаут 2.5 с на запрос.
+- `ui/sc.slint` — `ScNavbar` ( ссылки Поиск/Главная/Мне нравится/История/Плейлисты + коллекция + профиль), 8 страниц: `ScHomePage` (герой «Моя волна» с кнопкой «▶ Включить волну» → `App.sc-wave()` → `sc::wave_tracks()`; поиск, жанры-чипы и плитки жанров ниже), `ScSearchPage`, `ScArtistPage`, `ScPlaylistPage`, `ScFavoritesPage`, `ScHistoryPage`, `ScPlaylistsPage` (свои плейлисты с токеном, `App.sc-open-playlists()`), `ScLoginPage` (авто-подхват callback-ссылки из буфера + поле ручной вставки). `ui/service-switch.slint` — общий `ServiceSwitcher` [★ Яндекс | ☁ SoundCloud]: один компонент, одно место в обоих навбарах (`x 8, y height-104, width -16, h 38`), активная сторона — жёлтый градиент у Яндекса / `#ff5500` у SoundCloud. `ui/navbar.slint` использует тот же `ServiceSwitcher`; `ui/app.slint`, `ui/rows.slint`, `ui/playerbar.slint`, `ui/search.slint`, `ui/state.slint` — интеграция.
 
 **Скорость (замеры 2026-12-15, трек 4.37 МБ, 22 HLS-сегмента, хост `playback.media-streaming.soundcloud.cloud` → CloudFront):**
 
@@ -336,13 +366,13 @@ AGENTS.md (`C:\ai test\AGENTS.md`) — только краткие правил�
 - 16 КБ-чанки: 13 параллельно = 1.3 с/сегмент 202 КБ; последовательно ~7.5 с/чанк.
 - Весь трек чанками 16 КБ, 32 потока, таймаут 4 с, 3 попытки → **3.0 с** (259/259 ок); 48 потоков хуже (6 с).
 - Через локальный Hiddify-прокси (`127.0.0.1:12334`): сегмент 202 КБ 0.54 с, через Worker+Hiddify 0.71 с, обложка 0.66 с.
-- Потоковый старт (2026-12-15): `track_stream` качает init + чанки 16 КБ в 32 потока и дописывает их в буфер по порядку; тест `stream_decodes_before_full_download`: буфер отдан через 1.39 с (`complete=false`), первые 4096 сэмплов декодируются через 2.95 с, весь трек (4.37 МБ) — 3.14 с. В приложении звук после клика — ~2 с (трек 4.37 МБ); после перехода на 32 потока + таймаут 4 с + prefetch: старт ~5–8 с → ~2–3 с.
+- Потоковый старт (2026-12-15): `track_stream` качает init + чанки 16 КБ в 32 потока и дописывает их в буфер по порядку; тест `stream_decodes_before_full_download`: буфер отдан через 1.39 с (`complete=false`), первые 4096 сэмплов декодируются через 2.95 с, весь трек (4.37 МБ) — 3.14 с. В приложении после фикса `hide_seekable` декодер стартует сразу после первых чанков (проверка в приложении на треке 9.28 МБ: звук пошёл сразу, полный файл лёг в `sc_cache` за несколько секунд). `sc::prefetch` (полное скачивание следующего трека в фоне) убран из `sc_play`, чтобы не конкурировать со стримом.
 - Часть треков SoundCloud отдаётся только `cbc/ctr-encrypted-hls` (DRM, `playback.media-streaming.soundcloud.cloud/cbcs/...` — манифест обрывается/расшифровка недоступна): такие треки пропускаются автоматически (тост «трек в зашифрованном потоке (DRM) — пропускаю», плеер переходит к следующему).
 - Обложки: `i1.sndcdn.com` заблокирован, `i2/i3/i4` работают; большие (>16 КБ) могут обрываться.
 
 **Worker:** `C:\ai test\sc-relay\` (`wrangler.toml`, `worker.js`), деплой `node D:\projects\dnd\node_modules\wrangler\bin\wrangler.js deploy` из `C:\ai test\sc-relay`. Проксирует `*.sndcdn.com` и `*.soundcloud.cloud`, Range поддерживается. Напрямую `workers.dev` с провайдера не открывается (`000`), через Hiddify — `200`.
 
-**Известные мелочи:** счётчик лайков показывает «1 треков» (нет склонения); сердце в плеере после переключения сервиса может сбрасываться; плейлисты исполнителя не выводятся; часть обложек может остаться заглушкой (таймаут); OAuth-вход заблокирован антиботом SoundCloud.
+**Известные мелочи:** счётчик лайков показывает «1 треков» (нет склонения); сердце в плеере после переключения сервиса может сбрасываться; плейлисты исполнителя не выводятся; часть обложек может остаться заглушкой (таймаут); постановка лайка в аккаунт SoundCloud режется DataDome (403) — лайк сохраняется локально, снятие лайка (DELETE) проходит; настройки SoundCloud пока только концепт (отправлен в Telegram); `track_audio`/`hls` в `sc.rs` сейчас не вызываются (остались от полного скачивания).
 
 ---
 

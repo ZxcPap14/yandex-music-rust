@@ -1,0 +1,56 @@
+// Единый переключатель сервиса [★ Яндекс | ☁ SoundCloud] — одинаковый в обоих навбарах.
+// Место задаёт вызывающий (x 8, y parent.height - 104px, width parent.width - 16px, height 38px).
+
+import { App } from "state.slint";
+
+export component ServiceSwitcher inherits Rectangle {
+    height: 38px;
+    border-radius: 12px;
+    background: #16161a;
+    border-width: 1px;
+    border-color: #ffffff1f;
+
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: (parent.width - 12px) / 2;
+        height: parent.height - 8px;
+        border-radius: 9px;
+        background: App.service == 0
+            ? @linear-gradient(90deg, #ffdb4d 0%, #ffd000 100%)
+            : (ya-ta.has-hover ? #ffffff14 : transparent);
+        Text {
+            text: "★ Яндекс";
+            font-size: 11px;
+            font-weight: 700;
+            color: App.service == 0 ? #1a1400 : #a7a7b0;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        ya-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { if App.service != 0 { App.service-select(0); } }
+        }
+    }
+
+    Rectangle {
+        x: parent.width / 2 + 2px;
+        y: 4px;
+        width: (parent.width - 12px) / 2;
+        height: parent.height - 8px;
+        border-radius: 9px;
+        background: App.service == 1 ? #ff5500 : (sc-ta.has-hover ? #ffffff14 : transparent);
+        Text {
+            text: "☁ SoundCloud";
+            font-size: 10.5px;
+            font-weight: 700;
+            color: App.service == 1 ? #ffffff : #ffb188;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        sc-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { if App.service != 1 { App.service-select(1); } }
+        }
+    }
+}

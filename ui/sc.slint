@@ -5,6 +5,7 @@ import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, Field } from "widgets.slint";
 import { TrackRow } from "rows.slint";
 import { T, App, Page, TrackItem, ScCard } from "state.slint";
+import { ServiceSwitcher } from "service-switch.slint";
 
 component CloudGlyph inherits Rectangle {
     in property <brush> ink: #ff5500;
@@ -74,8 +75,8 @@ component HeartFillGlyph inherits FillGlyph {
 component ClockGlyph inherits StrokeGlyph {
     commands: "M 12 3 C 7 3 3 7 3 12 C 3 17 7 21 12 21 C 17 21 21 17 21 12 C 21 7 17 3 12 3 Z M 12 7 L 12 12 L 16 14";
 }
-component StarGlyph inherits FillGlyph {
-    commands: "M 12 2 L 14.9 8.6 L 22 9.2 L 16.6 13.9 L 18.2 21 L 12 17.3 L 5.8 21 L 7.4 13.9 L 2 9.2 L 9.1 8.6 Z";
+component ListGlyph inherits StrokeGlyph {
+    commands: "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18";
 }
 
 
@@ -106,6 +107,7 @@ component ScNavLink inherits Rectangle {
     if kind == "home": HomeGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
     if kind == "heart": HeartGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
     if kind == "clock": ClockGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
+    if kind == "list": ListGlyph { x: 12px; y: 12px; ink: root.selected ? #ff5500 : #9a9aa3; }
     Text {
         x: 44px;
         y: 0;
@@ -187,6 +189,13 @@ component ColItem inherits Rectangle {
 export component ScNavbar inherits Rectangle {
     width: 204px;
 
+    // Тот же переключатель и то же место, что в Яндекс-навбаре (y = height - 104, h 38).
+    ServiceSwitcher {
+        x: 8px;
+        y: parent.height - 104px;
+        width: parent.width - 16px;
+    }
+
     VerticalLayout {
         x: 10px;
         y: 14px;
@@ -245,99 +254,14 @@ export component ScNavbar inherits Rectangle {
             selected: App.page == Page.sc-history;
             clicked => { App.sc-open-history(); }
         }
+        ScNavLink {
+            text: "Плейлисты";
+            kind: "list";
+            selected: App.page == Page.sc-playlists;
+            clicked => { App.sc-open-playlists(); }
+        }
 
         Rectangle { height: 8px; }
-        Divider { }
-        Rectangle { height: 4px; }
-
-        SecLabel { text: "СЕРВИС"; }
-
-        // Переключатель сервиса: [★ Яндекс | ☁ SoundCloud], активен SoundCloud.
-        Rectangle {
-            height: 42px;
-            border-radius: 12px;
-            background: #111114;
-            border-width: 1px;
-            border-color: #ffffff14;
-            Rectangle {
-                x: 4px;
-                y: 4px;
-                width: (parent.width - 12px) / 2;
-                height: 34px;
-                border-radius: 9px;
-                background: ta-y.has-hover ? #ffffff10 : transparent;
-            }
-            HorizontalLayout {
-                x: 4px;
-                y: 4px;
-                width: (parent.width - 12px) / 2;
-                height: 34px;
-                alignment: center;
-                spacing: 5px;
-                StarGlyph { gsize: 13px; ink: #ffdb4d; }
-                Text { text: "Яндекс"; font-size: 12px; font-weight: 700; color: #a7a7b0; vertical-alignment: center; }
-            }
-            ta-y := TouchArea {
-                x: 4px;
-                y: 4px;
-                width: (parent.width - 12px) / 2;
-                height: 34px;
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { App.service-select(0); }
-            }
-            Rectangle {
-                x: (parent.width) / 2 + 2px;
-                y: 4px;
-                width: (parent.width - 12px) / 2;
-                height: 34px;
-                border-radius: 9px;
-                background: #ff5500;
-            }
-            HorizontalLayout {
-                x: parent.width / 2 + 2px;
-                y: 4px;
-                width: (parent.width - 12px) / 2;
-                height: 34px;
-                alignment: center;
-                spacing: 5px;
-                CloudGlyph { width: 13px; height: 10px; ink: #ffffff; }
-                Text { text: "SoundCloud"; font-size: 11px; font-weight: 700; color: #ffffff; vertical-alignment: center; }
-            }
-            ta-s := TouchArea {
-                x: parent.width / 2 + 2px;
-                y: 4px;
-                width: (parent.width - 12px) / 2;
-                height: 34px;
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { App.service-select(1); }
-            }
-        }
-        Rectangle {
-            height: 20px;
-            Text {
-                x: 4px;
-                y: 0;
-                height: parent.height;
-                vertical-alignment: center;
-                text: "Переключить режим";
-                font-size: 10.5px;
-                color: #6a6a72;
-            }
-            Text {
-                x: 0;
-                y: 0;
-                width: parent.width - 4px;
-                height: parent.height;
-                vertical-alignment: center;
-                horizontal-alignment: right;
-                text: "Ctrl+Shift+S";
-                font-size: 10px;
-                font-weight: 600;
-                color: #8d8d95;
-            }
-        }
-
-        Rectangle { height: 4px; }
         Divider { }
         Rectangle { height: 4px; }
 
@@ -458,7 +382,7 @@ export component ScNavbar inherits Rectangle {
         }
         Rectangle {
             x: 6px;
-            y: 54px;
+            y: App.sc-logged-in ? 54px : 90px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
@@ -468,7 +392,7 @@ export component ScNavbar inherits Rectangle {
         }
         Rectangle {
             x: 6px;
-            y: 90px;
+            y: App.sc-logged-in ? 90px : 126px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
@@ -488,7 +412,7 @@ export component ScNavbar inherits Rectangle {
         }
         if !App.sc-logged-in: Rectangle {
             x: 6px;
-            y: 126px;
+            y: 162px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
@@ -842,7 +766,7 @@ component PageHeading inherits Rectangle {
 
 export component ScHomePage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 580px;
+    property <length> body-h: 820px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -855,19 +779,106 @@ export component ScHomePage inherits Rectangle {
 
     Rectangle {
         width: parent.width;
-        height: 360px;
+        height: 520px;
         background: @linear-gradient(115deg, #34150b 0%, #1c0b13 42%, #0b0b0d 100%);
     }
 
     ScSearchBox {
         x: body.pad;
-        y: 34px;
+        y: 30px;
         width: parent.width - 2 * body.pad;
+    }
+
+    // Герой «Моя волна»: поток похожих треков по лайкам и истории (аналог волны Яндекса).
+    Rectangle {
+        x: body.pad;
+        y: 104px;
+        width: parent.width - 2 * body.pad;
+        height: 250px;
+        border-radius: 26px;
+        clip: true;
+        background: @linear-gradient(115deg, #ff5500 0%, #c2360d 32%, #5b1a4e 72%, #1b1030 100%);
+        Rectangle {
+            x: parent.width - 420px;
+            y: -140px;
+            width: 380px;
+            height: 380px;
+            border-radius: 190px;
+            background: #ffffff14;
+        }
+        Rectangle {
+            x: parent.width - 300px;
+            y: 60px;
+            width: 240px;
+            height: 240px;
+            border-radius: 120px;
+            background: #ffffff12;
+        }
+        CloudGlyph {
+            x: parent.width - 300px;
+            y: 76px;
+            width: 200px;
+            height: 150px;
+            ink: #ffffff2e;
+        }
+        Text {
+            x: 38px;
+            y: 38px;
+            text: "БЕСКОНЕЧНЫЙ ПОТОК";
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1.4px;
+            color: #ffe1d1;
+        }
+        Text {
+            x: 36px;
+            y: 58px;
+            text: "Моя волна";
+            font-size: 44px;
+            font-weight: 800;
+            color: #ffffff;
+        }
+        Text {
+            x: 38px;
+            y: 124px;
+            width: min(520px, parent.width - 320px);
+            wrap: word-wrap;
+            text: "Треки SoundCloud, похожие на ваши лайки и историю прослушивания";
+            font-size: 14px;
+            color: #ffe4d6;
+        }
+        Rectangle {
+            x: 38px;
+            y: 180px;
+            width: 214px;
+            height: 46px;
+            border-radius: 23px;
+            background: wave-ta.has-hover ? #ffffff : #fff3ec;
+            Text {
+                text: "▶  Включить волну";
+                font-size: 14px;
+                font-weight: 800;
+                color: #1a0b06;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            wave-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.sc-wave(); }
+            }
+        }
+        Text {
+            x: 268px;
+            y: 194px;
+            text: "подборка похожих треков";
+            font-size: 11.5px;
+            color: #ffd9c7;
+        }
     }
 
     HorizontalLayout {
         x: body.pad;
-        y: 100px;
+        y: 378px;
         height: 32px;
         spacing: 8px;
         GenreChip { text: "Lo-Fi"; hot: true; clicked => { App.sc-genre("Lo-Fi"); } }
@@ -883,7 +894,7 @@ export component ScHomePage inherits Rectangle {
 
     Text {
         x: body.pad;
-        y: 166px;
+        y: 434px;
         text: "Жанры и настроения";
         font-size: 25px;
         font-weight: 800;
@@ -892,7 +903,7 @@ export component ScHomePage inherits Rectangle {
 
     GenreTile {
         x: body.pad;
-        y: 214px;
+        y: 482px;
         width: body.tile-w;
         height: 128px;
         title: "Lo-Fi";
@@ -902,7 +913,7 @@ export component ScHomePage inherits Rectangle {
     }
     GenreTile {
         x: body.pad + body.tile-w + 14px;
-        y: 214px;
+        y: 482px;
         width: body.tile-w;
         height: 128px;
         title: "Phonk";
@@ -912,7 +923,7 @@ export component ScHomePage inherits Rectangle {
     }
     GenreTile {
         x: body.pad + 2 * (body.tile-w + 14px);
-        y: 214px;
+        y: 482px;
         width: body.tile-w;
         height: 128px;
         title: "House";
@@ -922,7 +933,7 @@ export component ScHomePage inherits Rectangle {
     }
     GenreTile {
         x: body.pad + 3 * (body.tile-w + 14px);
-        y: 214px;
+        y: 482px;
         width: body.tile-w;
         height: 128px;
         title: "Chill";
@@ -932,7 +943,7 @@ export component ScHomePage inherits Rectangle {
     }
     GenreTile {
         x: body.pad;
-        y: 356px;
+        y: 624px;
         width: body.tile-w;
         height: 128px;
         title: "Hip-Hop";
@@ -942,7 +953,7 @@ export component ScHomePage inherits Rectangle {
     }
     GenreTile {
         x: body.pad + body.tile-w + 14px;
-        y: 356px;
+        y: 624px;
         width: body.tile-w;
         height: 128px;
         title: "Electronic";
@@ -952,7 +963,7 @@ export component ScHomePage inherits Rectangle {
     }
     GenreTile {
         x: body.pad + 2 * (body.tile-w + 14px);
-        y: 356px;
+        y: 624px;
         width: body.tile-w;
         height: 128px;
         title: "Ambient";
@@ -962,7 +973,7 @@ export component ScHomePage inherits Rectangle {
     }
     GenreTile {
         x: body.pad + 3 * (body.tile-w + 14px);
-        y: 356px;
+        y: 624px;
         width: body.tile-w;
         height: 128px;
         title: "Jazz";
@@ -973,7 +984,7 @@ export component ScHomePage inherits Rectangle {
 
     Text {
         x: body.pad;
-        y: 504px;
+        y: 772px;
         text: "Клик по жанру открывает выдачу SoundCloud · всё без VPN";
         font-size: 11.5px;
         color: #8d8d95;
@@ -1515,15 +1526,96 @@ export component ScHistoryPage inherits Rectangle {
     }
 }
 
+export component ScPlaylistsPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: 150px + ceil(min(App.sc-playlists.length, 24) / 4) * ((root.width - 64px - 42px) / 4 + 46px) + 40px;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+
+    Rectangle {
+        x: 32px;
+        y: 28px;
+        width: 88px;
+        height: 88px;
+        border-radius: 20px;
+        clip: true;
+        background: @linear-gradient(135deg, #ff8a00 0%, #ff5500 55%, #c026d3 100%);
+        ListGlyph { x: 23px; y: 23px; gsize: 42px; ink: #ffffff; }
+    }
+    Text {
+        x: 142px;
+        y: 38px;
+        text: "КОЛЛЕКЦИЯ";
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: #ffb188;
+    }
+    Text {
+        x: 142px;
+        y: 58px;
+        text: "Плейлисты";
+        font-size: 27px;
+        font-weight: 800;
+        color: #f4f4f5;
+    }
+    Text {
+        x: 142px;
+        y: 96px;
+        width: parent.width - 180px;
+        text: "Ваши плейлисты SoundCloud — включая приватные";
+        font-size: 12.5px;
+        color: #8d8d95;
+    }
+
+    if App.sc-loading: StatusText {
+        x: 32px;
+        y: 160px;
+        width: parent.width - 64px;
+        text: "Загружаем плейлисты…";
+    }
+    if !App.sc-loading && App.sc-error != "": StatusText {
+        x: 32px;
+        y: 160px;
+        width: parent.width - 64px;
+        text: App.sc-error;
+        error: true;
+    }
+    if !App.sc-loading && App.sc-error == "" && App.sc-empty != "" && App.sc-playlists.length == 0: StatusText {
+        x: 32px;
+        y: 160px;
+        width: parent.width - 64px;
+        text: App.sc-empty;
+    }
+    if !App.sc-loading && App.sc-error == "" && App.sc-playlists.length > 0: Rectangle {
+        x: 32px;
+        y: 150px;
+        width: parent.width - 64px;
+        ScPlaylistGrid {
+            width: parent.width;
+            items: App.sc-playlists;
+            limit: 24;
+            open(id) => { App.sc-open-playlist(id); }
+        }
+    }
+        }
+    }
+}
+
 export component ScLoginPage inherits Rectangle {
     background: #0b0b0d;
     property <length> cw: min(620px, self.width - 60px);
 
     Rectangle {
         x: (parent.width - 620px) / 2;
-        y: 84px;
+        y: 46px;
         width: root.cw;
-        height: 470px;
+        height: 580px;
         border-radius: 24px;
         background: #16161a;
         border-width: 1px;
@@ -1553,7 +1645,7 @@ export component ScLoginPage inherits Rectangle {
             width: parent.width - 80px;
             horizontal-alignment: center;
             wrap: word-wrap;
-            text: "Откроется страница SoundCloud в браузере. Введите логин и пароль там — после входа приложение само заберёт сессию. Пароль вводится только на сайте SoundCloud и нам не передаётся.";
+            text: "Откроется страница SoundCloud в браузере. Введите логин и пароль там. После входа браузер перейдёт на адрес soundcloud.com/signin/callback?code=… — скопируйте его из адресной строки (Ctrl+L, Ctrl+C), приложение само подхватит ссылку из буфера обмена.";
             font-size: 12.5px;
             color: #b9b9c2;
         }
@@ -1570,7 +1662,7 @@ export component ScLoginPage inherits Rectangle {
                 y: 0;
                 height: parent.height;
                 vertical-alignment: center;
-                text: App.sc-login-busy ? "Ждём подтверждения в браузере…" : "Войти в SoundCloud";
+                text: App.sc-login-busy ? "Ждём ссылку из браузера в буфере…" : "Войти в SoundCloud";
                 font-size: 14px;
                 font-weight: 700;
                 color: #ffffff;
@@ -1582,9 +1674,58 @@ export component ScLoginPage inherits Rectangle {
             }
         }
 
+        // Ручной вход: вставить скопированную из браузера ссылку callback.
+        Text {
+            x: 30px;
+            y: 266px;
+            text: "Или вставьте ссылку из браузера вручную:";
+            font-size: 11px;
+            color: #8d8d95;
+        }
+        Rectangle {
+            x: 30px;
+            y: 286px;
+            width: parent.width - 60px;
+            height: 42px;
+            border-radius: 12px;
+            background: #111114;
+            border-width: 1px;
+            border-color: url-field.has-focus ? #ff5500aa : #ffffff1f;
+            if App.sc-login-url == "": Text {
+                x: 12px;
+                y: 0;
+                width: parent.width - 24px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: "https://soundcloud.com/signin/callback?code=…";
+                font-size: 11.5px;
+                color: #6a6a72;
+                overflow: elide;
+            }
+            url-field := Field {
+                x: 12px;
+                y: 0;
+                width: parent.width - 24px;
+                height: parent.height;
+                vertical-alignment: center;
+                text <=> App.sc-login-url;
+                font-size: 12px;
+                color: #f4f4f5;
+                accepted => { App.sc-login-link(url-field.text); }
+            }
+        }
+        PillButton {
+            x: 30px;
+            y: 336px;
+            text: "Войти по ссылке";
+            primary: true;
+            enabled: App.sc-login-url != "" && !App.sc-login-busy;
+            clicked => { App.sc-login-link(App.sc-login-url); }
+        }
+
         if App.sc-login-error != "": Text {
             x: 30px;
-            y: 260px;
+            y: 384px;
             width: parent.width - 60px;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -1597,7 +1738,7 @@ export component ScLoginPage inherits Rectangle {
         // Шаги 1-2-3.
         HorizontalLayout {
             x: 24px;
-            y: 296px;
+            y: 426px;
             width: parent.width - 48px;
             height: 78px;
             spacing: 10px;
@@ -1626,23 +1767,23 @@ export component ScLoginPage inherits Rectangle {
                 border-width: 1px;
                 border-color: #ffffff14;
                 Text { x: 12px; y: 10px; text: "ШАГ 3"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #ff5500; }
-                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: "Вернитесь в приложение — сессия подхватится сама"; font-size: 11px; color: #c9c9d1; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: "Скопируйте адрес страницы callback (Ctrl+L, Ctrl+C) — приложение само заберёт код из буфера"; font-size: 11px; color: #c9c9d1; }
             }
         }
 
         Text {
             x: 20px;
-            y: 396px;
+            y: 510px;
             width: parent.width - 40px;
             horizontal-alignment: center;
             wrap: word-wrap;
-            text: "Продолжить без входа — поиск и прослушивание доступны, лайки и история останутся на этом устройстве";
+            text: "Без входа поиск и прослушивание доступны, лайки и история останутся на этом устройстве";
             font-size: 11px;
             color: #8d8d95;
         }
         Rectangle {
             x: (parent.width - 160px) / 2;
-            y: 430px;
+            y: 540px;
             width: 160px;
             height: 28px;
             border-radius: 14px;
