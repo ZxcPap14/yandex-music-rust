@@ -281,12 +281,7 @@ export component ScNavbar inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
 
-        ScNavLink {
-            text: "Настройки";
-            kind: "gear";
-            selected: App.page == Page.sc-settings;
-            clicked => { App.sc-open-settings(); }
-        }
+        // Настройки — в меню аккаунта (по клику на профиль).
 
         // Запас под переключатель сервисов (он абсолютный: y = height - 104).
         Rectangle { height: 46px; }
@@ -475,6 +470,38 @@ component ScSearchBox inherits Rectangle {
         color: #f4f4f5;
         edited => { App.sc-search-edited(field.text); }
         accepted => { App.sc-search-submitted(field.text); }
+    }
+}
+
+// Поиск по уже загруженному списку (плейлист, «Мне нравится»).
+component ScListSearch inherits Rectangle {
+    in property <string> ph: "Поиск по трекам и исполнителям";
+    height: 34px;
+    border-radius: 17px;
+    background: #16161a;
+    border-width: 1px;
+    border-color: lf.has-focus ? #ff5500aa : #ffffff1f;
+    SearchGlyph { x: 11px; y: 8px; gsize: 18px; ink: #8d8d95; }
+    if App.sc-list-query == "": Text {
+        x: 36px;
+        y: 0;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.ph;
+        font-size: 12px;
+        color: #6a6a72;
+    }
+    lf := Field {
+        x: 34px;
+        y: 0;
+        width: parent.width - 46px;
+        height: parent.height;
+        vertical-alignment: center;
+        text <=> App.sc-list-query;
+        font-size: 12px;
+        color: #f4f4f5;
+        edited => { App.sc-list-search(lf.text); }
+        accepted => { App.sc-list-search(lf.text); }
     }
 }
 
@@ -1153,7 +1180,7 @@ export component ScSearchPage inherits Rectangle {
 
 export component ScArtistPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 324px + ceil(min(App.sc-list-tracks.length, 50) / 2) * 56px + 40px;
+    property <length> body-h: 324px + ceil(min(App.sc-list-tracks.length, 1000) / 2) * 56px + 40px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1264,7 +1291,8 @@ export component ScArtistPage inherits Rectangle {
             width: parent.width;
             items: App.sc-list-tracks;
             block: 1;
-            limit: 50;            play(block, i) => { App.sc-play(block, i); }
+            limit: 1000;
+            play(block, i) => { App.sc-play(block, i); }
             like(block, i) => { App.sc-like(block, i); }
         }
     }
@@ -1274,7 +1302,7 @@ export component ScArtistPage inherits Rectangle {
 
 export component ScPlaylistPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 254px + ceil(min(App.sc-list-tracks.length, 50) / 2) * 56px + 40px;
+    property <length> body-h: 254px + ceil(min(App.sc-list-tracks.length, 1000) / 2) * 56px + 40px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1350,23 +1378,35 @@ export component ScPlaylistPage inherits Rectangle {
         text: App.sc-error;
         error: true;
     }
-    if !App.sc-loading && App.sc-error == "" && App.sc-list-tracks.length == 0: StatusText {
+    if !App.sc-loading && App.sc-error == "" && App.sc-list-tracks.length == 0 && App.sc-list-query == "": StatusText {
         x: 32px;
         y: 230px;
         width: parent.width - 64px;
         text: "В плейлисте пока нет доступных треков";
     }
-    if !App.sc-loading && App.sc-error == "" && App.sc-list-tracks.length > 0: Rectangle {
+    if !App.sc-loading && App.sc-error == "" && App.sc-list-tracks.length == 0 && App.sc-list-query != "": StatusText {
+        x: 32px;
+        y: 270px;
+        width: parent.width - 64px;
+        text: "Ничего не найдено";
+    }
+    if !App.sc-loading && App.sc-error == "" && (App.sc-list-tracks.length > 0 || App.sc-list-query != ""): Rectangle {
         x: 32px;
         y: 220px;
         width: parent.width - 64px;
         Text { x: 0; y: 0; text: "Треки"; font-size: 20px; font-weight: 800; color: #f4f4f5; }
-        ScTracks {
+        ScListSearch {
+            x: parent.width - 280px;
+            y: 2px;
+            width: 280px;
+        }
+        if App.sc-list-tracks.length > 0: ScTracks {
             y: 34px;
             width: parent.width;
             items: App.sc-list-tracks;
             block: 1;
-            limit: 50;            play(block, i) => { App.sc-play(block, i); }
+            limit: 1000;
+            play(block, i) => { App.sc-play(block, i); }
             like(block, i) => { App.sc-like(block, i); }
         }
     }
@@ -1376,7 +1416,7 @@ export component ScPlaylistPage inherits Rectangle {
 
 export component ScFavoritesPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 230px + ceil(min(App.sc-list-tracks.length, 50) / 2) * 56px + 40px;
+    property <length> body-h: 230px + ceil(min(App.sc-list-tracks.length, 1000) / 2) * 56px + 40px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1439,7 +1479,7 @@ export component ScFavoritesPage inherits Rectangle {
         clicked => { App.sc-play(1, 0); }
     }
 
-    if !App.sc-loading && App.sc-list-tracks.length == 0: Rectangle {
+    if !App.sc-loading && App.sc-list-tracks.length == 0 && App.sc-list-query == "": Rectangle {
         x: 32px;
         y: 260px;
         width: parent.width - 64px;
@@ -1479,17 +1519,29 @@ export component ScFavoritesPage inherits Rectangle {
             }
         }
     }
-    if App.sc-list-tracks.length > 0: Rectangle {
+    if !App.sc-loading && App.sc-list-tracks.length == 0 && App.sc-list-query != "": StatusText {
+        x: 32px;
+        y: 240px;
+        width: parent.width - 64px;
+        text: "Ничего не найдено";
+    }
+    if App.sc-list-tracks.length > 0 || App.sc-list-query != "": Rectangle {
         x: 32px;
         y: 196px;
         width: parent.width - 64px;
         Text { x: 0; y: 0; text: "Треки"; font-size: 20px; font-weight: 800; color: #f4f4f5; }
-        ScTracks {
+        ScListSearch {
+            x: parent.width - 280px;
+            y: 2px;
+            width: 280px;
+        }
+        if App.sc-list-tracks.length > 0: ScTracks {
             y: 34px;
             width: parent.width;
             items: App.sc-list-tracks;
             block: 1;
-            limit: 50;            play(block, i) => { App.sc-play(block, i); }
+            limit: 1000;
+            play(block, i) => { App.sc-play(block, i); }
             like(block, i) => { App.sc-like(block, i); }
         }
     }
@@ -1499,7 +1551,7 @@ export component ScFavoritesPage inherits Rectangle {
 
 export component ScHistoryPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 146px + ceil(min(App.sc-list-tracks.length, 50) / 2) * 56px + 40px;
+    property <length> body-h: 146px + ceil(min(App.sc-list-tracks.length, 1000) / 2) * 56px + 40px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1540,7 +1592,8 @@ export component ScHistoryPage inherits Rectangle {
             width: parent.width;
             items: App.sc-list-tracks;
             block: 1;
-            limit: 50;            play(block, i) => { App.sc-play(block, i); }
+            limit: 1000;
+            play(block, i) => { App.sc-play(block, i); }
             like(block, i) => { App.sc-like(block, i); }
         }
     }

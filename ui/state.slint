@@ -668,6 +668,7 @@ export global App {
     in property <bool> sc-login-busy;
     in property <string> sc-login-error;
     in-out property <string> sc-login-url;
+    in-out property <string> sc-list-query;
     in property <string> sc-cache-info;
     in property <bool> sc-has-cache;
     in property <bool> sc-economy;
@@ -681,6 +682,7 @@ export global App {
     callback sc-clear-cache();
     callback sc-set-economy(bool);
     callback sc-wave();
+    callback sc-list-search(string);
     callback sc-search-edited(string);
     callback sc-search-submitted(string);
     callback sc-genre(string);

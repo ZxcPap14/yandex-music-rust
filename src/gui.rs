@@ -127,6 +127,7 @@ struct State {
     sc_playlists: Vec<crate::sc::ScPlaylist>,
     sc_artists: Vec<crate::sc::ScUser>,
     sc_list_tracks: Vec<Track>,
+    sc_list_all: Vec<Track>,
     sc_gen: u64,
     /// Последний запрос для кнопки «Повторить»: (0 поиск, 1 исполнитель, 2 плейлист, 3 лайки, id/текст).
     sc_retry: Option<(u8, String)>,
@@ -2142,6 +2143,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             sc_playlists: Vec::new(),
             sc_artists: Vec::new(),
             sc_list_tracks: Vec::new(),
+            sc_list_all: Vec::new(),
             sc_gen: 0,
             sc_retry: None,
             sc_timer: None,

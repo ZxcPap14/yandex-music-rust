@@ -195,15 +195,43 @@ impl Ctx {
         self.sc_run_search(text);
     }
 
+    /// Кладёт полный список `all` и показывает отфильтрованную по `sc-list-query` часть.
+    fn sc_show_list(self: &Rc<Self>, all: Vec<Track>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let q = app.get_sc_list_query().trim().to_lowercase();
+        let shown: Vec<Track> = if q.is_empty() {
+            all.clone()
+        } else {
+            all.iter()
+                .filter(|t| t.title.to_lowercase().contains(&q) || t.artists.to_lowercase().contains(&q))
+                .cloned()
+                .collect()
+        };
+        {
+            let mut st = self.st.borrow_mut();
+            st.sc_list_tracks = shown.clone();
+            st.sc_list_all = all;
+        }
+        app.set_sc_list_tracks(self.track_model(&shown));
+    }
+
+    pub(super) fn sc_list_search(self: &Rc<Self>, _text: &str) {
+        let all = self.st.borrow().sc_list_all.clone();
+        self.sc_show_list(all);
+    }
+
     pub(super) fn sc_load_playlist(self: &Rc<Self>, id: String) {
         let ui = self.ui();
         let app = ui.global::<App>();
+        app.set_sc_list_query(SharedString::new());
         let gen = {
             let mut st = self.st.borrow_mut();
             st.sc_gen += 1;
             st.sc_playlist_id = Some(id.clone());
             st.sc_retry = Some((2, id.clone()));
             st.sc_list_tracks.clear();
+            st.sc_list_all.clear();
             st.sc_gen
         };
         app.set_sc_loading(true);
@@ -224,11 +252,10 @@ impl Ctx {
                 app.set_sc_loading(false);
                 match res {
                     Ok(p) => {
-                        c.st.borrow_mut().sc_list_tracks = p.tracks.clone();
                         app.set_sc_title(p.title.clone().into());
                         let dur = p.duration_ms / 60_000;
                         app.set_sc_meta(format!("{} · {} треков · {} мин", p.author, p.track_count, dur.max(1)).into());
-                        app.set_sc_list_tracks(c.track_model(&p.tracks));
+                        c.sc_show_list(p.tracks.clone());
                         c.sc_set_cover(&p.cover, 164.0);
                     }
                     Err(e) => app.set_sc_error(e.into()),
@@ -240,12 +267,14 @@ impl Ctx {
     pub(super) fn sc_load_artist(self: &Rc<Self>, id: String) {
         let ui = self.ui();
         let app = ui.global::<App>();
+        app.set_sc_list_query(SharedString::new());
         let gen = {
             let mut st = self.st.borrow_mut();
             st.sc_gen += 1;
             st.sc_artist_id = Some(id.clone());
             st.sc_retry = Some((1, id.clone()));
             st.sc_list_tracks.clear();
+            st.sc_list_all.clear();
             st.sc_gen
         };
         app.set_sc_loading(true);
@@ -284,8 +313,7 @@ impl Ctx {
                         meta.push(format!("{} треков", u.track_count.max(ts.len() as u64)));
                         app.set_sc_meta(meta.join(" · ").into());
                         c.sc_set_cover(&cover, 100.0);
-                        c.st.borrow_mut().sc_list_tracks = ts.clone();
-                        app.set_sc_list_tracks(c.track_model(&ts));
+                        c.sc_show_list(ts);
                     }
                     Err(e) => app.set_sc_error(e.into()),
                 }
@@ -300,6 +328,7 @@ impl Ctx {
             let mut st = self.st.borrow_mut();
             st.sc_gen += 1;
             st.sc_list_tracks.clear();
+            st.sc_list_all.clear();
             st.sc_retry = Some((3, String::new()));
             st.sc_gen
         };
@@ -319,8 +348,7 @@ impl Ctx {
                     Ok(tracks) => {
                         app.set_sc_meta(format!("{} треков", tracks.len()).into());
                         app.set_sc_likes_count(tracks.len() as i32);
-                        c.st.borrow_mut().sc_list_tracks = tracks.clone();
-                        app.set_sc_list_tracks(c.track_model(&tracks));
+                        c.sc_show_list(tracks);
                     }
                     Err(e) => app.set_sc_error(e.into()),
                 }
@@ -331,6 +359,7 @@ impl Ctx {
     pub(super) fn sc_load_history(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
+        app.set_sc_list_query(SharedString::new());
         {
             let mut st = self.st.borrow_mut();
             st.sc_gen += 1;
@@ -338,7 +367,7 @@ impl Ctx {
         }
         let tracks = self.st.borrow().sc_list_tracks.clone();
         app.set_sc_error(SharedString::new());
-        app.set_sc_list_tracks(self.track_model(&tracks));
+        self.sc_show_list(tracks);
     }
 
     pub(super) fn sc_load_playlists(self: &Rc<Self>) {
@@ -604,7 +633,11 @@ pub(super) fn register(app: &App) {
             c.sc_run_search(q);
         }
     }));
-    app.on_sc_open_favorites(|| with_ctx(|c| c.navigate(Page::ScFavorites, None, true)));
+    app.on_sc_open_favorites(|| with_ctx(|c| {
+        c.ui().global::<App>().set_sc_list_query(SharedString::new());
+        c.navigate(Page::ScFavorites, None, true);
+    }));
+    app.on_sc_list_search(|text| with_ctx(|c| c.sc_list_search(text.as_str())));
     app.on_sc_open_history(|| with_ctx(|c| c.navigate(Page::ScHistory, None, true)));
     app.on_sc_open_playlists(|| with_ctx(|c| c.navigate(Page::ScPlaylists, None, true)));
     app.on_sc_open_settings(|| with_ctx(|c| c.navigate(Page::ScSettings, None, true)));
