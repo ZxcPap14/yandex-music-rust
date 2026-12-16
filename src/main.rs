@@ -40,6 +40,7 @@ mod stream;
 #[cfg_attr(target_os = "macos", path = "sys/macos.rs")]
 mod sys;
 mod tags;
+mod tools;
 #[cfg(windows)]
 mod tray;
 mod update;

@@ -529,9 +529,13 @@ export global App {
     in property <bool> login-retry;
     in property <string> login-code;
     in property <string> login-error;
+    // Первый запуск / выбор сервиса вместо экрана входа по коду.
+    in property <bool> login-chooser;
     callback login-start();
     callback login-open();
     callback login-copy();
+    callback login-choose(int);
+    callback login-skip();
     callback account-action(string);
     in property <bool> unique-wave;
     in property <bool> crossfade;

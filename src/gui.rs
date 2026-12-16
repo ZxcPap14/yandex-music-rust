@@ -2037,6 +2037,7 @@ fn set_icons(ui: &AppWindow, sprite: &Sprite) {
 
 pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> {
     let saved_login = cfg.has_saved_login().then(|| cfg.clone());
+    let yandex_login_skipped = cfg.yandex_login_skipped;
     crate::api::set_lang(&cfg.lang);
     crate::i18n::set_lang(&cfg.lang);
     let dark = match cfg.theme.as_str() {
@@ -2076,6 +2077,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     app.set_nav_collapsed(cfg.navbar_collapsed);
     app.set_logged_out(true);
     app.set_restoring_login(saved_login.is_some());
+    app.set_login_chooser(false);
 
     let discord = crate::discord::Discord::spawn(
         player.clone(),
@@ -2662,8 +2664,11 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     }
     if let Some(cfg) = saved_login {
         Timer::single_shot(Duration::ZERO, move || restore_login(cfg));
+    } else if yandex_login_skipped && matches!(crate::sc::last_service(), 1 | 2) {
+        // Вход в Яндекс пропущен ранее — сразу открываем выбранный сервис без экрана входа.
+        app.set_logged_out(false);
     } else {
-        ctx.login_start();
+        ctx.show_login_chooser();
     }
     slint::run_event_loop_until_quit()?;
     if ctx.volume_save.running() || ctx.eq_save.running() {
@@ -2982,6 +2987,7 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_logged_out(true);
+        app.set_login_chooser(false);
         app.set_collection_color(Color::default());
         app.set_restoring_login(false);
         app.set_login_retry(false);
@@ -3046,6 +3052,83 @@ impl Ctx {
         });
     }
 
+    pub(crate) fn show_login_chooser(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_logged_out(true);
+        app.set_login_chooser(true);
+        app.set_restoring_login(false);
+        app.set_login_retry(false);
+        app.set_login_code(SharedString::new());
+        app.set_login_error(SharedString::new());
+    }
+
+    fn login_choose(self: &Rc<Self>, svc: i32) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        match svc {
+            0 => {
+                app.set_login_chooser(false);
+                if app.get_service() != 0 {
+                    app.set_service(0);
+                    crate::sc::set_last_service(0);
+                    app.set_sc_account_open(false);
+                    self.sc_refresh_account();
+                    self.navigate(Page::Wave, None, true);
+                }
+                self.login_start();
+            }
+            1 | 2 => {
+                app.set_login_chooser(false);
+                app.set_restoring_login(false);
+                app.set_login_retry(false);
+                app.set_login_code(SharedString::new());
+                app.set_login_error(SharedString::new());
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.yandex_login_skipped = true;
+                    st.cfg.save();
+                }
+                app.set_logged_out(false);
+                if app.get_service() == svc {
+                    self.sc_refresh_account();
+                    if svc == 2 {
+                        self.navigate(Page::ScPlaylists, None, true);
+                        self.sc_load_playlists();
+                    } else {
+                        self.navigate(Page::ScHome, None, true);
+                    }
+                } else {
+                    self.service(svc);
+                }
+                let _ = crate::config::log(format!("Вход: Яндекс пропущен — открыт сервис {svc}"));
+            }
+            _ => {}
+        }
+    }
+
+    fn login_skip(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_login_chooser(false);
+        app.set_restoring_login(false);
+        app.set_login_retry(false);
+        app.set_login_code(SharedString::new());
+        app.set_login_error(SharedString::new());
+        {
+            let mut st = self.st.borrow_mut();
+            st.cfg.yandex_login_skipped = true;
+            st.cfg.save();
+        }
+        app.set_logged_out(false);
+        if app.get_service() == 0 {
+            let last = crate::sc::last_service();
+            let target = if last == 1 || last == 2 { last } else { 1 };
+            self.service(target);
+        }
+        let _ = crate::config::log("Вход: авторизация Яндекса пропущена".to_string());
+    }
+
     fn finish_login(self: &Rc<Self>, cfg: Config, sealed: Option<bool>, account: Result<Account, AccountError>) {
         let token = cfg.token.clone();
         let saved = self.st.borrow_mut().cfg.apply_login(cfg, sealed);
@@ -3055,6 +3138,11 @@ impl Ctx {
         app.set_login_code(SharedString::new());
         match (account, token) {
             (Ok(account), Some(token)) => {
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.yandex_login_skipped = false;
+                    st.cfg.save();
+                }
                 self.st.borrow_mut().uid = account.uid.clone();
                 app.set_logged_out(false);
                 self.player.send(Cmd::Login { token, account });
@@ -3166,7 +3254,7 @@ impl Ctx {
         app.set_search_suggest_loading(false);
         app.set_fullscreen(false);
         self.navigate(Page::Wave, None, false);
-        self.login_start();
+        self.show_login_chooser();
     }
 
     fn menu_entry(&self, id: &str, text: &str, icon: Image, submenu: bool) -> MenuEntry {
@@ -5243,6 +5331,8 @@ fn register_extra(app: &App) {
     });
     app.on_menu_action(|id| with_ctx(|c| c.menu_action(&id)));
     app.on_login_start(|| with_ctx(|c| c.login_or_retry()));
+    app.on_login_choose(|svc| with_ctx(|c| c.login_choose(svc)));
+    app.on_login_skip(|| with_ctx(|c| c.login_skip()));
     app.on_list_open_artist(|i| {
         with_ctx(|c| {
             let Some(data) = c.list() else { return };

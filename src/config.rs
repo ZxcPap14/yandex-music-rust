@@ -65,6 +65,8 @@ pub struct Config {
     pub window_maximized: bool,
     /// Место мини-плеера при выходе.
     pub mini_pos: Option<[i32; 2]>,
+    /// Пользователь пропустил вход в Яндекс (выбрал SoundCloud/YouTube Music).
+    pub yandex_login_skipped: bool,
 }
 
 /// Блок запоминается по id из скелета: он постоянный («recommended_playlists»), а заголовок
@@ -115,6 +117,7 @@ impl Default for Config {
             window_size: None,
             window_maximized: false,
             mini_pos: None,
+            yandex_login_skipped: false,
         }
     }
 }

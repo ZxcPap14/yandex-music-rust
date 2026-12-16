@@ -89,17 +89,15 @@ pub fn stored_name() -> String {
 /// Основной путь — напрямую, DPI обходит zapret.
 pub const PROXY: &str = "http://127.0.0.1:12334";
 
-fn ytdlp() -> String {
-    let p = r"C:\Users\zxcPap14\AppData\Local\Programs\Python\Python312\Scripts\yt-dlp.exe";
-    if std::path::Path::new(p).exists() { p.to_string() } else { "yt-dlp".to_string() }
+fn ytdlp() -> std::path::PathBuf {
+    crate::tools::ytdlp()
 }
 
-pub fn ffmpeg() -> String {
-    let p = r"C:\ffmpeg\bin\ffmpeg.exe";
-    if std::path::Path::new(p).exists() { p.to_string() } else { "ffmpeg".to_string() }
+pub fn ffmpeg() -> std::path::PathBuf {
+    crate::tools::ffmpeg()
 }
 
-fn command(program: &str, args: &[&str]) -> Result<std::process::Output, String> {
+fn command(program: &std::path::Path, args: &[&str]) -> Result<std::process::Output, String> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stderr(Stdio::piped()).stdout(Stdio::piped());
     #[cfg(windows)]
@@ -107,16 +105,17 @@ fn command(program: &str, args: &[&str]) -> Result<std::process::Output, String>
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    cmd.output().map_err(|e| format!("YouTube: не удалось запустить {program} ({e})"))
+    cmd.output().map_err(|e| format!("YouTube: не удалось запустить {} ({e})", program.display()))
 }
 
 /// yt-dlp напрямую; если не вышло — один повтор через PROXY.
 fn run_ytdlp(args: &[&str]) -> Result<std::process::Output, String> {
+    let program = ytdlp();
     // Меньше внутренних ретраев yt-dlp: медленный первый путь не должен висеть десятки секунд.
     let base = ["--socket-timeout", "8", "--retries", "1", "--fragment-retries", "1"];
     let mut direct: Vec<&str> = base.to_vec();
     direct.extend_from_slice(args);
-    let out = command(&ytdlp(), &direct)?;
+    let out = command(&program, &direct)?;
     if out.status.success() {
         return Ok(out);
     }
@@ -127,7 +126,7 @@ fn run_ytdlp(args: &[&str]) -> Result<std::process::Output, String> {
     let mut proxied: Vec<&str> = vec!["--proxy", PROXY];
     proxied.extend_from_slice(&base);
     proxied.extend_from_slice(args);
-    let retry = command(&ytdlp(), &proxied)?;
+    let retry = command(&program, &proxied)?;
     if retry.status.success() { Ok(retry) } else { Ok(out) }
 }
 

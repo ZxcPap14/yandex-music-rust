@@ -609,12 +609,63 @@ export component AboutDialog inherits Rectangle {
     }
 }
 
+component LoginOption inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> mark;
+    in property <color> accent;
+    callback clicked();
+    height: 64px;
+    border-radius: 16px;
+    background: ta.pressed ? Theme.controls-color-secondary-default-pressed : ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+    animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
+    Rectangle {
+        x: 12px;
+        y: 12px;
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        background: root.accent;
+        Text {
+            text: root.mark;
+            font-size: 18px;
+            font-weight: 700;
+            color: #ffffff;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    VerticalLayout {
+        x: 64px;
+        y: 8px;
+        width: parent.width - 64px - 16px;
+        height: parent.height - 16px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            font-size: 15px;
+            font-weight: 600;
+            color: Theme.controls-color-primary-text-enabled-variant;
+        }
+        Text {
+            text: root.subtitle;
+            font-size: 12px;
+            color: Theme.controls-color-primary-text-enabled;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component LoginScreen inherits Rectangle {
     background: Theme.background-color-primary-enabled-basic;
     property <brush> ink: Theme.controls-color-primary-text-enabled-variant;
     property <brush> secondary: Theme.controls-color-primary-text-enabled;
-    property <bool> ready: !App.restoring-login && App.login-code != "";
-    property <bool> failed: !App.restoring-login && App.login-error != "";
+    property <bool> ready: !App.login-chooser && !App.restoring-login && App.login-code != "";
+    property <bool> failed: !App.login-chooser && !App.restoring-login && App.login-error != "";
     TouchArea { }
 
     panel := Rectangle {
@@ -650,60 +701,118 @@ export component LoginScreen inherits Rectangle {
             Rectangle { height: 24px; }
             Rectangle { height: 1px; background: Theme.controls-color-secondary-outline-enabled-stroke; }
             Rectangle { height: 24px; }
-            Text {
-                text: App.restoring-login ? T.t("Проверяем вход") : T.t("Вход по коду");
-                font-family: Theme.display-font;
-                font-size: Theme.font-size-headline-xl;
-                font-weight: 700;
-                color: root.ink;
-            }
-            Rectangle { height: 8px; }
-            Text {
-                text: App.restoring-login ? T.t("Подключаем сохранённый аккаунт…")
-                    : root.failed ? App.login-error
-                    : root.ready ? T.t("Введите этот код на ya.ru/device с компьютера или телефона.")
-                    : T.t("Получаем код у Яндекса…");
-                wrap: word-wrap;
-                font-size: Theme.font-size-label-m;
-                color: root.secondary;
-            }
-            if root.ready: Rectangle { height: 20px; }
-            if root.ready: Rectangle {
-                height: 72px;
-                border-radius: 12px;
-                background: Theme.controls-color-secondary-default-enabled;
+
+            if App.login-chooser: VerticalLayout {
+                spacing: 0;
                 Text {
-                    text: App.login-code;
-                    font-family: "Menlo"; font-weight: 700;
-                    font-size: App.login-code.character-count > 10 ? 24px : 32px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                    text: T.t("Выберите сервис");
+                    font-family: Theme.display-font;
+                    font-size: Theme.font-size-headline-xl;
+                    font-weight: 700;
                     color: root.ink;
                 }
+                Rectangle { height: 8px; }
+                Text {
+                    text: T.t("Войдите в Яндекс по коду или сразу откройте SoundCloud / YouTube Music — без входа в Яндекс.");
+                    wrap: word-wrap;
+                    font-size: Theme.font-size-label-m;
+                    color: root.secondary;
+                }
+                Rectangle { height: 20px; }
+                LoginOption {
+                    title: T.t("Яндекс Музыка");
+                    subtitle: T.t("Вход по коду Яндекс ID");
+                    mark: "Я";
+                    accent: #ffd000;
+                    clicked => { App.login-choose(0); }
+                }
+                Rectangle { height: 8px; }
+                LoginOption {
+                    title: "SoundCloud";
+                    subtitle: T.t("Открыть без входа в Яндекс");
+                    mark: "SC";
+                    accent: #ff5500;
+                    clicked => { App.login-choose(1); }
+                }
+                Rectangle { height: 8px; }
+                LoginOption {
+                    title: "YouTube Music";
+                    subtitle: T.t("Открыть без входа в Яндекс");
+                    mark: "YT";
+                    accent: #ff0000;
+                    clicked => { App.login-choose(2); }
+                }
+                Rectangle { height: 16px; }
+                Text {
+                    text: T.t("Вход в Яндекс можно пропустить — выбранный сервис откроется сразу.");
+                    wrap: word-wrap;
+                    font-size: Theme.font-size-label-s;
+                    color: root.secondary;
+                }
             }
-            if root.ready || root.failed: Rectangle { height: 20px; }
-            if root.ready || root.failed: HorizontalLayout {
-                alignment: start;
-                spacing: 8px;
-                if root.ready: PillButton {
-                    primary: true; text: T.t("Открыть ya.ru/device");
-                    clicked => { App.login-open(); }
+
+            if !App.login-chooser: VerticalLayout {
+                spacing: 0;
+                Text {
+                    text: App.restoring-login ? T.t("Проверяем вход") : T.t("Вход по коду");
+                    font-family: Theme.display-font;
+                    font-size: Theme.font-size-headline-xl;
+                    font-weight: 700;
+                    color: root.ink;
                 }
-                if root.ready: PillButton {
-                    text: T.t("Скопировать код"); clicked => { App.login-copy(); }
+                Rectangle { height: 8px; }
+                Text {
+                    text: App.restoring-login ? T.t("Подключаем сохранённый аккаунт…")
+                        : root.failed ? App.login-error
+                        : root.ready ? T.t("Введите этот код на ya.ru/device с компьютера или телефона.")
+                        : T.t("Получаем код у Яндекса…");
+                    wrap: word-wrap;
+                    font-size: Theme.font-size-label-m;
+                    color: root.secondary;
                 }
-                if root.failed: PillButton {
-                    primary: true;
-                    text: App.login-retry ? T.t("Повторить") : T.t("Получить новый код");
-                    clicked => { App.login-start(); }
+                if root.ready: Rectangle { height: 20px; }
+                if root.ready: Rectangle {
+                    height: 72px;
+                    border-radius: 12px;
+                    background: Theme.controls-color-secondary-default-enabled;
+                    Text {
+                        text: App.login-code;
+                        font-family: "Menlo"; font-weight: 700;
+                        font-size: App.login-code.character-count > 10 ? 24px : 32px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        color: root.ink;
+                    }
                 }
-            }
-            if root.ready: Rectangle { height: 16px; }
-            if root.ready: Text {
-                text: T.t("После подтверждения музыка откроется здесь.");
-                wrap: word-wrap;
-                font-size: Theme.font-size-label-s;
-                color: root.secondary;
+                if root.ready || root.failed: Rectangle { height: 20px; }
+                if root.ready || root.failed: HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    if root.ready: PillButton {
+                        primary: true; text: T.t("Открыть ya.ru/device");
+                        clicked => { App.login-open(); }
+                    }
+                    if root.ready: PillButton {
+                        text: T.t("Скопировать код"); clicked => { App.login-copy(); }
+                    }
+                    if root.failed: PillButton {
+                        primary: true;
+                        text: App.login-retry ? T.t("Повторить") : T.t("Получить новый код");
+                        clicked => { App.login-start(); }
+                    }
+                }
+                if root.ready: Rectangle { height: 16px; }
+                if root.ready: Text {
+                    text: T.t("После подтверждения музыка откроется здесь.");
+                    wrap: word-wrap;
+                    font-size: Theme.font-size-label-s;
+                    color: root.secondary;
+                }
+                if !App.restoring-login: Rectangle { height: 20px; }
+                if !App.restoring-login: PillButton {
+                    text: T.t("Пропустить вход в Яндекс");
+                    clicked => { App.login-skip(); }
+                }
             }
         }
     }

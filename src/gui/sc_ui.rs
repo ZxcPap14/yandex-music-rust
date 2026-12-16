@@ -86,6 +86,11 @@ impl Ctx {
         if app.get_service() == svc {
             return;
         }
+        // В Яндекс нельзя войти без авторизации: если она пропущена, снова показываем выбор сервиса.
+        if svc == 0 && self.st.borrow().uid.is_empty() {
+            self.show_login_chooser();
+            return;
+        }
         app.set_service(svc);
         crate::sc::set_last_service(svc);
         app.set_sc_account_open(false);
