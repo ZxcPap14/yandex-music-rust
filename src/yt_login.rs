@@ -159,10 +159,52 @@ fn exe_for(browser: &str) -> Option<(String, String, String)> {
     browsers().into_iter().find(|(n, _, _)| n == browser)
 }
 
+/// Opera в реестре указывает на `launcher.exe`: он запускает браузер и сразу выходит,
+/// а аргументы CDP через него могут не дойти. Берём настоящий `opera.exe` (самая свежая версия).
+fn launch_exe(exe: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(exe);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if stem != "launcher" {
+        return path.to_path_buf();
+    }
+    let Some(dir) = path.parent() else { return path.to_path_buf() };
+    let mut best: Option<(Vec<u64>, std::path::PathBuf)> = None;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let d = e.path();
+            let Some(dname) = d.file_name().and_then(|s| s.to_str()) else { continue };
+            if !d.is_dir() || !dname.starts_with(|c: char| c.is_ascii_digit()) {
+                continue;
+            }
+            let cand = d.join("opera.exe");
+            if !cand.is_file() {
+                continue;
+            }
+            let ver: Vec<u64> = dname
+                .split(|c: char| !c.is_ascii_digit())
+                .filter(|s| !s.is_empty())
+                .filter_map(|s| s.parse().ok())
+                .collect();
+            if !ver.is_empty() && best.as_ref().map_or(true, |(v, _)| &ver > v) {
+                best = Some((ver, cand));
+            }
+        }
+    }
+    if let Some((_, p)) = best {
+        return p;
+    }
+    let root = dir.join("opera.exe");
+    if root.is_file() {
+        return root;
+    }
+    path.to_path_buf()
+}
+
 fn http_targets() -> Result<Value, String> {
     let cli = reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(1500))
         .pool_max_idle_per_host(0)
+        .no_proxy()
         .build()
         .map_err(|e| e.to_string())?;
     let r = cli.get(format!("http://127.0.0.1:{PORT}/json")).send().map_err(|e| e.to_string())?;
@@ -304,10 +346,14 @@ impl Ws {
     }
 }
 
-fn ws_cookies(ws_url: &str) -> Result<Vec<Value>, String> {
+fn ws_connect_url(ws_url: &str) -> Result<Ws, String> {
     let rest = ws_url.strip_prefix("ws://").ok_or("CDP: неожиданный адрес")?;
     let (host, path) = rest.split_once('/').ok_or("CDP: неожиданный адрес")?;
-    let mut ws = Ws::connect(host, &format!("/{path}"))?;
+    Ws::connect(host, &format!("/{path}"))
+}
+
+fn ws_cookies(ws_url: &str) -> Result<Vec<Value>, String> {
+    let mut ws = ws_connect_url(ws_url)?;
     ws.send_frame(0x1, br#"{"id":1,"method":"Network.getAllCookies"}"#)?;
     for _ in 0..20 {
         let text = ws.read_message()?;
@@ -363,16 +409,31 @@ fn build_auth(cookies: &[Value]) -> Option<YtAuth> {
 
 fn wait_login(child: &mut Child) -> Res<String> {
     let started = Instant::now();
+    let mut ever_port = false;
+    let mut last_note = String::new();
+    let mut note = |s: String| {
+        if s != last_note {
+            let _ = crate::config::log(format!("YouTube Music: {s}"));
+            last_note = s;
+        }
+    };
     loop {
         if started.elapsed() > Duration::from_secs(300) {
             return Err("время ожидания входа истекло".into());
         }
         std::thread::sleep(Duration::from_millis(1200));
         let targets = match http_targets() {
-            Ok(v) => v,
-            Err(_) => {
-                if matches!(child.try_wait(), Ok(Some(_))) && started.elapsed() > Duration::from_secs(6) {
-                    return Err("окно Chrome закрыто до входа".into());
+            Ok(v) => {
+                ever_port = true;
+                v
+            }
+            Err(e) => {
+                note(format!("CDP недоступен: {e}"));
+                // launcher (Opera) выходит сразу после запуска браузера — даём ему время поднять порт
+                if (ever_port || started.elapsed() > Duration::from_secs(30))
+                    && matches!(child.try_wait(), Ok(Some(_)))
+                {
+                    return Err("окно браузера закрыто до входа".into());
                 }
                 continue;
             }
@@ -381,24 +442,39 @@ fn wait_login(child: &mut Child) -> Res<String> {
             .as_array()
             .and_then(|arr| arr.iter().filter(|t| t["type"] == "page").find_map(|t| t["webSocketDebuggerUrl"].as_str()))
         else {
+            note("CDP: нет вкладки для чтения кук".into());
             continue;
         };
-        let Ok(cookies) = ws_cookies(ws_url) else { continue };
-        let Some(auth) = build_auth(&cookies) else { continue };
-        let Ok(name) = crate::yt::verify_auth(&auth) else { continue };
-        let mut auth = auth;
-        auth.name = name.clone();
-        crate::sc::set_yt_auth(Some(auth));
-        let _ = crate::config::log(format!("YouTube Music: вход выполнен ({name})"));
-        return Ok(name);
+        let cookies = match ws_cookies(ws_url) {
+            Ok(c) => c,
+            Err(e) => {
+                note(format!("куки через CDP: {e}"));
+                continue;
+            }
+        };
+        let Some(auth) = build_auth(&cookies) else {
+            note(format!("вход не найден (кук: {})", cookies.len()));
+            continue;
+        };
+        match crate::yt::verify_auth(&auth) {
+            Ok(name) => {
+                let mut auth = auth;
+                auth.name = name.clone();
+                crate::sc::set_yt_auth(Some(auth));
+                let _ = crate::config::log(format!("YouTube Music: вход выполнен ({name})"));
+                return Ok(name);
+            }
+            Err(e) => note(format!("проверка входа: {e}")),
+        }
     }
 }
 
 pub fn login(browser: &str) -> Res<String> {
     let (name, exe, slug) = exe_for(browser).ok_or("браузер не найден")?;
+    let exe = launch_exe(&exe);
     let profile = crate::config::dir().join(format!("yt_{slug}"));
     let _ = std::fs::create_dir_all(&profile);
-    let _ = crate::config::log(format!("YouTube Music: открываю {name} для входа"));
+    let _ = crate::config::log(format!("YouTube Music: открываю {name} ({}) для входа", exe.display()));
     let mut cmd = Command::new(&exe);
     cmd.args([
         format!("--remote-debugging-port={PORT}"),
@@ -413,7 +489,53 @@ pub fn login(browser: &str) -> Res<String> {
     .stderr(Stdio::null());
     let mut child = cmd.spawn().map_err(|e| format!("{name} не запустился ({e})"))?;
     let res = wait_login(&mut child);
+    if res.is_err() {
+        let _ = crate::config::log(format!("YouTube Music: вход не выполнен: {}", res.as_ref().unwrap_err()));
+    }
+    close_browser_via_cdp();
     kill_tree(child.id());
     let _ = child.wait();
     res
+}
+
+/// Закрыть окно браузера нашего профиля, даже если запускался launcher и его pid уже мёртв.
+fn close_browser_via_cdp() {
+    let Ok(cli) = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(1500))
+        .no_proxy()
+        .build()
+    else {
+        return;
+    };
+    let Ok(r) = cli.get(format!("http://127.0.0.1:{PORT}/json/version")).send() else { return };
+    let Ok(v) = r.json::<Value>() else { return };
+    let Some(url) = v["webSocketDebuggerUrl"].as_str() else { return };
+    if let Ok(mut ws) = ws_connect_url(url) {
+        let _ = ws.send_frame(0x1, br#"{"id":1,"method":"Browser.close"}"#);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_resolves_newest_opera() {
+        let dir = std::env::temp_dir().join(format!("mr-launch-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for v in ["75.0.3969.279", "110.0.5130.64", "not-version"] {
+            std::fs::create_dir_all(dir.join(v)).unwrap();
+        }
+        std::fs::write(dir.join("launcher.exe"), b"").unwrap();
+        std::fs::write(dir.join("opera.exe"), b"").unwrap();
+        std::fs::write(dir.join("75.0.3969.279").join("opera.exe"), b"").unwrap();
+        std::fs::write(dir.join("110.0.5130.64").join("opera.exe"), b"").unwrap();
+        let got = launch_exe(dir.join("launcher.exe").to_str().unwrap());
+        assert_eq!(got, dir.join("110.0.5130.64").join("opera.exe"));
+        let chrome = dir.join("chrome.exe");
+        std::fs::write(&chrome, b"").unwrap();
+        assert_eq!(launch_exe(chrome.to_str().unwrap()), chrome);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
