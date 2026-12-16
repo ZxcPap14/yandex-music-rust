@@ -763,6 +763,16 @@ impl Engine {
         self.audio.as_ref().map(|(_, _, s)| s)
     }
 
+    /// Новый пустой Sink на том же устройстве; старый просто отпускаем.
+    /// `Sink::clear()` ждёт аудио-колбэк бесконечно (если устройство сменилось или колбэк
+    /// завис на чтении из сети) и вешал весь движок — поэтому только drop.
+    fn fresh_sink(&mut self) {
+        let Some((_, handle, sink)) = &mut self.audio else { return };
+        if let Ok(new_sink) = Sink::try_new(handle) {
+            *sink = new_sink;
+        }
+    }
+
     fn ensure_audio(&mut self) -> bool {
         if self.audio.is_none() {
             match open_output() {
@@ -826,26 +836,40 @@ impl Engine {
     }
 
     /// Открыть выход заново и продолжить текущий трек из скачанного буфера с места `pos`.
+    /// Декодер ищет позицию в фоне (чтение из сети не блокирует движок).
     fn restore_at(&mut self, pos: f32) -> bool {
-        let Some(buf) = self.current_buf.clone() else { return false };
-        if !self.ensure_audio() {
+        if self.current_buf.is_none() || !self.ensure_audio() {
             return false;
         }
-        let Ok(src) = Decoder::new(buf.reader()) else { return false };
+        self.resume_from_buf(pos)
+    }
+
+    /// Перечитать текущий трек из `current_buf` с позиции `pos` в фоновом потоке.
+    fn resume_from_buf(&mut self, pos: f32) -> bool {
+        let Some(buf) = self.current_buf.clone() else { return false };
+        self.gen += 1;
         self.song_cue = 0.0; self.song_tempo = None;
-        let src = Eq::new(src, self.eq.clone(), self.fade.clone());
-        let (vol, paused) = (self.volume * self.volume, self.paused);
-        let Some(sink) = self.sink() else { return false };
-        sink.pause();
-        sink.set_volume(vol);
-        sink.append(src);
-        if let Err(e) = sink.try_seek(Duration::from_secs_f32(pos)) {
-            log(format!("seek: {e:?}"));
-        }
-        if !paused {
-            sink.play();
-        }
-        self.held_pos = None;
+        self.loaded = false;
+        self.sh().loading = true;
+        if let Some(sink) = self.sink() { sink.pause(); }
+        let gen = self.gen;
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let mut cue = 0.0;
+            let res = (|| -> Result<Audio, String> {
+                let mut decoder = Decoder::new(buf.reader()).map_err(|e| e.to_string())?;
+                if pos > 0.0 {
+                    let end = decoder.total_duration().map_or(pos, |d| (d.as_secs_f32() - 0.05).max(0.0));
+                    cue = pos.min(end);
+                    if decoder.try_seek(Duration::from_secs_f32(cue)).is_err() {
+                        cue = 0.0;
+                        decoder = Decoder::new(buf.reader()).map_err(|e| e.to_string())?;
+                    }
+                }
+                Ok((buf, decoder))
+            })();
+            let _ = tx.send(Msg::Audio { gen, res, cue });
+        });
         true
     }
 
@@ -1067,10 +1091,8 @@ impl Engine {
     fn stop_audio(&mut self) {
         self.retry_current = false;
         self.song_cue = 0.0; self.song_tempo = None;
-        self.cancel_overlap();
-        if let Some(s) = self.sink() {
-            s.clear();
-        }
+        self.drop_overlap();
+        self.fresh_sink();
         self.loaded = false;
         self.held_pos = None;
     }
@@ -1218,6 +1240,7 @@ impl Engine {
         let Ok(src) = Decoder::new(buf.reader()) else { return false };
         let src = Eq::new(src, self.eq.clone(), self.fade.clone());
         self.song_cue = 0.0; self.song_tempo = None;
+        self.fresh_sink();
         if let Some(sink) = self.sink() {
             sink.append(src);
             sink.play();
@@ -1379,14 +1402,11 @@ impl Engine {
                     l.seek = true;
                 }
                 if self.loaded {
-                    if let Some(s) = self.sink() {
-                        let r = s.try_seek(Duration::from_secs_f32(sec.max(0.0)));
-                        log(format!("seek: sec={sec:.2} res={r:?} pos={:.2}", s.get_pos().as_secs_f32()));
-                        if let Err(e) = r {
-                            log(format!("seek: {e:?}"));
-                        } else { self.song_cue = 0.0; self.song_tempo = None; }
-                    } else if self.held_pos.is_some() {
-                        self.held_pos = Some(sec.max(0.0));
+                    // try_seek на потоке движка мог ждать аудио-колбэк/сеть — перечитываем в фоне.
+                    let sec = sec.max(0.0);
+                    log(format!("seek: sec={sec:.2}"));
+                    if !self.resume_from_buf(sec) && self.held_pos.is_some() {
+                        self.held_pos = Some(sec);
                     }
                 }
             }
@@ -2029,9 +2049,7 @@ impl Engine {
 
     fn prev(&mut self) {
         if self.loaded && self.pos() > 4.0 {
-            if let Some(s) = self.sink() {
-                if s.try_seek(Duration::ZERO).is_ok() { self.song_cue = 0.0; self.song_tempo = None; }
-            }
+            self.resume_from_buf(0.0);
             return;
         }
         if !crate::api::allow_explicit() {
@@ -2047,9 +2065,7 @@ impl Engine {
             self.current = Some(p);
             self.start_current();
         } else if self.loaded {
-            if let Some(s) = self.sink() {
-                if s.try_seek(Duration::ZERO).is_ok() { self.song_cue = 0.0; self.song_tempo = None; }
-            }
+            self.resume_from_buf(0.0);
         }
     }
 
@@ -2153,6 +2169,19 @@ impl Engine {
         });
     }
 
+    /// Убрать наложение кроссфейда, не трогая основной поток (для stop_audio/clear_queue).
+    fn drop_overlap(&mut self) {
+        self.fade.reset();
+        self.shared.lock().unwrap().mix_transition.clear();
+        let Some(overlap) = self.overlap.take() else { return };
+        drop(overlap.sink);
+        if self.queue.front().is_some_and(|t| t.id == overlap.track_id) {
+            if let Ok(decoder) = Decoder::new(overlap.buffer.reader()) {
+                self.prefetch = Some((overlap.track_id, (overlap.buffer, decoder)));
+            }
+        }
+    }
+
     fn cancel_overlap(&mut self) {
         self.fade.reset();
         self.shared.lock().unwrap().mix_transition.clear();
@@ -2160,7 +2189,7 @@ impl Engine {
         let Some(overlap) = self.overlap.take() else { return };
         drop(overlap.sink);
         if overlap.outgoing.is_some() {
-            if let Some(sink) = self.sink() { sink.clear(); }
+            self.fresh_sink();
             if !self.restore_at(position) {
                 self.audio = None;
                 self.held_pos = Some(position);
@@ -2294,8 +2323,8 @@ impl Engine {
         let src = Eq::new(src, self.eq.clone(), self.fade.clone());
         let vol = self.volume * self.volume;
         let paused = self.paused;
+        self.fresh_sink();
         if let Some(sink) = self.sink() {
-            sink.clear();
             sink.set_volume(vol);
             sink.append(src);
             if paused {

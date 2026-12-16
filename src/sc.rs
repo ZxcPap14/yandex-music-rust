@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -1276,10 +1276,12 @@ pub fn track_audio(id: &str) -> Res<Vec<u8>> {
     Ok(data)
 }
 
-/// Потоковый SoundCloud-трек (HLS fMP4): init-сегмент и чанки по 16 КБ качаются
-/// параллельно и строго по порядку дописываются в буфер, чтобы декодер заиграл
-/// сразу после первых чанков, а не после всего файла.
+/// Потоковый SoundCloud-трек (HLS fMP4): буфер отдаём сразу после разбора манифеста,
+/// а init-сегмент и data-сегменты фоновый поток качает по очереди (первый чанк 16 КБ
+/// с ретраями, остальные — параллельно) и дописывает в буфер по порядку.
+/// Так первый звук идёт через ~1 с, а не после заголовков всех 40+ сегментов.
 pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
+    let started = std::time::Instant::now();
     let id = bare_id(id);
     if let Some(data) = cached_audio(id) {
         return Ok(crate::stream::Buf::complete_bytes(data));
@@ -1322,100 +1324,65 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
         urls.push(init);
     }
     urls.extend(segments);
-    let heads = parallel_map(&urls, |u| fetch_part(u, 0, CHUNK - 1))?;
-    let mut parts: Vec<(usize, u64, u64)> = Vec::new();
-    let mut slots: Vec<Mutex<Option<Vec<u8>>>> = Vec::new();
-    let mut total = 0u64;
-    for (i, (data, tot)) in heads.iter().enumerate() {
-        let tot = tot.unwrap_or(data.len() as u64).max(data.len() as u64);
-        total += tot;
-        let mut from = 0u64;
-        loop {
-            let to = (from + CHUNK - 1).min(tot.saturating_sub(1));
-            parts.push((i, from, to));
-            slots.push(Mutex::new(if from == 0 { Some(data.clone()) } else { None }));
-            if to + 1 >= tot {
+    let buf = crate::stream::Buf::streaming(None).map_err(|e| format!("SoundCloud: {e}"))?;
+    let write_buf = buf.clone();
+    let id = id.to_string();
+    std::thread::spawn(move || {
+        let mut all: Vec<u8> = Vec::new();
+        let mut err: Option<String> = None;
+        let mut logged = false;
+        for u in &urls {
+            let data = match fetch_segment(u, LIMIT as u64) {
+                Ok(d) => d,
+                Err(e) => {
+                    err = Some(e);
+                    break;
+                }
+            };
+            if all.len() + data.len() > LIMIT {
+                err = Some("SoundCloud: трек слишком длинный для буфера".into());
                 break;
             }
-            from += CHUNK;
+            all.extend_from_slice(&data);
+            if let Err(e) = write_buf.push(&data) {
+                err = Some(format!("SoundCloud: {e}"));
+                break;
+            }
+            if !logged {
+                logged = true;
+                let _ = crate::config::log(format!("SoundCloud: поток {id} старт через {} мс", started.elapsed().as_millis()));
+            }
         }
-    }
-    if total as usize > LIMIT {
+        match err {
+            Some(e) => write_buf.fail(e),
+            None => {
+                write_buf.finish();
+                save_disk(&id, &all);
+                remember_audio(&id, all);
+            }
+        }
+    });
+    Ok(buf)
+}
+
+/// Один HLS-сегмент целиком: первый чанк (размер узнаём из Content-Range),
+/// затем остальные чанки параллельно.
+fn fetch_segment(url: &str, limit: u64) -> Res<Vec<u8>> {
+    let (head, total) = retry(|| fetch_part(url, 0, CHUNK - 1))?;
+    let total = total.unwrap_or(head.len() as u64).max(head.len() as u64);
+    if total > limit {
         return Err("SoundCloud: трек слишком длинный для буфера".into());
     }
-    let buf = crate::stream::Buf::streaming(Some(total)).map_err(|e| format!("SoundCloud: {e}"))?;
-    let jobs: Arc<Vec<usize>> = Arc::new(parts.iter().enumerate().filter(|(_, p)| p.1 != 0).map(|(j, _)| j).collect());
-    let urls = Arc::new(urls);
-    let parts = Arc::new(parts);
-    let slots = Arc::new(slots);
-    let failed = Arc::new(AtomicBool::new(false));
-    let next = Arc::new(AtomicUsize::new(0));
-    // Писатель: строго по порядку отдаёт готовые части в буфер (и в кэш в конце).
-    {
-        let (buf, slots, failed) = (buf.clone(), slots.clone(), failed.clone());
-        let id = id.to_string();
-        std::thread::spawn(move || {
-            let mut all = Vec::new();
-            let mut err: Option<String> = None;
-            for slot in slots.iter() {
-                let data = loop {
-                    if let Some(d) = slot.lock().unwrap().take() {
-                        break Some(d);
-                    }
-                    if failed.load(Ordering::Relaxed) {
-                        break None;
-                    }
-                    std::thread::sleep(Duration::from_millis(2));
-                };
-                let Some(data) = data else {
-                    err = Some("SoundCloud: часть потока не загрузилась".into());
-                    break;
-                };
-                if all.len() + data.len() <= total as usize {
-                    all.extend_from_slice(&data);
-                }
-                if let Err(e) = buf.push(&data) {
-                    err = Some(format!("SoundCloud: {e}"));
-                    break;
-                }
-            }
-            match err {
-                Some(e) => buf.fail(e),
-                None => {
-                    buf.finish();
-                    if all.len() as u64 == total {
-                        save_disk(&id, &all);
-                        remember_audio(&id, all);
-                    }
-                }
-            }
-        });
+    let ranges: Vec<(u64, u64)> = (CHUNK..total).step_by(CHUNK as usize).map(|from| (from, (from + CHUNK - 1).min(total - 1))).collect();
+    if ranges.is_empty() {
+        return Ok(head);
     }
-    // Загрузчики: параллельно тянут все чанки, кроме уже скачанных первых по 16 КБ.
-    for _ in 0..PARALLEL.min(jobs.len()).max(1) {
-        let (buf, urls, parts, slots, failed, next, jobs) = (buf.clone(), urls.clone(), parts.clone(), slots.clone(), failed.clone(), next.clone(), jobs.clone());
-        std::thread::spawn(move || loop {
-            if failed.load(Ordering::Relaxed) {
-                return;
-            }
-            let k = next.fetch_add(1, Ordering::Relaxed);
-            if k >= jobs.len() {
-                return;
-            }
-            let j = jobs[k];
-            let (ui, from, to) = parts[j];
-            match retry(|| fetch_part(&urls[ui], from, to)) {
-                Ok((data, _)) => *slots[j].lock().unwrap() = Some(data),
-                Err(e) => {
-                    if !failed.swap(true, Ordering::Relaxed) {
-                        buf.fail(e);
-                    }
-                    return;
-                }
-            }
-        });
+    let parts = parallel_map(&ranges, |&(from, to)| fetch_part(url, from, to))?;
+    let mut out = head;
+    for (data, _) in parts {
+        out.extend_from_slice(&data);
     }
-    Ok(buf)
+    Ok(out)
 }
 
 /// Обычный (не зашифрованный) транскодинг: HLS mp4 → любой HLS → progressive.

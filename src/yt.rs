@@ -130,6 +130,18 @@ fn client() -> Res<reqwest::blocking::Client> {
         .map_err(|e| format!("YouTube: клиент — {e}"))
 }
 
+/// Прямой клиент медиапотока: короткие таймауты и без системного прокси, чтобы при
+/// блокировке googlevideo сразу падать и уходить на запасной путь через прокси.
+fn direct_stream_client() -> Res<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(4))
+        .no_proxy()
+        .pool_max_idle_per_host(0)
+        .build()
+        .map_err(|e| format!("YouTube: клиент — {e}"))
+}
+
 fn bare_id(id: &str) -> &str {
     id.strip_prefix("yt:").unwrap_or(id)
 }
@@ -305,23 +317,31 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
     if let Some(data) = crate::sc::load_disk(&cache_key) {
         return Ok(crate::stream::Buf::complete_bytes(data));
     }
+    let started = std::time::Instant::now();
     let info = info(id)?;
-    let resp = match client()?.get(&info.audio_url).header(reqwest::header::ACCEPT, "*/*").send() {
-        Ok(r) if r.status().is_success() => r,
-        _ => reqwest::blocking::Client::builder()
-            .proxy(reqwest::Proxy::all(PROXY).map_err(|e| format!("YouTube: прокси - {e}"))?)
-            .timeout(Duration::from_secs(30))
-            .pool_max_idle_per_host(0)
-            .build()
-            .map_err(|e| format!("YouTube: клиент - {e}"))?
-            .get(&info.audio_url)
-            .header(reqwest::header::ACCEPT, "*/*")
-            .send()
-            .map_err(|e| format!("YouTube: поток недоступен ({e})"))?,
+    let after_info = started.elapsed().as_millis();
+    let (resp, via) = match direct_stream_client().and_then(|c| {
+        c.get(&info.audio_url).header(reqwest::header::ACCEPT, "*/*").send().map_err(|e| format!("{e}"))
+    }) {
+        Ok(r) if r.status().is_success() => (r, "напрямую"),
+        _ => {
+            let r = reqwest::blocking::Client::builder()
+                .proxy(reqwest::Proxy::all(PROXY).map_err(|e| format!("YouTube: прокси - {e}"))?)
+                .timeout(Duration::from_secs(30))
+                .pool_max_idle_per_host(0)
+                .build()
+                .map_err(|e| format!("YouTube: клиент - {e}"))?
+                .get(&info.audio_url)
+                .header(reqwest::header::ACCEPT, "*/*")
+                .send()
+                .map_err(|e| format!("YouTube: поток недоступен ({e})"))?;
+            (r, "прокси")
+        }
     };
     if !resp.status().is_success() {
         return Err(format!("YouTube: поток вернул {}", resp.status().as_u16()));
     }
+    let _ = crate::config::log(format!("YouTube: {id} — инфо {after_info} мс, соединение {} мс ({via})", started.elapsed().as_millis()));
     let buf = crate::stream::Buf::download(resp, None).map_err(|e| format!("YouTube: буфер — {e}"))?;
     buf.hide_seekable();
     // Докачанный трек кладём на диск (фоном, через читателя копии буфера).
