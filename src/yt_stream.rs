@@ -93,7 +93,7 @@ fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, ref
         .ok();
     let mut last_err = String::from("нет попыток");
     let mut refreshed = false;
-    for attempt in 0..8u32 {
+    for attempt in 0..4u32 {
         if stop.load(Ordering::Relaxed) {
             return None;
         }
@@ -113,12 +113,12 @@ fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, ref
                 .header(reqwest::header::ACCEPT, "*/*")
                 .timeout(Duration::from_secs(if use_proxy { 4 } else { 3 }))
                 .send()
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.without_url().to_string())?;
             if !r.status().is_success() {
                 forbidden = r.status().as_u16() == 403;
                 return Err(format!("http {}", r.status().as_u16()));
             }
-            let b = r.bytes().map_err(|e| e.to_string())?;
+            let b = r.bytes().map_err(|e| e.without_url().to_string())?;
             Ok(b.to_vec())
         })();
         let ms = attempt_start.elapsed().as_millis();
@@ -153,10 +153,10 @@ fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, ref
                 continue;
             }
         }
-        let backoff = if forbidden { 60 } else { 120 * (attempt as u64 + 1) };
+        let backoff = if forbidden { 60 } else { 100 * (attempt as u64 + 1) };
         thread::sleep(Duration::from_millis(backoff));
     }
-    let _ = crate::config::log(format!("YouTube stream: кусок {start}-{end} не скачан за 8 попыток: {last_err}"));
+    let _ = crate::config::log(format!("YouTube stream: кусок {start}-{end} не скачан за 4 попытки: {last_err}"));
     None
 }
 
@@ -210,9 +210,9 @@ fn wait_chunk(
             if s.stop || stop.load(Ordering::Relaxed) {
                 return None;
             }
-            // Три подряд неудачных раунда по 8 попыток — отдаём обрыв, чтобы не крутить
-            // поток и yt-dlp бесконечно; следующее соединение начнёт с чистого счётчика.
-            if s.fails.get(&idx).copied().unwrap_or(0) >= 3 {
+            // Два подряд неудачных раунда по 4 попытки — отдаём обрыв, чтобы не крутить
+            // поток и ffmpeg бесконечно; следующее соединение начнёт с чистого счётчика.
+            if s.fails.get(&idx).copied().unwrap_or(0) >= 2 {
                 s.fails.remove(&idx);
                 return None;
             }

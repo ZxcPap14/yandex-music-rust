@@ -110,13 +110,22 @@ fn command(program: &str, args: &[&str]) -> Result<std::process::Output, String>
     cmd.output().map_err(|e| format!("YouTube: не удалось запустить {program} ({e})"))
 }
 
-/// yt-dlp напрямую; если не вышло — повтор через PROXY.
+/// yt-dlp напрямую; если не вышло — один повтор через PROXY.
 fn run_ytdlp(args: &[&str]) -> Result<std::process::Output, String> {
-    let out = command(&ytdlp(), args)?;
+    // Меньше внутренних ретраев yt-dlp: медленный первый путь не должен висеть десятки секунд.
+    let base = ["--socket-timeout", "8", "--retries", "1", "--fragment-retries", "1"];
+    let mut direct: Vec<&str> = base.to_vec();
+    direct.extend_from_slice(args);
+    let out = command(&ytdlp(), &direct)?;
     if out.status.success() {
         return Ok(out);
     }
+    let _ = crate::config::log(format!(
+        "YouTube: yt-dlp напрямую не сработал ({}), повтор через прокси",
+        String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("").chars().take(120).collect::<String>()
+    ));
     let mut proxied: Vec<&str> = vec!["--proxy", PROXY];
+    proxied.extend_from_slice(&base);
     proxied.extend_from_slice(args);
     let retry = command(&ytdlp(), &proxied)?;
     if retry.status.success() { Ok(retry) } else { Ok(out) }
@@ -124,7 +133,8 @@ fn run_ytdlp(args: &[&str]) -> Result<std::process::Output, String> {
 
 fn client() -> Res<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(12))
         .pool_max_idle_per_host(0)
         .build()
         .map_err(|e| format!("YouTube: клиент — {e}"))
@@ -234,6 +244,8 @@ pub struct Info {
     pub artist: String,
     pub channel_id: String,
     pub duration_ms: u64,
+    /// URL субтитров YouTube (json3): ручные, иначе автоматические (ASR).
+    pub captions: Option<String>,
     /// Когда получены ссылки: googlevideo-URL живут ~6 часов, потом дают 403.
     at: std::time::Instant,
 }
@@ -255,8 +267,10 @@ pub fn info(id: &str) -> Res<Info> {
         }
     }
     let url = format!("https://music.youtube.com/watch?v={id}");
+    let started = std::time::Instant::now();
     // -4: ссылки googlevideo привязываются к IPv4-адресу клиента (IPv6-маршрут нестабилен).
     let out = run_ytdlp(&["--no-warnings", "-4", "-J", &url])?;
+    let _ = crate::config::log(format!("YouTube: {id} — yt-dlp инфо {} мс", started.elapsed().as_millis()));
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!("YouTube: не удалось получить трек ({})", err.lines().last().unwrap_or("").chars().take(120).collect::<String>()));
@@ -316,6 +330,7 @@ pub fn info(id: &str) -> Res<Info> {
         artist,
         channel_id: v["channel_id"].as_str().unwrap_or_default().to_string(),
         duration_ms: v["duration"].as_f64().unwrap_or(0.0).max(0.0) as u64 * 1000,
+        captions: caption_url(&v),
         at: std::time::Instant::now(),
     };
     let mut cache = info_cache().lock().unwrap();
@@ -324,6 +339,105 @@ pub fn info(id: &str) -> Res<Info> {
     }
     cache.insert(id.to_string(), info.clone());
     Ok(info)
+}
+
+/// URL субтитров из ответа yt-dlp: ручные, иначе автоматические (ASR), формат json3.
+/// Язык: русский, затем английский, затем первый доступный.
+fn caption_url(v: &Value) -> Option<String> {
+    let pick = |map: &Value| -> Option<String> {
+        let obj = map.as_object()?;
+        let lang = ["ru", "en"]
+            .iter()
+            .find_map(|want| {
+                obj.keys().find(|k| {
+                    let low = k.to_ascii_lowercase();
+                    low == **want || low.starts_with(&format!("{want}-"))
+                })
+            })
+            .or_else(|| obj.keys().next())?;
+        let list = obj.get(lang)?.as_array()?;
+        let u = list.iter().find(|c| c["ext"].as_str() == Some("json3"))?["url"].as_str()?;
+        (!u.is_empty()).then(|| u.to_string())
+    };
+    pick(&v["subtitles"]).or_else(|| pick(&v["automatic_captions"]))
+}
+
+/// Текст из субтитров YouTube, когда LRCLIB ничего не нашёл: сначала готовые субтитры,
+/// иначе автоматические (ASR). Ссылка на них уже есть в `Info` после запуска yt-dlp.
+pub fn caption_lyrics(id: &str) -> Option<crate::api::Lyrics> {
+    let id = bare_id(id);
+    let url = info(id).ok()?.captions?;
+    let started = std::time::Instant::now();
+    let body = get_text(&url)?;
+    let synced = parse_caption_json3(&body);
+    let _ = crate::config::log(format!(
+        "YouTube: {id} — субтитры: {} строк, {} байт, {} мс",
+        synced.len(),
+        body.len(),
+        started.elapsed().as_millis()
+    ));
+    if synced.is_empty() {
+        return None;
+    }
+    Some(crate::api::Lyrics { synced, source: "YouTube".into(), ..Default::default() })
+}
+
+fn get_text(url: &str) -> Option<String> {
+    let fetch = |cli: reqwest::blocking::Client| -> Option<String> {
+        let r = cli.get(url).header(reqwest::header::ACCEPT, "*/*").send().ok()?.error_for_status().ok()?;
+        let mut body = String::new();
+        r.take(4 * 1024 * 1024).read_to_string(&mut body).ok()?;
+        (!body.is_empty()).then_some(body)
+    };
+    let direct = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(0)
+        .build()
+        .ok()?;
+    if let Some(b) = fetch(direct) {
+        return Some(b);
+    }
+    let proxy = reqwest::blocking::Client::builder()
+        .proxy(reqwest::Proxy::all(PROXY).ok()?)
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(0)
+        .build()
+        .ok()?;
+    fetch(proxy)
+}
+
+fn parse_caption_json3(body: &str) -> Vec<crate::api::SyncLine> {
+    let v: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    let Some(events) = v["events"].as_array() else { return Vec::new() };
+    let mut out: Vec<crate::api::SyncLine> = Vec::new();
+    for e in events {
+        let Some(segs) = e["segs"].as_array() else { continue };
+        let mut text = String::new();
+        for s in segs {
+            if let Some(t) = s["utf8"].as_str() {
+                text.push_str(t);
+            }
+        }
+        let text = text.replace(['\r', '\n'], " ").trim().to_string();
+        if text.is_empty() || out.last().is_some_and(|l| l.text == text) {
+            continue;
+        }
+        let Some(from) = e["tStartMs"].as_f64() else { continue };
+        let from = (from / 1000.0) as f32;
+        let to = e["dDurationMs"].as_f64().filter(|d| *d > 0.0).map(|d| from + (d / 1000.0) as f32);
+        out.push(crate::api::SyncLine { from, to, text });
+    }
+    // Авто-субтитры перекрываются по времени: строку держим до следующей (как в LRC).
+    for i in 0..out.len().saturating_sub(1) {
+        let next = out[i + 1].from;
+        out[i].to = Some(next);
+    }
+    out
 }
 
 /// Длительность из уже загруженного `info()` (без запуска yt-dlp), мс; 0 — если ещё не знаем.
@@ -359,53 +473,73 @@ pub fn video_url_refresh(id: &str, max_height: u64) -> Res<(String, u64)> {
     video_url(id, max_height)
 }
 
-/// Открыть аудиопоток по прямой ссылке: системный прокси, если не вышло — явный PROXY.
+/// Открыть аудиопоток по прямой ссылке: напрямую, если не вышло — через PROXY.
 /// `Some(код)` в ошибке — googlevideo ответил HTTP-ошибкой (403 = ссылка протухла).
 fn open_audio(url: &str, from: Option<u64>) -> Result<(reqwest::blocking::Response, &'static str), (Option<u16>, String)> {
-    // client() сам берёт системный прокси Windows (Hiddify и т.п.): DNS и connect идут через
-    // прокси, локальный DNS для googlevideo не используется (он может висеть ~20 с).
     let with_range = |rb: reqwest::blocking::RequestBuilder| match from {
         Some(n) => rb.header(reqwest::header::RANGE, format!("bytes={n}-")),
         None => rb,
     };
     let direct_err: Option<(Option<u16>, String)>;
-    match client().and_then(|c| with_range(c.get(url).header(reqwest::header::ACCEPT, "*/*")).send().map_err(|e| format!("{e}"))) {
-        Ok(r) if r.status().is_success() => return Ok((r, "системный прокси")),
-        Ok(r) => direct_err = Some((Some(r.status().as_u16()), format!("YouTube: поток вернул {}", r.status().as_u16()))),
-        Err(e) => direct_err = Some((None, e)),
+    let t0 = std::time::Instant::now();
+    match client().and_then(|c| {
+        with_range(c.get(url).header(reqwest::header::ACCEPT, "*/*")).send().map_err(|e| format!("{}", e.without_url()))
+    }) {
+        Ok(r) if r.status().is_success() => {
+            if t0.elapsed() > Duration::from_millis(1200) {
+                let _ = crate::config::log(format!("YouTube: аудио напрямую за {} мс", t0.elapsed().as_millis()));
+            }
+            return Ok((r, "напрямую"));
+        }
+        Ok(r) => {
+            let status = r.status().as_u16();
+            let e = format!("YouTube: поток вернул {status}");
+            let _ = crate::config::log(format!("YouTube: аудио напрямую за {} мс — {e}", t0.elapsed().as_millis()));
+            direct_err = Some((Some(status), e));
+        }
+        Err(e) => {
+            let _ = crate::config::log(format!("YouTube: аудио напрямую за {} мс — {e}", t0.elapsed().as_millis()));
+            direct_err = Some((None, e));
+        }
     }
+    let t1 = std::time::Instant::now();
     let cli = reqwest::blocking::Client::builder()
         .proxy(reqwest::Proxy::all(PROXY).map_err(|e| (None, format!("YouTube: прокси - {e}")))?)
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(12))
         .pool_max_idle_per_host(0)
         .build()
         .map_err(|e| (None, format!("YouTube: клиент - {e}")))?;
     let proxied = with_range(cli.get(url).header(reqwest::header::ACCEPT, "*/*")).send();
     match proxied {
-        Ok(r) if r.status().is_success() => Ok((r, "прокси")),
+        Ok(r) if r.status().is_success() => {
+            let _ = crate::config::log(format!("YouTube: аудио через прокси за {} мс", t1.elapsed().as_millis()));
+            Ok((r, "прокси"))
+        }
         Ok(r) => Err((Some(r.status().as_u16()), format!("YouTube: поток вернул {}", r.status().as_u16()))),
         Err(e) => {
+            let msg = format!("YouTube: поток недоступен ({})", e.without_url());
+            let _ = crate::config::log(format!("YouTube: аудио через прокси за {} мс — {msg}", t1.elapsed().as_millis()));
             // Сеть/прокси не ответили: если напрямую был явный HTTP-код (403), он важнее.
             match direct_err {
-                Some((Some(code), msg)) if code == 403 => Err((Some(code), msg)),
-                _ => Err((None, format!("YouTube: поток недоступен ({e})"))),
+                Some((Some(code), m)) if code == 403 => Err((Some(code), m)),
+                _ => Err((None, msg)),
             }
         }
     }
 }
 
-/// Свежая ссылка на аудио и открытый поток; при 403 перезапрашивает ссылку.
+/// Свежая ссылка на аудио и открытый поток; при 403 один раз перезапрашивает ссылку.
 fn open_audio_url(id: &str, from: Option<u64>) -> Result<(reqwest::blocking::Response, &'static str), (Option<u16>, String)> {
-    // 403 от googlevideo = ссылка протухла/не принята: быстро берём свежую через yt-dlp.
+    // 403 от googlevideo = ссылка протухла/не принята: один раз быстро берём свежую через yt-dlp.
     let mut attempt = 0u32;
     loop {
         let meta = info(id).map_err(|e| (None, e))?;
         match open_audio(&meta.audio_url, from) {
             Ok(x) => return Ok(x),
-            Err((Some(403), _)) if attempt < 3 => {
+            Err((Some(403), _)) if attempt < 1 => {
                 attempt += 1;
                 let _ = crate::config::log(format!("YouTube: {id} — 403, повторное получение ссылки, попытка {attempt}"));
-                std::thread::sleep(Duration::from_millis((60 + 80 * attempt as u64).min(250)));
                 info_cache().lock().unwrap().remove(id);
             }
             Err(e) => return Err(e),
@@ -429,12 +563,12 @@ fn audio_stream(id: String, first: reqwest::blocking::Response, total: Option<u6
                 Some(r) => r,
                 None => {
                     fails += 1;
-                    if fails > 10 {
+                    if fails > 4 {
                         b.fail("YouTube: поток оборвался".into());
                         return;
                     }
                     let _ = crate::config::log(format!("YouTube: {id} — докачка с {received} байт, попытка {fails}"));
-                    std::thread::sleep(Duration::from_millis((80 + 120 * fails as u64).min(500)));
+                    std::thread::sleep(Duration::from_millis((60 + 80 * fails as u64).min(300)));
                     info_cache().lock().unwrap().remove(&id);
                     match open_audio_url(&id, (received > 0).then_some(received)) {
                         Ok((r, _)) => {
@@ -506,7 +640,10 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
     }
     let started = std::time::Instant::now();
     let (resp, via) = open_audio_url(id, None).map_err(|(_, e)| e)?;
-    let _ = crate::config::log(format!("YouTube: {id} — соединение {} мс ({via})", started.elapsed().as_millis()));
+    let _ = crate::config::log(format!(
+        "YouTube: {id} — поток открыт за {} мс ({via})",
+        started.elapsed().as_millis()
+    ));
     let total = resp.content_length();
     let saveable = total.is_some();
     let buf = audio_stream(id.to_string(), resp, total).map_err(|e| format!("YouTube: буфер — {e}"))?;
@@ -697,41 +834,39 @@ fn innertube_with(endpoint: &str, body: Value, auth: Option<&YtAuth>) -> Res<Val
         }
         let r = req
             .json(&payload)
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(12))
             .send()
-            .map_err(|e| format!("YouTube Music: {e}"))?;
+            .map_err(|e| format!("YouTube Music /{endpoint}: {}", e.without_url()))?;
         if !r.status().is_success() {
-            return Err(format!("YouTube Music: HTTP {}", r.status().as_u16()));
+            let code = r.status().as_u16();
+            let body = r.text().unwrap_or_default();
+            let body = body.chars().take(180).collect::<String>();
+            return Err(format!("YouTube Music /{endpoint}: HTTP {code}{}", if body.is_empty() { String::new() } else { format!(" — {body}") }));
         }
-        r.json::<Value>().map_err(|e| format!("YouTube Music: ответ — {e}"))
+        r.json::<Value>().map_err(|e| format!("YouTube Music /{endpoint}: ответ — {}", e.without_url()))
     };
-    let direct = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .pool_max_idle_per_host(0)
-        .build()
-        .map_err(|e| format!("YouTube Music: клиент — {e}"))?;
+    let client = |proxy: bool| -> Result<reqwest::blocking::Client, String> {
+        let mut b = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(12))
+            .pool_max_idle_per_host(0);
+        if proxy {
+            b = b.proxy(reqwest::Proxy::all(PROXY).map_err(|e| format!("YouTube Music: прокси — {e}"))?);
+        }
+        b.build().map_err(|e| format!("YouTube Music: клиент — {e}"))
+    };
+    let direct = client(false).map_err(|e| format!("YouTube Music: клиент — {e}"))?;
     let last = match send(&direct) {
         Ok(v) => return Ok(v),
         Err(e) => e,
     };
-    if let Ok(proxy) = reqwest::Proxy::all(PROXY) {
-        if let Ok(cli) = reqwest::blocking::Client::builder().proxy(proxy).timeout(Duration::from_secs(15)).build() {
-            if let Ok(v) = send(&cli) {
-                return Ok(v);
-            }
+    let _ = crate::config::log(format!("YouTube Music /{endpoint}: напрямую не вышло ({last}), пробую прокси"));
+    if let Ok(cli) = client(true) {
+        if let Ok(v) = send(&cli) {
+            return Ok(v);
         }
     }
     Err(last)
-}
-
-fn response_logged_in(v: &Value) -> bool {
-    let mut yes = false;
-    walk_json(v, &mut |node| {
-        if node.get("key").and_then(|k| k.as_str()) == Some("logged_in") && node.get("value").and_then(|k| k.as_str()) == Some("1") {
-            yes = true;
-        }
-    });
-    yes
 }
 
 /// Явный флаг `logged_in` из ответа YouTube: `Some(false)` — точно не вошёл, `None` — поля нет.
@@ -772,8 +907,8 @@ fn account_name_of(v: &Value) -> String {
 /// Проверить куки: запрос `account/account_menu` с этой авторизацией.
 pub fn verify_auth(auth: &YtAuth) -> Res<String> {
     let v = innertube_with("account/account_menu", serde_json::json!({}), Some(auth))?;
-    if !response_logged_in(&v) {
-        return Err("YouTube Music: вход не подтверждён".into());
+    if logged_in_flag(&v) != Some(true) {
+        return Err(format!("YouTube Music: вход не подтверждён (logged_in={:?})", logged_in_flag(&v)));
     }
     let name = account_name_of(&v);
     Ok(if name.is_empty() { "YouTube Music".into() } else { name })
@@ -1245,5 +1380,41 @@ mod tests {
     fn sha1_known_vector() {
         assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
         assert_eq!(sha1_hex(b""), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    }
+
+    #[test]
+    fn caption_url_prefers_manual_then_auto_json3() {
+        let manual = serde_json::json!({
+            "subtitles": { "en": [{ "ext": "json3", "url": "manual-en" }] },
+            "automatic_captions": { "ru": [{ "ext": "json3", "url": "auto-ru" }] }
+        });
+        assert_eq!(caption_url(&manual).as_deref(), Some("manual-en"));
+        let auto = serde_json::json!({
+            "subtitles": { "en": [{ "ext": "vtt", "url": "manual-vtt" }] },
+            "automatic_captions": {
+                "en": [{ "ext": "json3", "url": "auto-en" }],
+                "ru": [{ "ext": "json3", "url": "auto-ru" }]
+            }
+        });
+        assert_eq!(caption_url(&auto).as_deref(), Some("auto-ru"));
+        assert_eq!(caption_url(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn caption_json3_parses_timed_lines() {
+        let body = r#"{"events":[
+            {"tStartMs":1000,"dDurationMs":2000,"segs":[{"utf8":"Привет "},{"utf8":"мир\n"}]},
+            {"tStartMs":1000,"dDurationMs":2000,"segs":[{"utf8":"Привет мир"}]},
+            {"tStartMs":3000,"dDurationMs":0,"segs":[{"utf8":"\n"}]},
+            {"tStartMs":4000,"segs":[{"utf8":"ещё"}]}
+        ]}"#;
+        let lines = parse_caption_json3(body);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Привет мир");
+        assert_eq!(lines[0].from, 1.0);
+        assert_eq!(lines[0].to, Some(4.0));
+        assert_eq!(lines[1].text, "ещё");
+        assert_eq!(lines[1].from, 4.0);
+        assert_eq!(lines[1].to, None);
     }
 }

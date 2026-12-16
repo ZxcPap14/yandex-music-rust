@@ -407,6 +407,32 @@ fn build_auth(cookies: &[Value]) -> Option<YtAuth> {
     Some(YtAuth { cookies: list, sapisid, name: String::new() })
 }
 
+fn cookie_hint(cookies: &[Value]) -> String {
+    let mut names: Vec<String> = cookies
+        .iter()
+        .filter_map(|c| {
+            let name = c["name"].as_str()?;
+            let domain = c["domain"].as_str().unwrap_or("");
+            let yt = domain == "music.youtube.com"
+                || domain == "youtube.com"
+                || domain == "www.youtube.com"
+                || domain.ends_with(".youtube.com");
+            (yt && !name.is_empty()).then(|| name.to_string())
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    let has = |n: &str| names.iter().any(|x| x == n);
+    format!(
+        "куки youtube: {}; SAPISID={} __Secure-3PAPISID={} SID={} __Secure-3PSID={}",
+        names.len(),
+        has("SAPISID"),
+        has("__Secure-3PAPISID"),
+        has("SID"),
+        has("__Secure-3PSID")
+    )
+}
+
 fn wait_login(child: &mut Child) -> Res<String> {
     let started = Instant::now();
     let mut ever_port = false;
@@ -453,7 +479,7 @@ fn wait_login(child: &mut Child) -> Res<String> {
             }
         };
         let Some(auth) = build_auth(&cookies) else {
-            note(format!("вход не найден (кук: {})", cookies.len()));
+            note(format!("вход не найден ({}; всего кук: {})", cookie_hint(&cookies), cookies.len()));
             continue;
         };
         match crate::yt::verify_auth(&auth) {

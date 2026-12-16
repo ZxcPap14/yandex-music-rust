@@ -106,6 +106,10 @@ pub(crate) fn public_lyrics_any(track: &crate::api::Track) -> Option<crate::api:
             return Some(lyrics);
         }
     }
+    // LRCLIB ничего не нашёл: для YouTube-трека берём субтитры (сначала ручные, иначе авто).
+    if let Some(vid) = track.id.strip_prefix("yt:") {
+        return crate::yt::caption_lyrics(vid);
+    }
     None
 }
 

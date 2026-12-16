@@ -1613,7 +1613,6 @@ fn full_repaint(ui: &AppWindow) {
     });
 }
 
-#[cfg(target_os = "linux")]
 thread_local! {
     static LAST_CURSOR: std::cell::Cell<slint::LogicalPosition> = const { std::cell::Cell::new(slint::LogicalPosition::new(0.0, 0.0)) };
 }
@@ -1636,6 +1635,28 @@ fn release_after_system_drag(ui: &AppWindow) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = ui;
+}
+
+/// На Windows системный move-loop забирает отпускание кнопки; после него досылаем PointerReleased,
+/// чтобы Slint не остался с «зажатой» мышью (иначе следующие клики ведут себя странно).
+#[cfg(target_os = "windows")]
+fn release_after_windows_drag(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        std::thread::sleep(Duration::from_millis(30));
+        while unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } as u16 & 0x8000 != 0 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window().dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                    position: LAST_CURSOR.get(),
+                    button: slint::platform::PointerEventButton::Left,
+                });
+            }
+        });
+    });
 }
 
 thread_local! {
@@ -2365,7 +2386,10 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     app.on_drag_window(move || {
         if let Some(ui) = weak.upgrade() {
             #[cfg(windows)]
-            sys::drag_window(&ui.window());
+            {
+                sys::drag_window(&ui.window());
+                release_after_windows_drag(&ui);
+            }
             #[cfg(not(windows))]
             {
                 ui.window().with_winit_window(|w| {
@@ -2569,7 +2593,6 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
                 with_ctx(|c| c.window_occluded.set(*occluded));
                 EventResult::Propagate
             }
-            #[cfg(target_os = "linux")]
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(_w.scale_factor() as f64);
                 LAST_CURSOR.set(slint::LogicalPosition::new(p.x, p.y));
@@ -4308,7 +4331,22 @@ impl Ctx {
             let weak = self.ui.clone();
             let id = t.id.clone();
             crate::net::background(move || {
+                let started = std::time::Instant::now();
                 let found = crate::anticensor::public_lyrics_any(&t);
+                match &found {
+                    Some(l) => {
+                        let _ = crate::config::log(format!(
+                            "Текст {}: источник {} ({} строк, {} мс)",
+                            t.id,
+                            l.source,
+                            l.synced.len() + l.text.len(),
+                            started.elapsed().as_millis()
+                        ));
+                    }
+                    None => {
+                        let _ = crate::config::log(format!("Текст {}: не найден ({} мс)", t.id, started.elapsed().as_millis()));
+                    }
+                }
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     with_ctx(|c| {

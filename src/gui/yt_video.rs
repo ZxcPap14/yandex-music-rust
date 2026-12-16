@@ -109,10 +109,9 @@ fn open_video(video_id: &str, q: &'static Quality) -> Result<(String, crate::yt_
         });
         match out {
             Ok(x) => return Ok(x),
-            Err(e) if attempt < 3 && (e.contains("403") || e.contains("размер видеофайла")) => {
+            Err(e) if attempt < 1 && (e.contains("403") || e.contains("размер видеофайла")) => {
                 attempt += 1;
                 let _ = crate::config::log(format!("YouTube: 403 — повторное получение ссылки, попытка {attempt} ({e})"));
-                std::thread::sleep(Duration::from_millis((60 + 80 * attempt as u64).min(250)));
             }
             Err(e) => return Err(e),
         }
