@@ -10,7 +10,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -164,6 +164,10 @@ struct ScFile {
     /// Вход в YouTube Music (куки Google/YouTube, добытые из Chrome).
     #[serde(default)]
     yt_auth: Option<crate::yt::YtAuth>,
+    /// Время последнего локального изменения лайка YT (`yt:…` → unix-сек): свежий
+    /// лайк/дизлайк не затирается устаревшим ответом «Мне нравится» из аккаунта.
+    #[serde(default)]
+    like_touched: HashMap<String, u64>,
 }
 
 fn default_yt_quality() -> String {
@@ -1053,6 +1057,8 @@ pub fn set_like(t: &Track, liked: bool) -> Res<()> {
 /// Лайк без SoundCloud API (YouTube Music): только локальные лайки в sc.json.
 pub fn set_local_like(t: &Track, liked: bool) {
     let key = format!("sc:{}", bare_id(&t.id));
+    let yt = t.id.starts_with("yt:");
+    let now = crate::config::now_secs();
     let mut cache = likes_cache().lock().unwrap();
     let set = cache.get_or_insert_with(|| liked_ids().into_iter().collect());
     if liked {
@@ -1065,6 +1071,10 @@ pub fn set_local_like(t: &Track, liked: bool) {
         f.liked.retain(|x| x.id != key && x.id != t.id);
         if liked {
             f.liked.insert(0, ScSavedTrack::from_track(t));
+        }
+        if yt {
+            f.like_touched.insert(t.id.clone(), now);
+            f.like_touched.retain(|_, at| now.saturating_sub(*at) < 300);
         }
     });
 }
@@ -1185,21 +1195,48 @@ pub fn set_yt_auth(a: Option<crate::yt::YtAuth>) {
     with_file(|f| f.yt_auth = a);
 }
 
-/// Заменить локальные лайки YouTube Music списком из аккаунта («Мне нравится»).
+/// Синхронизировать локальные лайки YouTube Music со списком из аккаунта («Мне нравится»).
+/// Ответ аккаунта отстаёт после like/like, поэтому свежие локальные изменения (до 5 мин)
+/// не затираются: новый лайк остаётся в списке, свежий дизлайк не возвращается.
 pub fn sync_yt_likes(tracks: &[Track]) {
-    let mut cache = likes_cache().lock().unwrap();
-    let set = cache.get_or_insert_with(|| liked_ids().into_iter().collect());
-    set.retain(|k| !k.starts_with("sc:yt:"));
-    for t in tracks {
-        set.insert(format!("sc:{}", t.id));
+    let now = crate::config::now_secs();
+    let (local, touched) = {
+        let f = store().lock().unwrap();
+        let local: Vec<ScSavedTrack> = f.liked.iter().filter(|x| x.id.starts_with("yt:")).cloned().collect();
+        (local, f.like_touched.clone())
+    };
+    let recent = |id: &str| touched.get(id).is_some_and(|at| now.saturating_sub(*at) < 300);
+    let remote_ids: HashSet<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
+    let local_ids: HashSet<&str> = local.iter().map(|s| s.id.as_str()).collect();
+    let mut merged: Vec<Track> = Vec::new();
+    for s in &local {
+        if !remote_ids.contains(s.id.as_str()) && recent(&s.id) {
+            merged.push(s.to_track());
+        }
     }
-    drop(cache);
+    for t in tracks {
+        if !local_ids.contains(t.id.as_str()) && recent(&t.id) {
+            continue;
+        }
+        if !merged.iter().any(|m| m.id == t.id) {
+            merged.push(t.clone());
+        }
+    }
+    {
+        let mut cache = likes_cache().lock().unwrap();
+        let set = cache.get_or_insert_with(|| liked_ids().into_iter().collect());
+        set.retain(|k| !k.starts_with("sc:yt:"));
+        for t in &merged {
+            set.insert(format!("sc:{}", t.id));
+        }
+    }
     with_file(|f| {
         // Старые записи YT могли храниться и как "yt:…", и как "sc:yt:…".
         f.liked.retain(|x| !x.id.starts_with("yt:") && !x.id.starts_with("sc:yt:"));
-        let mut fresh: Vec<ScSavedTrack> = tracks.iter().map(ScSavedTrack::from_track).collect();
+        let mut fresh: Vec<ScSavedTrack> = merged.iter().map(ScSavedTrack::from_track).collect();
         fresh.extend(std::mem::take(&mut f.liked));
         f.liked = fresh;
+        f.like_touched.retain(|_, at| now.saturating_sub(*at) < 300);
     });
 }
 

@@ -286,6 +286,11 @@ pub fn info(id: &str) -> Res<Info> {
     Ok(info)
 }
 
+/// Длительность из уже загруженного `info()` (без запуска yt-dlp), мс; 0 — если ещё не знаем.
+pub fn cached_duration_ms(id: &str) -> u64 {
+    info_cache().lock().unwrap().get(bare_id(id)).map(|i| i.duration_ms).unwrap_or(0)
+}
+
 /// URL и размер видео-дорожки не выше `max_height` (если такой нет — ближайшая большая).
 pub fn video_url(id: &str, max_height: u64) -> Res<(String, u64)> {
     let i = info(id)?;

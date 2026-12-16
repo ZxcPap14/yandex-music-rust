@@ -2312,7 +2312,18 @@ impl Engine {
             return;
         }
         self.media_seconds = src.total_duration().map(|d| d.as_secs_f32()).unwrap_or_default();
-        let Some(t) = self.current.clone() else { return };
+        let Some(mut t) = self.current.clone() else { return };
+        // У треков из поиска YouTube длительность в списке неизвестна (0) — берём её из
+        // уже полученных метаданных yt-dlp, иначе полоса и таймеры застревают на 00:00.
+        if t.duration_ms == 0 && t.id.starts_with("yt:") {
+            let d = crate::yt::cached_duration_ms(&t.id);
+            if d > 0 {
+                t.duration_ms = d;
+                if let Some(cur) = &mut self.current {
+                    cur.duration_ms = d;
+                }
+            }
+        }
         if !self.ensure_audio() {
             self.error("Не найдено аудиоустройство");
             self.paused = true;
@@ -2343,7 +2354,13 @@ impl Engine {
             let mut state = self.sh();
             state.audio = audio;
             state.loading = false;
-            state.duration = if replacement && self.media_seconds > 0.0 { self.media_seconds } else { t.duration_ms as f32 / 1000.0 };
+            state.duration = if (replacement || t.duration_ms == 0) && self.media_seconds > 0.0 {
+                self.media_seconds
+            } else if t.duration_ms > 0 {
+                t.duration_ms as f32 / 1000.0
+            } else {
+                self.media_seconds
+            };
         }
         if let Some(l) = self.listen.as_mut().filter(|_| !paused) {
             l.go();
