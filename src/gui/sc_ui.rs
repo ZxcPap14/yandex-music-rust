@@ -366,10 +366,13 @@ impl Ctx {
         app.set_sc_kind_label("Плейлист".into());
         app.set_sc_cover(Image::default());
         app.set_sc_list_tracks(ModelRc::default());
-        if let Some(browse) = id.strip_prefix("ytbrowse:") {
-            let browse = browse.to_string();
+        // YouTube Music: подборка/микс (`ytbrowse:VL…`) или канал исполнителя (`ytartist:UC…`).
+        let yt = id.strip_prefix("ytbrowse:").map(|b| (b.to_string(), "YouTube Music"))
+            .or_else(|| id.strip_prefix("ytartist:").map(|b| (b.to_string(), "Исполнитель")));
+        if let Some((browse, kind)) = yt {
+            let artist = kind == "Исполнитель";
             crate::net::background(move || {
-                let res = crate::yt::browse_playlist(&browse);
+                let res = if artist { crate::yt::artist(&browse) } else { crate::yt::browse_playlist(&browse) };
                 let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
                     if c.st.borrow().sc_gen != gen {
                         return;
@@ -379,7 +382,7 @@ impl Ctx {
                     app.set_sc_loading(false);
                     match res {
                         Ok(list) => {
-                            app.set_sc_kind_label("YouTube Music".into());
+                            app.set_sc_kind_label(kind.into());
                             app.set_sc_title(list.title.clone().into());
                             let meta = if list.subtitle.is_empty() {
                                 format!("{} треков", list.tracks.len())

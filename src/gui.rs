@@ -2412,7 +2412,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             #[cfg(not(target_os = "macos"))]
             let animated = false;
             app.set_mini(false);
-            w.with_winit_window(|ww| ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0))));
+            w.with_winit_window(|ww| ww.set_min_inner_size(Some(LogicalSize::new(800.0, 600.0))));
             match normal {
                 Some((pos, size, max)) => {
                     if !animated {
@@ -4146,8 +4146,10 @@ impl Ctx {
             }
             "artist" => {
                 if let Some(a) = t.artist_list.first() {
-                    self.ui().global::<App>().set_fullscreen(false);
-                    self.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
+                    if !self.open_sc_artist_ref(&t.id, &a.id) {
+                        self.ui().global::<App>().set_fullscreen(false);
+                        self.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
+                    }
                 }
             }
             "info" => self.toast(format!("{} — {} · {}", t.artists, t.title, mmss(t.duration_ms as f32 / 1000.0))),
@@ -4193,7 +4195,7 @@ impl Ctx {
 
     fn load_cover_big(self: &Rc<Self>) {
         let Some(t) = self.player.state().track else { return };
-        let size = self.size_for(400.0);
+        let size = self.size_for(720.0);
         let Some(url) = t.cover_url(size) else { return };
         let w = self.ui.clone();
         let id = t.id.clone();
@@ -4583,7 +4585,8 @@ impl Ctx {
     }
 
     fn like(self: &Rc<Self>, t: Track) {
-        if t.id.starts_with("sc:") {
+        // SoundCloud и YouTube Music лайкаются своими API, не Яндексом.
+        if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
             self.sc_toggle_like(t);
             return;
         }
@@ -4592,6 +4595,30 @@ impl Ctx {
             self.wave_visual.like();
         }
         self.player.send(Cmd::LikeTrack(t));
+    }
+
+    /// Клик по исполнителю трека SoundCloud/YouTube: `sc:` → страница SC, `yt:` с каналом
+    /// `UC…` → карточка канала в списке SC. Для треков Яндекса возвращает false.
+    fn open_sc_artist_ref(self: &Rc<Self>, track_id: &str, artist_id: &str) -> bool {
+        let sc = track_id.starts_with("sc:");
+        let yt = track_id.starts_with("yt:");
+        if !sc && !yt {
+            return false;
+        }
+        let id = artist_id.strip_prefix("sc:").or_else(|| artist_id.strip_prefix("yt:")).unwrap_or(artist_id).trim();
+        if id.is_empty() {
+            return true;
+        }
+        if yt && !id.starts_with("UC") {
+            return true;
+        }
+        self.ui().global::<App>().set_fullscreen(false);
+        if sc {
+            self.navigate(Page::ScArtist, Some(id.to_string()), true);
+        } else {
+            self.navigate(Page::ScPlaylist, Some(format!("ytartist:{id}")), true);
+        }
+        true
     }
 
     fn like_notice(self: &Rc<Self>, t: &Track, now: bool) {
@@ -5148,20 +5175,13 @@ fn register_extra(app: &App) {
     });
     app.on_open_current_artist(|i| {
         with_ctx(|c| {
-            if let Some(track) = c.player.state().track.clone() {
-                if track.id.starts_with("sc:") {
-                    if let Some(a) = track.artist_list.get(i.max(0) as usize) {
-                        let id = a.id.trim_start_matches("sc:").to_string();
-                        c.ui().global::<App>().set_fullscreen(false);
-                        c.navigate(Page::ScArtist, Some(id), true);
-                    }
-                    return;
-                }
+            let Some(track) = c.player.state().track.clone() else { return };
+            let Some(a) = track.artist_list.get(i.max(0) as usize).cloned() else { return };
+            if c.open_sc_artist_ref(&track.id, &a.id) {
+                return;
             }
-            if let Some(a) = c.player.state().track.and_then(|t| t.artist_list.get(i.max(0) as usize).cloned()) {
-                c.ui().global::<App>().set_fullscreen(false);
-                c.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
-            }
+            c.ui().global::<App>().set_fullscreen(false);
+            c.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
         })
     });
     app.on_seek_lyric(|i| {
@@ -5386,6 +5406,9 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(t) = c.row_track(&block, i.max(0) as usize) else { return };
             if let Some(a) = t.artist_list.get(j.max(0) as usize) {
+                if c.open_sc_artist_ref(&t.id, &a.id) {
+                    return;
+                }
                 c.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
             }
         })

@@ -160,12 +160,36 @@ fn track_from_video(id: &str, title: &str, uploader: &str, channel_id: &str, dur
     }
 }
 
-/// Поиск по каталогу YouTube Music (`music.youtube.com/search`, flat-playlist через yt-dlp).
+/// Поиск по каталогу YouTube Music. Сначала innertube `search` с фильтром «песни»:
+/// в строках есть исполнители со ссылками на каналы (yt-dlp flat-playlist их не отдаёт).
+/// Если innertube не ответил — запасной путь через yt-dlp.
 pub fn search(query: &str, limit: usize) -> Res<Vec<Track>> {
     let q = query.trim();
     if q.is_empty() {
         return Ok(Vec::new());
     }
+    let limit = limit.clamp(1, 30);
+    if let Ok(v) = innertube("search", serde_json::json!({ "query": q, "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA==" })) {
+        let mut tracks: Vec<Track> = Vec::new();
+        walk_json(&v, &mut |node| {
+            if tracks.len() >= limit {
+                return;
+            }
+            let Some(r) = node.get("musicResponsiveListItemRenderer") else { return };
+            let Some(t) = track_from_row(r) else { return };
+            if !tracks.iter().any(|x| x.id == t.id) {
+                tracks.push(t);
+            }
+        });
+        if !tracks.is_empty() {
+            return Ok(tracks);
+        }
+    }
+    search_ytdlp(q, limit)
+}
+
+/// Запасной поиск: `music.youtube.com/search`, flat-playlist через yt-dlp.
+fn search_ytdlp(q: &str, limit: usize) -> Res<Vec<Track>> {
     let encoded: String = q
         .bytes()
         .map(|b| match b {
@@ -209,7 +233,12 @@ pub struct Info {
     pub title: String,
     pub artist: String,
     pub duration_ms: u64,
+    /// Когда получены ссылки: googlevideo-URL живут ~6 часов, потом дают 403.
+    at: std::time::Instant,
 }
+
+/// Сколько считаем ссылки из `Info` свежими (с запасом до истечения на googlevideo).
+const URL_TTL: Duration = Duration::from_secs(4 * 3600);
 
 fn info_cache() -> &'static Mutex<HashMap<String, Info>> {
     static C: OnceLock<Mutex<HashMap<String, Info>>> = OnceLock::new();
@@ -220,7 +249,9 @@ fn info_cache() -> &'static Mutex<HashMap<String, Info>> {
 pub fn info(id: &str) -> Res<Info> {
     let id = bare_id(id);
     if let Some(v) = info_cache().lock().unwrap().get(id) {
-        return Ok(v.clone());
+        if v.at.elapsed() < URL_TTL {
+            return Ok(v.clone());
+        }
     }
     let url = format!("https://music.youtube.com/watch?v={id}");
     // -4: ссылки googlevideo привязываются к IPv4-адресу клиента (IPv6-маршрут нестабилен).
@@ -277,6 +308,7 @@ pub fn info(id: &str) -> Res<Info> {
         title: v["title"].as_str().unwrap_or_default().to_string(),
         artist: v["uploader"].as_str().or_else(|| v["channel"].as_str()).unwrap_or("YouTube").to_string(),
         duration_ms: v["duration"].as_f64().unwrap_or(0.0).max(0.0) as u64 * 1000,
+        at: std::time::Instant::now(),
     };
     let mut cache = info_cache().lock().unwrap();
     if cache.len() > 24 {
@@ -303,6 +335,43 @@ pub fn video_url(id: &str, max_height: u64) -> Res<(String, u64)> {
         .ok_or_else(|| "YouTube: у трека нет видео-дорожки".into())
 }
 
+/// Сбросить кэш метаданных и получить свежую ссылку на видео (после 403 от googlevideo).
+pub fn video_url_refresh(id: &str, max_height: u64) -> Res<(String, u64)> {
+    info_cache().lock().unwrap().remove(bare_id(id));
+    video_url(id, max_height)
+}
+
+/// Открыть аудиопоток по прямой ссылке: системный прокси, если не вышло — явный PROXY.
+/// `Some(код)` в ошибке — googlevideo ответил HTTP-ошибкой (403 = ссылка протухла).
+fn open_audio(url: &str) -> Result<(reqwest::blocking::Response, &'static str), (Option<u16>, String)> {
+    // client() сам берёт системный прокси Windows (Hiddify и т.п.): DNS и connect идут через
+    // прокси, локальный DNS для googlevideo не используется (он может висеть ~20 с).
+    let direct_err: Option<(Option<u16>, String)>;
+    match client().and_then(|c| c.get(url).header(reqwest::header::ACCEPT, "*/*").send().map_err(|e| format!("{e}"))) {
+        Ok(r) if r.status().is_success() => return Ok((r, "системный прокси")),
+        Ok(r) => direct_err = Some((Some(r.status().as_u16()), format!("YouTube: поток вернул {}", r.status().as_u16()))),
+        Err(e) => direct_err = Some((None, e)),
+    }
+    let cli = reqwest::blocking::Client::builder()
+        .proxy(reqwest::Proxy::all(PROXY).map_err(|e| (None, format!("YouTube: прокси - {e}")))?)
+        .timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(0)
+        .build()
+        .map_err(|e| (None, format!("YouTube: клиент - {e}")))?;
+    let proxied = cli.get(url).header(reqwest::header::ACCEPT, "*/*").send();
+    match proxied {
+        Ok(r) if r.status().is_success() => Ok((r, "прокси")),
+        Ok(r) => Err((Some(r.status().as_u16()), format!("YouTube: поток вернул {}", r.status().as_u16()))),
+        Err(e) => {
+            // Сеть/прокси не ответили: если напрямую был явный HTTP-код (403), он важнее.
+            match direct_err {
+                Some((Some(code), msg)) if code == 403 => Err((Some(code), msg)),
+                _ => Err((None, format!("YouTube: поток недоступен ({e})"))),
+            }
+        }
+    }
+}
+
 /// Аудиопоток для плеера: `id` без `yt:`.
 pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
     let id = bare_id(id);
@@ -311,32 +380,25 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
         return Ok(crate::stream::Buf::complete_bytes(data));
     }
     let started = std::time::Instant::now();
-    let info = info(id)?;
-    let after_info = started.elapsed().as_millis();
-    // client() сам берёт системный прокси Windows (Hiddify и т.п.): DNS и connect идут через
-    // прокси, локальный DNS для googlevideo не используется (он может висеть ~20 с).
-    // Если системного прокси нет и прямой запрос не удался — пробуем явный PROXY.
-    let (resp, via) = match client().and_then(|c| {
-        c.get(&info.audio_url).header(reqwest::header::ACCEPT, "*/*").send().map_err(|e| format!("{e}"))
-    }) {
-        Ok(r) if r.status().is_success() => (r, "системный прокси"),
-        _ => {
-            let r = reqwest::blocking::Client::builder()
-                .proxy(reqwest::Proxy::all(PROXY).map_err(|e| format!("YouTube: прокси - {e}"))?)
-                .timeout(Duration::from_secs(30))
-                .pool_max_idle_per_host(0)
-                .build()
-                .map_err(|e| format!("YouTube: клиент - {e}"))?
-                .get(&info.audio_url)
-                .header(reqwest::header::ACCEPT, "*/*")
-                .send()
-                .map_err(|e| format!("YouTube: поток недоступен ({e})"))?;
-            (r, "прокси")
+    let mut meta = info(id)?;
+    let mut after_info = started.elapsed().as_millis();
+    // 403 от googlevideo = ссылка протухла/не принята: быстро берём свежую через yt-dlp
+    // и пробуем снова, чтобы плеер не перескакивал на следующий трек.
+    let mut attempt = 0u32;
+    let (resp, via) = loop {
+        match open_audio(&meta.audio_url) {
+            Ok(x) => break x,
+            Err((Some(403), _)) if attempt < 3 => {
+                attempt += 1;
+                let _ = crate::config::log(format!("YouTube: {id} — 403, повторное получение ссылки, попытка {attempt}"));
+                std::thread::sleep(Duration::from_millis((60 + 80 * attempt as u64).min(250)));
+                info_cache().lock().unwrap().remove(id);
+                meta = info(id)?;
+                after_info = started.elapsed().as_millis();
+            }
+            Err((_, e)) => return Err(e),
         }
     };
-    if !resp.status().is_success() {
-        return Err(format!("YouTube: поток вернул {}", resp.status().as_u16()));
-    }
     let _ = crate::config::log(format!("YouTube: {id} — инфо {after_info} мс, соединение {} мс ({via})", started.elapsed().as_millis()));
     let buf = crate::stream::Buf::download(resp, None).map_err(|e| format!("YouTube: буфер — {e}"))?;
     buf.hide_seekable();
@@ -870,6 +932,128 @@ pub fn browse_playlist(browse_id: &str) -> Res<YtList> {
     Ok(list)
 }
 
+/// Исполнители из второй колонки строки списка: до первого « • » (дальше альбом/год/длительность).
+/// Каждый run со ссылкой на канал (`browseId` UC…) — отдельный исполнитель для карточки.
+fn row_artists(r: &Value) -> (String, Vec<Named>) {
+    let text = r
+        .get("flexColumns")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.get(1))
+        .and_then(|c| {
+            for key in ["musicResponsiveListItemFlexColumnRenderer", "musicResponsiveListItemFixedColumnRenderer"] {
+                if let Some(t) = c.get(key).and_then(|x| x.get("text")) {
+                    return Some(t);
+                }
+            }
+            None
+        });
+    let fallback = || ("YouTube Music".to_string(), vec![Named { id: String::new(), name: "YouTube Music".to_string() }]);
+    let Some(text) = text else { return fallback() };
+    let Some(runs) = text.get("runs").and_then(|r| r.as_array()) else {
+        let raw = vtext(text);
+        let name = raw.split(" • ").next().unwrap_or("").trim().to_string();
+        if name.is_empty() {
+            return fallback();
+        }
+        return (name.clone(), vec![Named { id: String::new(), name }]);
+    };
+    let mut raw = String::new();
+    let mut list: Vec<Named> = Vec::new();
+    for run in runs {
+        let txt = run.get("text").and_then(|t| t.as_str()).unwrap_or("");
+        if txt.contains('•') {
+            break;
+        }
+        raw.push_str(txt);
+        let bid = run
+            .get("navigationEndpoint")
+            .and_then(|n| n.get("browseEndpoint"))
+            .and_then(|b| b.get("browseId"))
+            .and_then(|b| b.as_str())
+            .unwrap_or("");
+        let name = txt.trim();
+        if bid.starts_with("UC") && !name.is_empty() && !list.iter().any(|a| a.id == bid) {
+            list.push(Named { id: bid.to_string(), name: name.to_string() });
+        }
+    }
+    let name = raw.trim().to_string();
+    if name.is_empty() {
+        return fallback();
+    }
+    if list.is_empty() {
+        list.push(Named { id: String::new(), name: name.clone() });
+    }
+    (name, list)
+}
+
+/// Длительность строки списка: fixed-колонка, таймкод во второй колонке (« • 2:10»)
+/// или подпись кнопки воспроизведения в overlay.
+fn row_duration(r: &Value) -> u64 {
+    if let Some(fixed) = r.get("fixedColumns").and_then(|c| c.as_array()) {
+        for c in fixed {
+            let text = col_text(c);
+            if text.contains(':') {
+                let dur = parse_duration_text(&text);
+                if dur > 0 {
+                    return dur;
+                }
+            }
+        }
+    }
+    if let Some(cols) = r.get("flexColumns").and_then(|c| c.as_array()) {
+        for c in cols.iter().skip(1) {
+            for part in col_text(c).split(" • ") {
+                let p = part.trim();
+                if p.contains(':') && p.chars().all(|ch| ch.is_ascii_digit() || ch == ':') {
+                    let dur = parse_duration_text(p);
+                    if dur > 0 {
+                        return dur;
+                    }
+                }
+            }
+        }
+    }
+    let label = r
+        .get("overlay")
+        .and_then(|o| o.get("musicItemThumbnailOverlayRenderer"))
+        .and_then(|o| o.get("content"))
+        .and_then(|c| c.get("musicPlayButtonRenderer"))
+        .and_then(|p| p.get("accessibilityPlayData"))
+        .and_then(|a| a.get("accessibilityData"))
+        .and_then(|a| a.get("label"))
+        .and_then(|l| l.as_str())
+        .unwrap_or("");
+    parse_duration_text(label)
+}
+
+/// Трек из строки списка/поиска YouTube Music (`musicResponsiveListItemRenderer`).
+fn track_from_row(r: &Value) -> Option<Track> {
+    let vid = r
+        .get("playlistItemData")
+        .and_then(|p| p.get("videoId"))
+        .and_then(|x| x.as_str())
+        .or_else(|| {
+            r.get("navigationEndpoint")
+                .and_then(|n| n.get("watchEndpoint"))
+                .and_then(|w| w.get("videoId"))
+                .and_then(|x| x.as_str())
+        })?;
+    if vid.len() != 11 {
+        return None;
+    }
+    let cols = r.get("flexColumns").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+    let t = cols.first().map(|c| col_text(c)).unwrap_or_default();
+    if t.is_empty() {
+        return None;
+    }
+    let (artist, artist_list) = row_artists(r);
+    let dur = row_duration(r);
+    let mut tr = track_from_video(vid, &t, &artist, "", dur);
+    tr.artist_list = artist_list;
+    tr.cover = Some(format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg"));
+    Some(tr)
+}
+
 fn parse_playlist(v: &Value) -> YtList {
     let mut title = String::new();
     let mut subtitle = String::new();
@@ -878,12 +1062,26 @@ fn parse_playlist(v: &Value) -> YtList {
         if !title.is_empty() {
             return;
         }
-        for key in ["musicDetailHeaderRenderer", "musicResponsiveHeaderRenderer", "musicEditablePlaylistDetailHeaderRenderer"] {
+        for key in [
+            "musicDetailHeaderRenderer",
+            "musicResponsiveHeaderRenderer",
+            "musicEditablePlaylistDetailHeaderRenderer",
+            "musicImmersiveHeaderRenderer",
+            "musicVisualHeaderRenderer",
+        ] {
             if let Some(h) = node.get(key) {
                 let t = vtext(h.get("title").unwrap_or(&Value::Null));
                 if !t.is_empty() {
                     title = t;
                     subtitle = vtext(h.get("subtitle").unwrap_or(&Value::Null));
+                    if subtitle.is_empty() {
+                        // У исполнителя: «6,5 млн слушателей в месяц», иначе первая строка описания.
+                        subtitle = vtext(h.get("monthlyListenerCount").unwrap_or(&Value::Null));
+                    }
+                    if subtitle.is_empty() {
+                        let d = vtext(h.get("description").unwrap_or(&Value::Null));
+                        subtitle = d.lines().next().unwrap_or("").chars().take(160).collect::<String>();
+                    }
                     cover = pick_thumbnail(h);
                     return;
                 }
@@ -893,58 +1091,11 @@ fn parse_playlist(v: &Value) -> YtList {
     let mut tracks: Vec<Track> = Vec::new();
     walk_json(&v, &mut |node| {
         if let Some(r) = node.get("musicResponsiveListItemRenderer") {
-            let Some(vid) = r
-                .get("playlistItemData")
-                .and_then(|p| p.get("videoId"))
-                .and_then(|x| x.as_str())
-                .or_else(|| {
-                    r.get("navigationEndpoint")
-                        .and_then(|n| n.get("watchEndpoint"))
-                        .and_then(|w| w.get("videoId"))
-                        .and_then(|x| x.as_str())
-                })
-            else {
-                return;
-            };
-            if vid.len() != 11 || tracks.iter().any(|t| t.id == format!("yt:{vid}")) {
+            let Some(mut tr) = track_from_row(r) else { return };
+            if tracks.iter().any(|t| t.id == tr.id) {
                 return;
             }
-            let cols = r.get("flexColumns").and_then(|c| c.as_array()).cloned().unwrap_or_default();
-            let t = cols.first().map(|c| col_text(c)).unwrap_or_default();
-            if t.is_empty() {
-                return;
-            }
-            let artist_raw = cols.get(1).map(|c| col_text(c)).unwrap_or_default();
-            let artist = artist_raw.split(" • ").next().unwrap_or("").trim().to_string();
-            let artist = if artist.is_empty() { "YouTube Music".to_string() } else { artist };
-            let mut dur = 0u64;
-            if let Some(fixed) = r.get("fixedColumns").and_then(|c| c.as_array()) {
-                for c in fixed {
-                    let text = col_text(c);
-                    if text.contains(':') {
-                        dur = parse_duration_text(&text);
-                        if dur > 0 {
-                            break;
-                        }
-                    }
-                }
-            }
-            if dur == 0 {
-                let label = r
-                    .get("overlay")
-                    .and_then(|o| o.get("musicItemThumbnailOverlayRenderer"))
-                    .and_then(|o| o.get("content"))
-                    .and_then(|c| c.get("musicPlayButtonRenderer"))
-                    .and_then(|p| p.get("accessibilityPlayData"))
-                    .and_then(|a| a.get("accessibilityData"))
-                    .and_then(|a| a.get("label"))
-                    .and_then(|l| l.as_str())
-                    .unwrap_or("");
-                dur = parse_duration_text(label);
-            }
-            let mut tr = track_from_video(vid, &t, &artist, "", dur);
             tr.album_title = title.clone();
-            tr.cover = Some(format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg"));
             tracks.push(tr);
         }
     });
@@ -955,6 +1106,20 @@ fn parse_playlist(v: &Value) -> YtList {
         cover = tracks.first().and_then(|t| t.cover.clone()).unwrap_or_default();
     }
     YtList { title, subtitle, cover, tracks }
+}
+
+/// Карточка исполнителя YouTube Music по `browseId` канала (`UC…`).
+pub fn artist(browse_id: &str) -> Res<YtList> {
+    let id = browse_id.trim();
+    if id.is_empty() {
+        return Err("YouTube Music: не указан исполнитель".into());
+    }
+    let v = innertube("browse", serde_json::json!({ "browseId": id }))?;
+    let list = parse_playlist(&v);
+    if list.tracks.is_empty() {
+        return Err("YouTube Music: у исполнителя нет доступных треков".into());
+    }
+    Ok(list)
 }
 
 #[cfg(test)]

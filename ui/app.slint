@@ -60,26 +60,17 @@ component CaptionButton inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
-component ResizeEdge inherits TouchArea {
-    in property <int> dir;
-    mouse-cursor: dir == 0 || dir == 4 ? MouseCursor.ns-resize
-        : dir == 2 || dir == 6 ? MouseCursor.ew-resize
-        : dir == 1 || dir == 5 ? MouseCursor.nesw-resize : MouseCursor.nwse-resize;
-    pointer-event(e) => {
-        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-            App.resize-window(dir);
-        }
-    }
-}
-
 export component AppWindow inherits Window {
     title: App.app-name;
     no-frame: !App.macos;
+    // Ручное изменение размера за края окна без системной рамки (winit): Slint сам следит
+    // за курсором у границ и запускает изменение размера. Свои TouchArea-полосы не нужны.
+    resize-border-width: App.mini ? 0px : 8px;
     always-on-top: App.mini;
     preferred-width: 1280px;
     preferred-height: 800px;
-    min-width: App.mini ? 320px : 960px;
-    min-height: App.mini ? 120px : 640px;
+    min-width: App.mini ? 320px : 800px;
+    min-height: App.mini ? 120px : 600px;
     default-font-family: "YS Text";
     default-font-size: 16px;
     background: Theme.background-color-primary-enabled-basic;
@@ -297,14 +288,6 @@ export component AppWindow inherits Window {
         CaptionButton { kind: 2; clicked => { App.close(); } }
     }
 
-
-    if !App.macos && !App.maximized: ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px - 4 * 46px; height: 4px; }
-    if !App.macos && !App.maximized: ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
-    if !App.macos && !App.maximized: ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
-    if !App.macos && !App.maximized: ResizeEdge { dir: 2; x: parent.width - 4px; y: 32px; width: 4px; height: parent.height - 40px; }
-    if !App.macos && !App.maximized: ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
-    if !App.macos && !App.maximized: ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
-    if !App.macos && !App.maximized: ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
 
     // Уведомление, как BaseNotification: полупрозрачная плашка, обложка 40 и текст.
     if App.toast != "": Rectangle {

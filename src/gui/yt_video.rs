@@ -63,11 +63,51 @@ fn kill(a: &Active) {
     }
 }
 
-fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32, q: &'static Quality) -> Result<Active, String> {
-    let (url, size) = crate::yt::video_url(&video_id, q.height)?;
+/// Заранее подготовленное видео следующего трека: ссылка и локальный сервер.
+struct Prefetch {
+    track_id: String,
+    quality: String,
+    url: String,
+    server: crate::yt_stream::VideoServer,
+}
+
+/// Ссылка на видео + локальный сервер. 403 от googlevideo (ссылка протухла) — быстро
+/// переполучаем ссылку через yt-dlp и пробуем снова; сервер сам обновит ссылку при 403 в потоке.
+fn open_video(video_id: &str, q: &'static Quality) -> Result<(String, crate::yt_stream::VideoServer), String> {
+    let mut attempt = 0u32;
+    loop {
+        let res = if attempt == 0 {
+            crate::yt::video_url(video_id, q.height)
+        } else {
+            crate::yt::video_url_refresh(video_id, q.height)
+        };
+        let out = res.and_then(|(url, size)| {
+            let vid = video_id.to_string();
+            let refresh: crate::yt_stream::Refresh =
+                Arc::new(move || crate::yt::video_url_refresh(&vid, q.height).ok().map(|(u, _)| u));
+            let server = crate::yt_stream::serve_with(&url, size, Some(refresh))?;
+            Ok((url, server))
+        });
+        match out {
+            Ok(x) => return Ok(x),
+            Err(e) if attempt < 3 && (e.contains("403") || e.contains("размер видеофайла")) => {
+                attempt += 1;
+                let _ = crate::config::log(format!("YouTube: 403 — повторное получение ссылки, попытка {attempt} ({e})"));
+                std::thread::sleep(Duration::from_millis((60 + 80 * attempt as u64).min(250)));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32, q: &'static Quality, pre: Option<Prefetch>) -> Result<Active, String> {
+    // Готовый префетч следующего трека (ссылка + сервер), иначе получаем ссылку сейчас.
+    let (_url, server) = match pre.filter(|p| p.track_id == track_id && p.quality == q.label) {
+        Some(p) => (p.url, p.server),
+        None => open_video(&video_id, q)?,
+    };
     // ffmpeg получает видео с локального сервера: он режет длинные ответы googlevideo на куски
     // Range-запросами с повторами (прямое соединение обрывается на ~4 МБ).
-    let server = crate::yt_stream::serve(&url, size)?;
     let url = server.url();
     // Окно 1280x800: кадр крупнее 1280x720 всё равно не видно, а 8 МБ RGBA на кадр
     // (1920x1080) тормозят отрисовку.
@@ -107,7 +147,7 @@ fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32
     let mut stdout = child.stdout.take().ok_or_else(|| "YouTube видео: нет pipe у ffmpeg".to_string())?;
     let mut stderr = child.stderr.take();
     let _ = crate::config::log(format!(
-        "YouTube видео: ffmpeg старт {track_id} {label}p с {:.1} с, размер {size} байт, {url}",
+        "YouTube видео: ffmpeg старт {track_id} {label}p с {:.1} с, {url}",
         start_pos.max(0.0),
         label = q.label
     ));
@@ -131,7 +171,6 @@ fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32
     let tid = track_id.clone();
     let qlabel = q.label.to_string();
     let _ = std::thread::Builder::new().name("yt-video".into()).spawn(move || {
-        let mut buf = vec![0u8; frame_bytes];
         // Один кадр в полёте до отрисовки: если UI не успевает, кадры пропускаем, а не копим.
         let in_flight = Arc::new(AtomicBool::new(false));
         let ui_ms = Arc::new(AtomicU64::new(0));
@@ -175,7 +214,9 @@ fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32
                 continue;
             }
             let rt = Instant::now();
-            if let Err(e) = stdout.read_exact(&mut buf) {
+            // Кадр сразу в отдельном Arc: читаем в него же и отдаём в UI без лишней копии.
+            let mut frame = Arc::new(vec![0u8; frame_bytes]);
+            if let Err(e) = stdout.read_exact(Arc::get_mut(&mut frame).unwrap()) {
                 exit_reason = if e.kind() == std::io::ErrorKind::UnexpectedEof { "ffmpeg закрыл поток (EOF)" } else { "ошибка чтения кадра" };
                 let _ = crate::config::log(format!("YouTube video [{tid}]: чтение кадра прервано ({e})"));
                 break;
@@ -209,7 +250,6 @@ fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32
                 continue;
             }
             sent += 1;
-            let frame = Arc::new(buf.clone());
             let flight = in_flight.clone();
             let ui_ms2 = ui_ms.clone();
             let t0 = Instant::now();
@@ -270,6 +310,11 @@ fn watch(player: Player) {
     let mut last_frames = 0u64;
     let mut last_change = Instant::now();
     let mut last_watch_log = Instant::now();
+    // Префетч видео следующего трека: готовый результат, идущая загрузка (id, качество, канал)
+    // и ключ неудавшегося префетча, чтобы не долбить yt-dlp каждые 100 мс.
+    let mut pre: Option<Prefetch> = None;
+    let mut pre_rx: Option<(String, String, std::sync::mpsc::Receiver<Result<Prefetch, String>>)> = None;
+    let mut pre_failed: Option<(String, String)> = None;
     loop {
         std::thread::sleep(Duration::from_millis(100));
         let (tx, rx) = std::sync::mpsc::channel::<(bool, i32, bool)>();
@@ -304,6 +349,9 @@ fn watch(player: Player) {
                 ));
                 kill(&a);
             }
+            pre = None;
+            pre_rx = None;
+            pre_failed = None;
             if frame_sent {
                 frame_sent = false;
                 let _ = slint::invoke_from_event_loop(|| {
@@ -322,6 +370,31 @@ fn watch(player: Player) {
         let stalled = last_change.elapsed() > Duration::from_millis(2500);
         let qlabel = crate::sc::yt_quality();
         let q = quality(&qlabel);
+        // Забрать результат префетча, если фоновая загрузка уже закончилась.
+        if let Some((_, _, rx)) = &pre_rx {
+            match rx.try_recv() {
+                Ok(Ok(p)) => {
+                    let (id, ql, _) = pre_rx.take().unwrap();
+                    if p.track_id != t.id && p.track_id == id && p.quality == ql {
+                        crate::config::log(format!("YouTube: видео префетч готов — {} {}p", p.track_id, p.quality));
+                        pre = Some(p);
+                    }
+                }
+                Ok(Err(e)) => {
+                    let (id, ql, _) = pre_rx.take().unwrap();
+                    crate::config::log(format!("YouTube: видео префетч не удался ({id}): {e}"));
+                    pre_failed = Some((id, ql));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    pre_rx = None;
+                }
+            }
+        }
+        // Префетч под другое качество выбрасываем; под текущий трек его заберёт need_new ниже.
+        if pre.as_ref().is_some_and(|p| p.quality != q.label) {
+            pre = None;
+        }
         let (need_new, reason) = match &cur {
             None => (true, "старт".to_string()),
             Some(a) if a.track_id != t.id => (true, "смена трека".to_string()),
@@ -353,11 +426,27 @@ fn watch(player: Player) {
             }
         }
         if need_new && fail_until.is_none_or(|at| Instant::now() >= at) {
+            let track_changed = cur.as_ref().is_none_or(|a| a.track_id != t.id);
             if let Some(a) = cur.take() {
                 kill(&a);
             }
+            if track_changed {
+                // Кадр прошлого клипа убираем: до первого кадра нового на экране обложка.
+                pre_rx = None;
+                pre_failed = None;
+                if frame_sent {
+                    frame_sent = false;
+                    let _ = slint::invoke_from_event_loop(|| {
+                        with_ctx(|c| c.ui().global::<App>().set_yt_frame(Image::default()));
+                    });
+                }
+            }
+            let taken_pre = match pre.take() {
+                Some(p) if p.track_id == t.id && p.quality == q.label => Some(p),
+                _ => None,
+            };
             let vid = t.id.trim_start_matches("yt:").to_string();
-            match spawn_clip(player.clone(), vid, t.id.clone(), pos, q) {
+            match spawn_clip(player.clone(), vid, t.id.clone(), pos, q, taken_pre) {
                 Ok(a) => {
                     crate::config::log(format!("YouTube: видео-режим — {} с {:.1} с, {}p ({reason})", t.id, pos, q.label));
                     cur = Some(a);
@@ -367,6 +456,28 @@ fn watch(player: Player) {
                 Err(e) => {
                     crate::config::log(format!("YouTube: {e}"));
                     fail_until = Some(Instant::now() + Duration::from_secs(3));
+                }
+            }
+        }
+        // Префетч видео следующего трека под конец текущего (как аудио в player.rs):
+        // заранее получаем ссылку и поднимаем локальный сервер, чтобы переключение было быстрым.
+        let near_end = st.duration > 0.0 && st.duration - st.position <= 30.0 && st.playing;
+        if near_end && cur.is_some() && pre.is_none() && pre_rx.is_none() {
+            if let Some(n) = st.upcoming.first().filter(|u| u.id.starts_with("yt:") && u.id != t.id) {
+                let key = (n.id.clone(), q.label.to_string());
+                if pre_failed.as_ref() != Some(&key) {
+                    let vid = n.id.trim_start_matches("yt:").to_string();
+                    let tid = n.id.clone();
+                    let ql = q.label.to_string();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let q2 = q;
+                    let ql2 = ql.clone();
+                    let _ = crate::config::log(format!("YouTube: префетч видео следующего трека {tid} {ql}p"));
+                    let _ = std::thread::Builder::new().name("yt-video-pre".into()).spawn(move || {
+                        let res = open_video(&vid, q2).map(|(url, server)| Prefetch { track_id: tid, quality: ql2, url, server });
+                        let _ = tx.send(res);
+                    });
+                    pre_rx = Some((n.id.clone(), ql, rx));
                 }
             }
         }

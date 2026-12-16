@@ -489,24 +489,24 @@ export component FullscreenPlayer inherits Rectangle {
         width: root.width;
         height: root.height;
         background: #000000;
-        if App.yt-frame.width > 0: Image {
+        // Пока нет первого кадра видео (старт/смена трека) — обложка трека на весь экран.
+        Image {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            source: App.cover-big.width > 0 ? App.cover-big : App.cover;
+            image-fit: cover;
+        }
+        // Кадр видео проявляется поверх обложки (без чёрной вспышки на старте/смене трека).
+        Image {
             x: 0;
             y: 0;
             width: parent.width;
             height: parent.height;
             source: App.yt-frame;
-        }
-        if App.yt-frame.width <= 0: Text {
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: parent.height;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            text: "Загружаем видео…";
-            font-size: 18px;
-            font-weight: 600;
-            color: #ffffff99;
+            opacity: App.yt-frame.width > 0 ? 1 : 0;
+            animate opacity { duration: App.motion ? 450ms : 0ms; easing: ease-out; }
         }
         // Затемнение снизу под подписи и управление.
         Rectangle {

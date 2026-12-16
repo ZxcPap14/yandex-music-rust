@@ -53,7 +53,7 @@ fn decode(bytes: &[u8], px: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
         } else {
             ((px as u64 * img.width() as u64 / img.height() as u64).max(1) as u32, px)
         };
-        img = image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle);
+        img = image::imageops::resize(&img, w, h, image::imageops::FilterType::CatmullRom);
     }
     Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
@@ -105,7 +105,33 @@ fn ytimg_client() -> &'static Client {
     })
 }
 
-fn fetch_sc_image(http: &Client, src: &str, url: &str) -> Result<Vec<u8>, String> {
+/// Превью YouTube (`i.ytimg.com/vi/<id>/hqdefault.jpg`) в более высоком качестве под нужный
+/// размер: стандартные hqdefault (480x360) для крупной обложки мылят, берём maxresdefault/hq720/
+/// sddefault, с откатом на меньшие (maxresdefault есть не у всех роликов).
+fn yt_thumb_candidates(src: &str, px: u32) -> Vec<String> {
+    let rest = src
+        .strip_prefix("https://i.ytimg.com/")
+        .or_else(|| src.strip_prefix("http://i.ytimg.com/"))
+        .or_else(|| src.strip_prefix("https://img.youtube.com/"))
+        .or_else(|| src.strip_prefix("http://img.youtube.com/"));
+    let Some(rest) = rest else { return vec![src.to_string()] };
+    let Some((dir, file)) = rest.rsplit_once('/') else { return vec![src.to_string()] };
+    // Меняем только стандартные имена превью, остальные адреса (webp, кадры) не трогаем.
+    let stem = file.split(['?', '.']).next().unwrap_or("");
+    if !matches!(stem, "default" | "mqdefault" | "hqdefault" | "sddefault" | "maxresdefault" | "hq720") {
+        return vec![src.to_string()];
+    }
+    let names: &[&str] = if px <= 100 {
+        &["mqdefault", "hqdefault", "default"]
+    } else if px <= 360 {
+        &["sddefault", "hq720", "hqdefault"]
+    } else {
+        &["maxresdefault", "hq720", "sddefault", "hqdefault"]
+    };
+    names.iter().map(|n| format!("https://i.ytimg.com/{dir}/{n}.jpg")).collect()
+}
+
+fn fetch_sc_image(http: &Client, src: &str, url: &str, px: u32) -> Result<Vec<u8>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let rest = ["https://i1.sndcdn.com/", "https://i2.sndcdn.com/", "https://i3.sndcdn.com/", "https://i4.sndcdn.com/"]
@@ -115,23 +141,34 @@ fn fetch_sc_image(http: &Client, src: &str, url: &str) -> Result<Vec<u8>, String
         // Обложки YouTube (i.ytimg.com): сначала напрямую (zapret), если не вышло — резервный прокси.
         let is_yt = src.contains("ytimg.com") || src.contains("googleusercontent.com") || src.contains("ggpht.com");
         let to = if is_yt { Duration::from_secs(6) } else { SC_TIMEOUT };
-        let first = http.get(src).timeout(to).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes());
-        let got = match first {
-            Ok(b) => Ok(b),
-            Err(e) if is_yt => {
-                log(format!("обложка {url}: напрямую не вышло ({}) — пробую прокси", crate::config::chain(&e)));
-                ytimg_client().get(src).timeout(to).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes())
-            }
-            Err(e) => Err(e),
+        let candidates = if src.contains("ytimg.com") || src.contains("youtube.com") {
+            yt_thumb_candidates(src, px)
+        } else {
+            vec![src.to_string()]
         };
-        return match got {
-            Ok(b) => Ok(b.to_vec()),
-            Err(e) => {
-                let msg = crate::config::chain(&e);
-                log(format!("обложка {url}: {msg}"));
-                Err(msg)
+        let mut last = String::from("нет вариантов");
+        for cand in &candidates {
+            let first = http.get(cand).timeout(to).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes());
+            let got = match first {
+                Ok(b) => Ok(b),
+                Err(e) if is_yt => {
+                    log(format!("обложка {url}: напрямую не вышло ({}) — пробую прокси", crate::config::chain(&e)));
+                    ytimg_client().get(cand).timeout(to).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes())
+                }
+                Err(e) => Err(e),
+            };
+            match got {
+                Ok(b) if !b.is_empty() => return Ok(b.to_vec()),
+                Ok(_) => last = "пустой ответ".into(),
+                Err(e) => last = crate::config::chain(&e),
             }
-        };
+            // Сеть/прокси не отвечают — остальные варианты размера тоже не скачаются.
+            if last.contains("error sending request") || last.contains("timed out") || last.contains("Connect") {
+                break;
+            }
+        }
+        log(format!("обложка {url}: {last}"));
+        return Err(last);
     };
     let start = NEXT.fetch_add(1, Ordering::Relaxed) % 3;
     let fail = |msg: String| -> String {
@@ -169,7 +206,7 @@ fn worker(http: Client, queue: Queue) {
             (url, px)
         };
         let src = url.rsplit_once('#').map_or(url.as_str(), |(u, _)| u);
-        let buf = fetch_sc_image(&http, src, &url).ok().and_then(|b| decode(&b, px));
+        let buf = fetch_sc_image(&http, src, &url, px).ok().and_then(|b| decode(&b, px));
         let _ = slint::invoke_from_event_loop(move || {
             CURRENT.with(|c| {
                 if let Some(images) = c.borrow().as_ref() {

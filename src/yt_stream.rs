@@ -15,6 +15,11 @@ use std::time::{Duration, Instant};
 
 const CHUNK: usize = 512 * 1024;
 const AHEAD: usize = 6;
+/// Сколько кусков позади читаемой позиции ещё держим в памяти (остальное выкидываем).
+const KEEP_BEHIND: usize = 2;
+
+/// Досрочное получение свежего URL видео (когда googlevideo ответил 403).
+pub type Refresh = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 struct State {
     chunks: HashMap<usize, Arc<Vec<u8>>>,
@@ -72,7 +77,7 @@ fn probe_size(url: &str) -> u64 {
     try_one(false).or_else(|| try_one(true)).unwrap_or(0)
 }
 
-fn fetch_range(url: &str, start: u64, end: u64, stop: &AtomicBool) -> Option<Vec<u8>> {
+fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, refresh: Option<&Refresh>) -> Option<Vec<u8>> {
     let want = end.saturating_sub(start) + 1;
     let direct = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(6))
@@ -86,6 +91,7 @@ fn fetch_range(url: &str, start: u64, end: u64, stop: &AtomicBool) -> Option<Vec
         .build()
         .ok();
     let mut last_err = String::from("нет попыток");
+    let mut refreshed = false;
     for attempt in 0..8u32 {
         if stop.load(Ordering::Relaxed) {
             return None;
@@ -97,15 +103,18 @@ fn fetch_range(url: &str, start: u64, end: u64, stop: &AtomicBool) -> Option<Vec
             last_err = "клиент не создан".into();
             continue;
         };
+        let current = url.lock().unwrap().clone();
+        let mut forbidden = false;
         let res: Result<Vec<u8>, String> = (|| {
             let r = cli
-                .get(url)
+                .get(&current)
                 .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
                 .header(reqwest::header::ACCEPT, "*/*")
                 .timeout(Duration::from_secs(if use_proxy { 4 } else { 3 }))
                 .send()
                 .map_err(|e| e.to_string())?;
             if !r.status().is_success() {
+                forbidden = r.status().as_u16() == 403;
                 return Err(format!("http {}", r.status().as_u16()));
             }
             let b = r.bytes().map_err(|e| e.to_string())?;
@@ -131,13 +140,26 @@ fn fetch_range(url: &str, start: u64, end: u64, stop: &AtomicBool) -> Option<Vec
             attempt + 1,
             if use_proxy { "прокси" } else { "напрямую" }
         ));
-        thread::sleep(Duration::from_millis(120 * (attempt as u64 + 1)));
+        // 403 = ссылка на googlevideo протухла: один раз берём свежую и сразу повторяем.
+        if forbidden && !refreshed {
+            refreshed = true;
+            if let Some(fresh) = refresh.and_then(|f| f()) {
+                let _ = crate::config::log(format!(
+                    "YouTube stream: 403 — повторное получение ссылки, кусок {start}-{end}, попытка {}",
+                    attempt + 1
+                ));
+                *url.lock().unwrap() = fresh;
+                continue;
+            }
+        }
+        let backoff = if forbidden { 60 } else { 120 * (attempt as u64 + 1) };
+        thread::sleep(Duration::from_millis(backoff));
     }
     let _ = crate::config::log(format!("YouTube stream: кусок {start}-{end} не скачан за 8 попыток: {last_err}"));
     None
 }
 
-fn spawn_fetch(shared: Shared, url: Arc<String>, total: u64, idx: usize, stop: Arc<AtomicBool>) {
+fn spawn_fetch(shared: Shared, url: Arc<Mutex<String>>, total: u64, idx: usize, stop: Arc<AtomicBool>, refresh: Option<Refresh>) {
     {
         let mut s = shared.0.lock().unwrap();
         if s.stop || s.chunks.contains_key(&idx) || !s.inflight.insert(idx) {
@@ -147,7 +169,7 @@ fn spawn_fetch(shared: Shared, url: Arc<String>, total: u64, idx: usize, stop: A
     let _ = thread::Builder::new().name("yt-chunk".into()).spawn(move || {
         let start = (idx * CHUNK) as u64;
         let end = ((idx + 1) * CHUNK - 1).min(total.saturating_sub(1) as usize) as u64;
-        let data = fetch_range(&url, start, end, &stop);
+        let data = fetch_range(&url, start, end, &stop, refresh.as_ref());
         let mut s = shared.0.lock().unwrap();
         s.inflight.remove(&idx);
         if !s.stop {
@@ -159,7 +181,14 @@ fn spawn_fetch(shared: Shared, url: Arc<String>, total: u64, idx: usize, stop: A
     });
 }
 
-fn wait_chunk(shared: &Shared, url: &Arc<String>, total: u64, stop: &Arc<AtomicBool>, idx: usize) -> Option<Arc<Vec<u8>>> {
+fn wait_chunk(
+    shared: &Shared,
+    url: &Arc<Mutex<String>>,
+    total: u64,
+    stop: &Arc<AtomicBool>,
+    idx: usize,
+    refresh: &Option<Refresh>,
+) -> Option<Arc<Vec<u8>>> {
     let count = (total as usize + CHUNK - 1) / CHUNK;
     loop {
         {
@@ -172,7 +201,7 @@ fn wait_chunk(shared: &Shared, url: &Arc<String>, total: u64, stop: &Arc<AtomicB
             }
         }
         for i in idx..(idx + AHEAD).min(count) {
-            spawn_fetch(shared.clone(), url.clone(), total, i, stop.clone());
+            spawn_fetch(shared.clone(), url.clone(), total, i, stop.clone(), refresh.clone());
         }
         let s = shared.0.lock().unwrap();
         if s.chunks.contains_key(&idx) {
@@ -185,7 +214,7 @@ fn wait_chunk(shared: &Shared, url: &Arc<String>, total: u64, stop: &Arc<AtomicB
     }
 }
 
-fn handle_conn(mut stream: TcpStream, shared: Shared, url: Arc<String>, total: u64, stop: Arc<AtomicBool>) {
+fn handle_conn(mut stream: TcpStream, shared: Shared, url: Arc<Mutex<String>>, total: u64, stop: Arc<AtomicBool>, refresh: Option<Refresh>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
     let mut head = Vec::new();
@@ -250,7 +279,7 @@ fn handle_conn(mut stream: TcpStream, shared: Shared, url: Arc<String>, total: u
     let mut reason = "до конца";
     while pos <= end && !stop.load(Ordering::Relaxed) {
         let idx = (pos as usize) / CHUNK;
-        let Some(chunk) = wait_chunk(&shared, &url, total, &stop, idx) else {
+        let Some(chunk) = wait_chunk(&shared, &url, total, &stop, idx, &refresh) else {
             reason = "остановлен/нет куска";
             break;
         };
@@ -265,12 +294,26 @@ fn handle_conn(mut stream: TcpStream, shared: Shared, url: Arc<String>, total: u
             break;
         }
         pos += n as u64;
+        // Память: держим только окно вокруг читаемой позиции; выкинутое при перемотке
+        // назад докачается заново (spawn_fetch не видит кусок в chunks и запускает загрузку).
+        {
+            let keep_from = idx.saturating_sub(KEEP_BEHIND);
+            let keep_to = idx + AHEAD + 4;
+            let mut s = shared.0.lock().unwrap();
+            s.chunks.retain(|k, _| *k >= keep_from && *k <= keep_to);
+        }
     }
     let _ = crate::config::log(format!("YouTube stream: соединение закрыто ({reason}), отдано {} байт", pos - start));
 }
 
 /// Поднимает локальный сервер для файла `url` размера `size` (0 — размер выясняется запросом).
+#[allow(dead_code)]
 pub fn serve(url: &str, size: u64) -> Result<VideoServer, String> {
+    serve_with(url, size, None)
+}
+
+/// То же, но с получением свежего URL по 403 от googlevideo (ссылка протухла при воспроизведении).
+pub fn serve_with(url: &str, size: u64, refresh: Option<Refresh>) -> Result<VideoServer, String> {
     let total = if size > 0 { size } else { probe_size(url) };
     if total == 0 {
         return Err("YouTube видео: не удалось узнать размер видеофайла".into());
@@ -283,7 +326,7 @@ pub fn serve(url: &str, size: u64) -> Result<VideoServer, String> {
     let stop = Arc::new(AtomicBool::new(false));
     let sh2 = shared.clone();
     let st2 = stop.clone();
-    let url_arc = Arc::new(url.to_string());
+    let url_arc = Arc::new(Mutex::new(url.to_string()));
     thread::Builder::new()
         .name("yt-http".into())
         .spawn(move || loop {
@@ -296,8 +339,9 @@ pub fn serve(url: &str, size: u64) -> Result<VideoServer, String> {
                     let sh = sh2.clone();
                     let u = url_arc.clone();
                     let st = st2.clone();
+                    let rf = refresh.clone();
                     let _ = thread::Builder::new().name("yt-http-conn".into()).spawn(move || {
-                        handle_conn(stream, sh, u, total, st);
+                        handle_conn(stream, sh, u, total, st, rf);
                     });
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(25)),

@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Короткий фейд при смене/остановке трека, мс (не путать с кроссфейдом).
+const FADE_MS: i32 = 180;
+
 #[derive(Clone, PartialEq, Default, Debug)]
 pub enum Status {
     #[default]
@@ -580,6 +583,8 @@ struct Engine {
     notify: Notify,
     eq: Arc<EqParams>,
     audio: Option<(OutputStream, rodio::OutputStreamHandle, Sink)>,
+    /// Прошлый sink: коротко догасает после смены трека, потом отпускается.
+    retiring: Option<(Sink, Instant)>,
     fade: crate::crossfade::Control,
     crossfade_seconds: u8,
     song_tempo: Option<crate::crossfade::tempo::Tempo>,
@@ -669,6 +674,7 @@ impl Engine {
             notify,
             eq,
             audio: None,
+            retiring: None,
             fade: Default::default(),
             crossfade_seconds: 0,
             song_tempo: None,
@@ -771,9 +777,14 @@ impl Engine {
     /// завис на чтении из сети) и вешал весь движок — поэтому только drop.
     fn fresh_sink(&mut self) {
         let Some((_, handle, sink)) = &mut self.audio else { return };
-        if let Ok(new_sink) = Sink::try_new(handle) {
-            *sink = new_sink;
-        }
+        let Ok(new_sink) = Sink::try_new(handle) else { return };
+        // Старый звук не обрываем: короткий фейд-аут на его управлении, и sink доживает
+        // до конца фейда в `retiring`. Новый трек получает своё управление с фейд-ином.
+        self.fade.start(-FADE_MS, 0, Default::default());
+        let old = std::mem::replace(sink, new_sink);
+        self.retiring = Some((old, Instant::now() + Duration::from_millis(FADE_MS as u64 + 40)));
+        self.fade = Default::default();
+        self.fade.start(FADE_MS, 0, Default::default());
     }
 
     fn ensure_audio(&mut self) -> bool {
@@ -1210,6 +1221,9 @@ impl Engine {
 
     fn tick(&mut self) {
         self.next_tick = Duration::from_millis(200);
+        if self.retiring.as_ref().is_some_and(|(_, at)| Instant::now() >= *at) {
+            self.retiring = None;
+        }
         if let Some(probe) = &mut self.mix_probe {
             probe.poll();
             if probe.pending.is_none() && (probe.gen != self.gen || probe.seconds != self.crossfade_seconds || probe.advanced != crate::crossfade::models::ready()
@@ -1449,15 +1463,19 @@ impl Engine {
             }
             Cmd::LikeTrack(t) => self.toggle_like(t),
             Cmd::Dislike => {
-                if let (Some(api), Some(t)) = (self.api.clone(), self.current.as_ref()) {
-                    let id = t.full_id();
-                    let uid = self.uid.clone();
-                    let tx = self.tx.clone();
-                    let _ = self.bg.send(Box::new(move || {
-                        if let Err(e) = api.dislike(&uid, &id) {
-                            let _ = tx.send(Msg::Error(format!("Дизлайк не сохранился: {e}")));
-                        }
-                    }));
+                // У треков SoundCloud/YouTube нет дизлайка в Яндексе — просто пропускаем.
+                let ours = self.current.as_ref().is_some_and(|t| t.id.starts_with("sc:") || t.id.starts_with("yt:"));
+                if !ours {
+                    if let (Some(api), Some(t)) = (self.api.clone(), self.current.as_ref()) {
+                        let id = t.full_id();
+                        let uid = self.uid.clone();
+                        let tx = self.tx.clone();
+                        let _ = self.bg.send(Box::new(move || {
+                            if let Err(e) = api.dislike(&uid, &id) {
+                                let _ = tx.send(Msg::Error(format!("Дизлайк не сохранился: {e}")));
+                            }
+                        }));
+                    }
                 }
                 self.advance(End::Dislike);
             }
@@ -1643,8 +1661,9 @@ impl Engine {
     }
 
     fn toggle_like(&mut self, t: Track) {
-        // Лайки живут в Яндексе: id SoundCloud там смысла не имеет.
-        if t.id.starts_with("sc:") {
+        // Лайки живут в Яндексе: id SoundCloud и YouTube Music там смысла не имеют
+        // (их лайкает sc_ui::sc_toggle_like).
+        if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
             return;
         }
         let Some(api) = self.api.clone() else { return };
@@ -2101,6 +2120,27 @@ impl Engine {
 
     // ---------- загрузка ----------
 
+    /// Длительность для таймеров: у треков YouTube из поиска/подборок `duration_ms` бывает 0 —
+    /// берём её из уже загруженных метаданных потока и запоминаем в текущем треке и очереди.
+    fn apply_known_duration(&mut self, t: &mut Track) -> u64 {
+        if t.duration_ms == 0 && t.id.starts_with("yt:") {
+            let d = crate::yt::cached_duration_ms(&t.id);
+            if d > 0 {
+                t.duration_ms = d;
+                if let Some(cur) = &mut self.current {
+                    cur.duration_ms = d;
+                }
+                for q in self.queue.iter_mut() {
+                    if q.id == t.id && q.duration_ms == 0 {
+                        q.duration_ms = d;
+                    }
+                }
+                crate::sc::fix_duration(&t.id, d);
+            }
+        }
+        t.duration_ms
+    }
+
     fn start_current(&mut self) {
         self.retry_current = false;
         self.song_cue = 0.0; self.song_tempo = None;
@@ -2109,7 +2149,8 @@ impl Engine {
         self.loaded = false;
         self.listen = None;
         self.current_buf = None;
-        let Some(t) = self.current.clone() else { return };
+        let Some(mut t) = self.current.clone() else { return };
+        let known_ms = self.apply_known_duration(&mut t);
         // Как у оригинала, трек начат сразу, а не когда докачался: иначе пропуск до загрузки
         // не доходит до волны, и она отдаёт этот трек снова.
         self.begin_listen(&t, false);
@@ -2119,7 +2160,7 @@ impl Engine {
             s.audio = Default::default();
             s.track = Some(t.clone());
             s.position = 0.0;
-            s.duration = t.duration_ms as f32 / 1000.0;
+            s.duration = known_ms as f32 / 1000.0;
             s.loading = true;
         }
         if let Some(overlap) = self.overlap.take() {
@@ -2140,7 +2181,16 @@ impl Engine {
                         let mut state = self.sh();
                         state.audio = audio;
                         state.loading = false;
-                        if replacement && self.media_seconds > 0.0 { state.duration = self.media_seconds; }
+                        // Раньше длительность тут обновлялась только для подмены: при автопереходе
+                        // с кроссфейдом у следующего трека с неизвестной длительностью таймеры
+                        // застревали на 00:00.
+                        if (replacement || t.duration_ms == 0) && self.media_seconds > 0.0 {
+                            state.duration = self.media_seconds;
+                        } else if t.duration_ms > 0 {
+                            state.duration = t.duration_ms as f32 / 1000.0;
+                        } else {
+                            state.duration = self.media_seconds;
+                        }
                     }
                     let elapsed = self.sink().map_or(0.0, |sink| sink.get_pos().as_secs_f32());
                     if let Some(listen) = &mut self.listen {
@@ -2345,16 +2395,7 @@ impl Engine {
         let Some(mut t) = self.current.clone() else { return };
         // У треков из поиска YouTube длительность в списке неизвестна (0) — берём её из
         // уже полученных метаданных yt-dlp, иначе полоса и таймеры застревают на 00:00.
-        if t.duration_ms == 0 && t.id.starts_with("yt:") {
-            let d = crate::yt::cached_duration_ms(&t.id);
-            if d > 0 {
-                t.duration_ms = d;
-                if let Some(cur) = &mut self.current {
-                    cur.duration_ms = d;
-                }
-                crate::sc::fix_duration(&t.id, d);
-            }
-        }
+        self.apply_known_duration(&mut t);
         if !self.ensure_audio() {
             self.error("Не найдено аудиоустройство");
             self.paused = true;
@@ -2362,10 +2403,11 @@ impl Engine {
             self.sh().loading = false;
             return;
         }
-        let src = Eq::new(src, self.eq.clone(), self.fade.clone());
         let vol = self.volume * self.volume;
         let paused = self.paused;
+        // fresh_sink заводит новое управление фейдом (короткий фейд-ин), поэтому Eq — после него.
         self.fresh_sink();
+        let src = Eq::new(src, self.eq.clone(), self.fade.clone());
         if let Some(sink) = self.sink() {
             sink.set_volume(vol);
             sink.append(src);

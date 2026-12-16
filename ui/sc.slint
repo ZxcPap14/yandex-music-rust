@@ -887,16 +887,18 @@ component ScPlaylistGrid inherits Rectangle {
     in property <length> cover-h: 0px;
     callback open(string);
     property <int> shown: root.items.length > root.limit ? root.limit : root.items.length;
-    property <length> gap: 14px;
+    property <length> gap: 10px;
     property <length> cw: (self.width - 3 * self.gap) / 4;
     property <length> ch: root.cover-h > 0px ? root.cover-h : root.cw;
-    height: ceil(root.shown / 4) * (root.ch + 54px);
+    // Высота строки: обложка + подпись (6 + 16 + 2 + 14 = 38) + запас 4.
+    property <length> row-h: root.ch + 42px;
+    height: ceil(root.shown / 4) * root.row-h;
     for card[i] in root.items: Rectangle {
         visible: i < root.limit;
         x: mod(i, 4) * (root.cw + root.gap);
-        y: floor(i / 4) * (root.ch + 54px);
+        y: floor(i / 4) * root.row-h;
         width: root.cw;
-        height: root.ch + 50px;
+        height: root.row-h;
         VerticalLayout {
             x: 0;
             y: 0;
@@ -906,29 +908,29 @@ component ScPlaylistGrid inherits Rectangle {
             padding: 0px;
             Rectangle {
                 height: root.ch;
-                border-radius: 14px;
+                border-radius: 12px;
                 clip: true;
                 background: @linear-gradient(135deg, #ff8a2b 0%, #ff2d78 55%, #7c3aed 100%);
                 if card.cover.width > 0: Cover {
                     width: parent.width;
                     height: parent.height;
-                    radius: 14px;
+                    radius: 12px;
                     source: card.cover;
                 }
             }
-            Rectangle { height: 10px; }
+            Rectangle { height: 6px; }
             Text {
                 text: card.title;
                 overflow: elide;
-                font-size: 13px;
+                font-size: 12px;
                 font-weight: 700;
                 color: #f4f4f5;
             }
-            Rectangle { height: 4px; }
+            Rectangle { height: 2px; }
             Text {
                 text: card.subtitle;
                 overflow: elide;
-                font-size: 11px;
+                font-size: 10.5px;
                 color: #8d8d95;
             }
             Rectangle { vertical-stretch: 1; }
@@ -1834,8 +1836,10 @@ export component ScHistoryPage inherits Rectangle {
 
 export component ScPlaylistsPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> sec-slot: 38px + 2 * ((root.width - 64px - 42px) / 4 + 54px);
-    property <length> body-h: App.service == 2 ? (150px + App.sc-sections.length * self.sec-slot + 40px) : (160px + ceil(min(App.sc-playlists.length, 24) / 4) * ((root.width - 64px - 42px) / 4 + 54px) + 40px);
+    // Строка сетки: обложка (ширина колонки) + подпись; слот секции: заголовок + 2 ряда.
+    property <length> row-h: (root.width - 64px - 30px) / 4 + 42px;
+    property <length> sec-slot: 28px + 2 * root.row-h;
+    property <length> body-h: App.service == 2 ? (126px + App.sc-sections.length * self.sec-slot + 24px) : (126px + ceil(min(App.sc-playlists.length, 24) / 4) * root.row-h + 24px);
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1846,17 +1850,17 @@ export component ScPlaylistsPage inherits Rectangle {
 
     Rectangle {
         x: 32px;
-        y: 28px;
-        width: 88px;
-        height: 88px;
-        border-radius: 20px;
+        y: 22px;
+        width: 72px;
+        height: 72px;
+        border-radius: 16px;
         clip: true;
         background: App.service == 2 ? @linear-gradient(135deg, #ff2d20 0%, #e60000 55%, #7f1d1d 100%) : @linear-gradient(135deg, #ff8a00 0%, #ff5500 55%, #c026d3 100%);
-        ListGlyph { x: 23px; y: 23px; gsize: 42px; ink: #ffffff; }
+        ListGlyph { x: 19px; y: 19px; gsize: 34px; ink: #ffffff; }
     }
     Text {
-        x: 142px;
-        y: 38px;
+        x: 120px;
+        y: 26px;
         text: App.service == 2 ? "YOUTUBE MUSIC" : "КОЛЛЕКЦИЯ";
         font-size: 11px;
         font-weight: 700;
@@ -1864,44 +1868,44 @@ export component ScPlaylistsPage inherits Rectangle {
         color: App.service == 2 ? #ff6b62 : #ffb188;
     }
     Text {
-        x: 142px;
-        y: 58px;
+        x: 120px;
+        y: 42px;
         text: App.service == 2 ? "Миксы и подборки" : "Плейлисты";
-        font-size: 27px;
+        font-size: 23px;
         font-weight: 800;
         color: #f4f4f5;
     }
     Text {
-        x: 142px;
-        y: 96px;
-        width: parent.width - 180px;
+        x: 120px;
+        y: 78px;
+        width: parent.width - 156px;
         text: App.service == 2 ? "YouTube Music — подборки по настроению, миксы, новинки и чарты" : "Ваши плейлисты SoundCloud — включая приватные";
-        font-size: 12.5px;
+        font-size: 12px;
         color: #8d8d95;
     }
 
     if App.sc-loading: StatusText {
         x: 32px;
-        y: 160px;
+        y: 120px;
         width: parent.width - 64px;
         text: App.service == 2 ? "Загружаем подборки…" : "Загружаем плейлисты…";
     }
     if !App.sc-loading && App.sc-error != "": StatusText {
         x: 32px;
-        y: 160px;
+        y: 120px;
         width: parent.width - 64px;
         text: App.sc-error;
         error: true;
     }
     if App.service != 2 && !App.sc-loading && App.sc-error == "" && App.sc-empty != "" && App.sc-playlists.length == 0: StatusText {
         x: 32px;
-        y: 160px;
+        y: 120px;
         width: parent.width - 64px;
         text: App.sc-empty;
     }
     if App.service != 2 && !App.sc-loading && App.sc-error == "" && App.sc-playlists.length > 0: Rectangle {
         x: 32px;
-        y: 150px;
+        y: 118px;
         width: parent.width - 64px;
         ScPlaylistGrid {
             width: parent.width;
@@ -1912,26 +1916,26 @@ export component ScPlaylistsPage inherits Rectangle {
     }
     if App.service == 2 && !App.sc-loading && App.sc-error == "" && App.sc-sections.length > 0: Rectangle {
         x: 32px;
-        y: 150px;
+        y: 118px;
         width: parent.width - 64px;
-        height: parent.height - 150px;
+        height: parent.height - 118px;
         background: transparent;
         for sec[i] in App.sc-sections: Rectangle {
             x: 0;
             y: i * root.sec-slot;
             width: parent.width;
-            height: 38px + ceil(min(sec.items.length, 8) / 4) * ((root.width - 64px - 42px) / 4 + 54px);
+            height: 28px + ceil(min(sec.items.length, 8) / 4) * root.row-h;
             background: transparent;
             Text {
                 x: 0;
                 y: 0;
                 text: sec.title;
-                font-size: 17px;
+                font-size: 15px;
                 font-weight: 800;
                 color: #f4f4f5;
             }
             ScPlaylistGrid {
-                y: 32px;
+                y: 24px;
                 width: parent.width;
                 items: sec.items;
                 limit: 8;
