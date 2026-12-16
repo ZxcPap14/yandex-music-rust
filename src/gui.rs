@@ -1082,7 +1082,8 @@ impl Ctx {
             title: t.title.clone().into(),
             version: t.version.clone().into(),
             artists: t.artists.clone().into(),
-            duration: mm_ss(t.duration_ms).into(),
+            // У результатов поиска YouTube длительность неизвестна (0) — не показываем «00:00».
+            duration: if t.duration_ms == 0 { String::new() } else { mm_ss(t.duration_ms) }.into(),
             cover: Image::default(),
             liked: if t.id.starts_with("sc:") || t.id.starts_with("yt:") { crate::sc::is_liked(&t.id) } else { player.is_liked(&t.id) },
             explicit: t.explicit,
