@@ -220,7 +220,7 @@ fn worker(http: Client, queue: Queue) {
 
 impl Images {
     pub fn new(lite: bool) -> Images {
-        let http = Client::builder().timeout(Duration::from_secs(30)).build().expect("http client");
+        let http = crate::http_tls::builder().timeout(Duration::from_secs(30)).build().expect("http client");
         let queue: Queue = Default::default();
         for i in 0..WORKERS {
             let (http, queue) = (http.clone(), queue.clone());

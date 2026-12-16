@@ -16,6 +16,7 @@ mod audio_decoder;
 mod flac;
 mod gui;
 mod history;
+mod http_tls;
 mod i18n;
 mod images;
 mod landing;

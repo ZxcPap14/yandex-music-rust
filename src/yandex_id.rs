@@ -44,7 +44,7 @@ pub fn cached() -> Option<Svgs> {
 
 /// Скачать код Яндекс ID и собрать иконки. Долго: звать из фонового потока.
 pub fn download() -> Result<Svgs, String> {
-    let http = reqwest::blocking::Client::builder()
+    let http = crate::http_tls::builder()
         .timeout(Duration::from_secs(20))
         .connect_timeout(Duration::from_secs(5))
         .build()

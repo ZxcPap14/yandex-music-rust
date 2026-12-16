@@ -41,7 +41,7 @@ const AUDIO_CACHE: usize = 3;
 fn http() -> &'static reqwest::blocking::Client {
     static C: OnceLock<reqwest::blocking::Client> = OnceLock::new();
     C.get_or_init(|| {
-        reqwest::blocking::Client::builder()
+        crate::http_tls::builder()
             .timeout(Duration::from_secs(30))
             // Свежие соединения на каждый кусок: DPI убивает keep-alive после ответа
             // длиннее ~16 КБ (проверено: второй запрос на том же соединении отваливается).
@@ -56,7 +56,7 @@ fn http() -> &'static reqwest::blocking::Client {
 fn chunk_http() -> &'static reqwest::blocking::Client {
     static C: OnceLock<reqwest::blocking::Client> = OnceLock::new();
     C.get_or_init(|| {
-        reqwest::blocking::Client::builder()
+        crate::http_tls::builder()
             .timeout(Duration::from_secs(4))
             .pool_max_idle_per_host(0)
             .user_agent(UA)

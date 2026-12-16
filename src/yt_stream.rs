@@ -51,14 +51,7 @@ impl Drop for VideoServer {
 }
 
 fn probe_size(url: &str) -> u64 {
-    let try_one = |proxy: bool| -> Option<u64> {
-        let mut b = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(6))
-            .pool_max_idle_per_host(0);
-        if proxy {
-            b = b.proxy(reqwest::Proxy::all(crate::yt::PROXY).ok()?);
-        }
-        let cli = b.build().ok()?;
+    let fetch = |cli: &reqwest::blocking::Client| -> Option<u64> {
         let r = cli
             .get(url)
             .header(reqwest::header::RANGE, "bytes=0-0")
@@ -75,19 +68,38 @@ fn probe_size(url: &str) -> u64 {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.trim().parse::<u64>().ok())
     };
-    try_one(false)
-        .or_else(|| if crate::yt::proxy_available() { try_one(true) } else { None })
-        .unwrap_or(0)
+    if let Ok(cli) = crate::yt::direct_client(url, Duration::from_secs(4), Duration::from_secs(6)) {
+        if let Some(total) = fetch(&cli) {
+            return total;
+        }
+    }
+    if crate::yt::proxy_available() {
+        if let Ok(proxy) = reqwest::Proxy::all(crate::yt::PROXY) {
+            if let Ok(cli) = crate::http_tls::builder()
+                .proxy(proxy)
+                .timeout(Duration::from_secs(6))
+                .pool_max_idle_per_host(0)
+                .build()
+            {
+                if let Some(total) = fetch(&cli) {
+                    return total;
+                }
+            }
+        }
+    }
+    0
 }
 
-fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, refresh: Option<&Refresh>) -> Option<Vec<u8>> {
+fn fetch_range(
+    url: &Mutex<String>,
+    start: u64,
+    end: u64,
+    stop: &AtomicBool,
+    refresh: Option<&Refresh>,
+    refresh_gate: &Mutex<()>,
+) -> Option<Vec<u8>> {
     let want = end.saturating_sub(start) + 1;
-    let direct = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(6))
-        .pool_max_idle_per_host(0)
-        .build()
-        .ok();
-    let proxy = reqwest::blocking::Client::builder()
+    let proxy = crate::http_tls::builder()
         .proxy(reqwest::Proxy::all(crate::yt::PROXY).ok()?)
         .timeout(Duration::from_secs(8))
         .pool_max_idle_per_host(0)
@@ -104,19 +116,24 @@ fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, ref
         // Прокси — только если он реально слушает порт, и не чаще каждой третьей попытки:
         // остальные попытки прямые (на сетях без Hiddify прокси заведомо мёртв).
         let use_proxy = attempt % 3 == 2 && crate::yt::proxy_available();
+        let current = url.lock().unwrap().clone();
+        // Прямой клиент идёт через системный TLS (Schannel) — rustls к googlevideo на DPI-сетях нестабилен.
+        let direct = if use_proxy {
+            None
+        } else {
+            crate::yt::direct_client(&current, Duration::from_secs(4), Duration::from_secs(6)).ok()
+        };
         let cli = if use_proxy { proxy.as_ref() } else { direct.as_ref() };
         let Some(cli) = cli else {
             last_err = "клиент не создан".into();
             continue;
         };
-        let current = url.lock().unwrap().clone();
         let mut forbidden = false;
         let res: Result<Vec<u8>, String> = (|| {
             let r = cli
                 .get(&current)
                 .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
                 .header(reqwest::header::ACCEPT, "*/*")
-                .timeout(Duration::from_secs(if use_proxy { 8 } else { 6 }))
                 .send()
                 .map_err(|e| e.without_url().to_string())?;
             if !r.status().is_success() {
@@ -147,8 +164,14 @@ fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, ref
             if use_proxy { "прокси" } else { "напрямую" }
         ));
         // 403 = ссылка на googlevideo протухла: один раз берём свежую и сразу повторяем.
+        // Потоки с 403 ждут друг друга: иначе несколько кусков разом запускают yt-dlp.
         if forbidden && !refreshed {
             refreshed = true;
+            let _wait = refresh_gate.lock().unwrap();
+            if *url.lock().unwrap() != current {
+                // Пока ждали, ссылку уже обновил другой поток.
+                continue;
+            }
             if let Some(fresh) = refresh.and_then(|f| f()) {
                 let _ = crate::config::log(format!(
                     "YouTube stream: 403 — повторное получение ссылки, кусок {start}-{end}, попытка {}",
@@ -162,14 +185,22 @@ fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, ref
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_millis() as u64 % 150)
             .unwrap_or(0);
-        let backoff = if forbidden { 60 } else { 150 * (attempt as u64 + 1) + jitter };
+        let backoff = if forbidden { 250 } else { 150 * (attempt as u64 + 1) + jitter };
         thread::sleep(Duration::from_millis(backoff));
     }
     let _ = crate::config::log(format!("YouTube stream: кусок {start}-{end} не скачан за {attempts} попыток: {last_err}"));
     None
 }
 
-fn spawn_fetch(shared: Shared, url: Arc<Mutex<String>>, total: u64, idx: usize, stop: Arc<AtomicBool>, refresh: Option<Refresh>) {
+fn spawn_fetch(
+    shared: Shared,
+    url: Arc<Mutex<String>>,
+    total: u64,
+    idx: usize,
+    stop: Arc<AtomicBool>,
+    refresh: Option<Refresh>,
+    gate: Arc<Mutex<()>>,
+) {
     {
         let mut s = shared.0.lock().unwrap();
         if s.stop || s.chunks.contains_key(&idx) || !s.inflight.insert(idx) {
@@ -180,7 +211,7 @@ fn spawn_fetch(shared: Shared, url: Arc<Mutex<String>>, total: u64, idx: usize, 
     let spawned = thread::Builder::new().name("yt-chunk".into()).spawn(move || {
         let start = (idx * CHUNK) as u64;
         let end = ((idx + 1) * CHUNK - 1).min(total.saturating_sub(1) as usize) as u64;
-        let data = fetch_range(&url, start, end, &stop, refresh.as_ref());
+        let data = fetch_range(&url, start, end, &stop, refresh.as_ref(), &gate);
         let mut s = shared.0.lock().unwrap();
         s.inflight.remove(&idx);
         if !s.stop {
@@ -208,6 +239,7 @@ fn wait_chunk(
     stop: &Arc<AtomicBool>,
     idx: usize,
     refresh: &Option<Refresh>,
+    gate: &Arc<Mutex<()>>,
 ) -> Option<Arc<Vec<u8>>> {
     let count = (total as usize + CHUNK - 1) / CHUNK;
     loop {
@@ -227,7 +259,7 @@ fn wait_chunk(
             }
         }
         for i in idx..(idx + AHEAD).min(count) {
-            spawn_fetch(shared.clone(), url.clone(), total, i, stop.clone(), refresh.clone());
+            spawn_fetch(shared.clone(), url.clone(), total, i, stop.clone(), refresh.clone(), gate.clone());
         }
         let s = shared.0.lock().unwrap();
         if s.chunks.contains_key(&idx) {
@@ -240,7 +272,15 @@ fn wait_chunk(
     }
 }
 
-fn handle_conn(mut stream: TcpStream, shared: Shared, url: Arc<Mutex<String>>, total: u64, stop: Arc<AtomicBool>, refresh: Option<Refresh>) {
+fn handle_conn(
+    mut stream: TcpStream,
+    shared: Shared,
+    url: Arc<Mutex<String>>,
+    total: u64,
+    stop: Arc<AtomicBool>,
+    refresh: Option<Refresh>,
+    gate: Arc<Mutex<()>>,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
     let mut head = Vec::new();
@@ -305,7 +345,7 @@ fn handle_conn(mut stream: TcpStream, shared: Shared, url: Arc<Mutex<String>>, t
     let mut reason = "до конца";
     while pos <= end && !stop.load(Ordering::Relaxed) {
         let idx = (pos as usize) / CHUNK;
-        let Some(chunk) = wait_chunk(&shared, &url, total, &stop, idx, &refresh) else {
+        let Some(chunk) = wait_chunk(&shared, &url, total, &stop, idx, &refresh, &gate) else {
             reason = "остановлен/нет куска";
             break;
         };
@@ -353,6 +393,7 @@ pub fn serve_with(url: &str, size: u64, refresh: Option<Refresh>) -> Result<Vide
     let sh2 = shared.clone();
     let st2 = stop.clone();
     let url_arc = Arc::new(Mutex::new(url.to_string()));
+    let gate = Arc::new(Mutex::new(()));
     thread::Builder::new()
         .name("yt-http".into())
         .spawn(move || loop {
@@ -366,8 +407,9 @@ pub fn serve_with(url: &str, size: u64, refresh: Option<Refresh>) -> Result<Vide
                     let u = url_arc.clone();
                     let st = st2.clone();
                     let rf = refresh.clone();
+                    let gt = gate.clone();
                     let _ = thread::Builder::new().name("yt-http-conn".into()).spawn(move || {
-                        handle_conn(stream, sh, u, total, st, rf);
+                        handle_conn(stream, sh, u, total, st, rf, gt);
                     });
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(25)),

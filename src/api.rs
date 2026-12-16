@@ -1393,7 +1393,7 @@ fn short(s: &str) -> String {
 
 impl Api {
     pub fn new(token: &str) -> Self {
-        let http = Client::builder()
+        let http = crate::http_tls::builder()
             .timeout(Duration::from_secs(120))
             .connect_timeout(Duration::from_secs(10))
             .user_agent("Yandex-Music-API")

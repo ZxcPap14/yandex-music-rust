@@ -149,13 +149,19 @@ fn run_ytdlp(args: &[&str]) -> Result<std::process::Output, String> {
     if retry.status.success() { Ok(retry) } else { Ok(out) }
 }
 
-fn client() -> Res<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(12))
-        .pool_max_idle_per_host(0)
-        .build()
-        .map_err(|e| format!("YouTube: клиент — {e}"))
+/// Прямой клиент к googlevideo. На Windows он ходит через системный Schannel
+/// (`use_native_tls`): rustls-рукопожатие к googlevideo на сетях с DPI/zapret
+/// часто рвётся или висит, а Schannel (как у curl.exe) проходит стабильно.
+pub fn direct_client(_url: &str, connect_timeout: Duration, timeout: Duration) -> Res<reqwest::blocking::Client> {
+    let mut b = reqwest::blocking::Client::builder()
+        .connect_timeout(connect_timeout)
+        .timeout(timeout)
+        .pool_max_idle_per_host(0);
+    #[cfg(windows)]
+    {
+        b = b.use_native_tls();
+    }
+    b.build().map_err(|e| format!("YouTube: клиент — {e}"))
 }
 
 fn bare_id(id: &str) -> &str {
@@ -407,7 +413,7 @@ fn get_text(url: &str) -> Option<String> {
         r.take(4 * 1024 * 1024).read_to_string(&mut body).ok()?;
         (!body.is_empty()).then_some(body)
     };
-    let direct = reqwest::blocking::Client::builder()
+    let direct = crate::http_tls::builder()
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(10))
         .pool_max_idle_per_host(0)
@@ -419,7 +425,7 @@ fn get_text(url: &str) -> Option<String> {
     if !proxy_available() {
         return None;
     }
-    let proxy = reqwest::blocking::Client::builder()
+    let proxy = crate::http_tls::builder()
         .proxy(reqwest::Proxy::all(PROXY).ok()?)
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(10))
@@ -506,7 +512,7 @@ fn open_audio(url: &str, from: Option<u64>) -> Result<(reqwest::blocking::Respon
     // Прямые попытки: соединение с googlevideo на части сетей рвётся сразу, но вторая-третья
     // попытка проходит; прокси (если он есть) — только после них.
     for attempt in 0..3u32 {
-        let res = match client() {
+        let res = match direct_client(url, Duration::from_secs(4), Duration::from_secs(12)) {
             Ok(c) => with_range(c.get(url).header(reqwest::header::ACCEPT, "*/*"))
                 .send()
                 .map_err(|e| (None, format!("{}", e.without_url()))),
@@ -542,7 +548,7 @@ fn open_audio(url: &str, from: Option<u64>) -> Result<(reqwest::blocking::Respon
         return Err(direct_err);
     }
     let t1 = std::time::Instant::now();
-    let cli = reqwest::blocking::Client::builder()
+    let cli = crate::http_tls::builder()
         .proxy(reqwest::Proxy::all(PROXY).map_err(|e| (None, format!("YouTube: прокси - {e}")))?)
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(12))
@@ -885,7 +891,7 @@ fn innertube_with(endpoint: &str, body: Value, auth: Option<&YtAuth>) -> Res<Val
         r.json::<Value>().map_err(|e| format!("YouTube Music /{endpoint}: ответ — {}", e.without_url()))
     };
     let client = |proxy: bool| -> Result<reqwest::blocking::Client, String> {
-        let mut b = reqwest::blocking::Client::builder()
+        let mut b = crate::http_tls::builder()
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(12))
             .pool_max_idle_per_host(0);
@@ -1421,6 +1427,21 @@ mod tests {
     fn video_id_helpers() {
         assert_eq!(bare_id("yt:abc123"), "abc123");
         assert_eq!(bare_id("abc123"), "abc123");
+    }
+
+    #[test]
+    #[ignore]
+    fn live_direct_audio_range() {
+        let meta = info("NScsIjBG-g8").expect("info");
+        let cli = direct_client(&meta.audio_url, Duration::from_secs(4), Duration::from_secs(12)).expect("client");
+        let r = cli
+            .get(&meta.audio_url)
+            .header(reqwest::header::RANGE, "bytes=0-1023")
+            .header(reqwest::header::ACCEPT, "*/*")
+            .send()
+            .expect("send");
+        assert_eq!(r.status().as_u16(), 206);
+        assert_eq!(r.bytes().expect("body").len(), 1024);
     }
 
     #[test]

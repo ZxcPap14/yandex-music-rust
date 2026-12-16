@@ -37,7 +37,7 @@ pub struct Release {
 }
 
 fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+    crate::http_tls::builder()
         // GitHub API без User-Agent отвечает 403.
         .user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(30))

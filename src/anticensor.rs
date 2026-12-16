@@ -127,7 +127,7 @@ pub(crate) fn lyrics(track: &str) -> Option<crate::api::Lyrics> {
 fn lyrics_client() -> Option<&'static Client> {
     static HTTP: OnceLock<Option<Client>> = OnceLock::new();
     HTTP.get_or_init(|| {
-        Client::builder()
+        crate::http_tls::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!(
@@ -347,7 +347,7 @@ fn open(recording: &Recording, deadline: Instant, wanted: Weak<()>) -> Option<(A
     static HTTP: OnceLock<Option<Client>> = OnceLock::new();
     let http = HTTP
         .get_or_init(|| {
-            Client::builder()
+            crate::http_tls::builder()
                 .https_only(true)
                 .connect_timeout(Duration::from_secs(3))
                 .timeout(Duration::from_secs(8))
