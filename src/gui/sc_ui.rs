@@ -8,9 +8,25 @@ impl Ctx {
         let app = ui.global::<App>();
         let auth = crate::sc::yt_auth();
         app.set_yt_logged_in(auth.is_some());
-        app.set_yt_user_name(auth.map(|a| a.name).unwrap_or_default().into());
+        app.set_yt_user_name(auth.as_ref().map(|a| a.name.clone()).unwrap_or_default().into());
         let browsers: Vec<SharedString> = crate::yt::browsers().into_iter().map(SharedString::from).collect();
         app.set_yt_browsers(ModelRc::from(Rc::new(VecModel::from(browsers))));
+        // Сессия YouTube могла истечь: если YouTube явно ответил «не вошёл» — сбрасываем
+        // вход, чтобы лайки не падали с HTTP 400, а приложение просило войти заново.
+        if let Some(a) = auth {
+            crate::net::background(move || {
+                if crate::yt::auth_alive(&a) != Some(false) {
+                    return;
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if crate::sc::yt_auth().is_some_and(|cur| cur.sapisid == a.sapisid) {
+                        crate::sc::set_yt_auth(None);
+                        let _ = crate::config::log("YouTube Music: сессия истекла — нужен повторный вход".to_string());
+                        with_ctx(|c| c.yt_refresh_account());
+                    }
+                });
+            });
+        }
     }
 
     pub(super) fn sc_refresh_account(self: &Rc<Self>) {
@@ -490,8 +506,16 @@ impl Ctx {
                                 app.set_sc_likes_count(tracks.len() as i32);
                                 c.sc_show_list(tracks);
                             }
-                            _ => {
-                                // Нет ответа/пусто — показываем локальные лайки.
+                            Ok(_) => {
+                                // Пусто в аккаунте — показываем локальные лайки.
+                                let tracks: Vec<Track> = crate::sc::local_likes().into_iter().filter(|t| t.id.starts_with("yt:")).collect();
+                                app.set_sc_meta(format!("{} треков", tracks.len()).into());
+                                app.set_sc_likes_count(tracks.len() as i32);
+                                c.sc_show_list(tracks);
+                            }
+                            Err(e) => {
+                                let _ = crate::config::log(format!("YouTube Music: лайки из аккаунта не загрузились: {e}"));
+                                c.toast(format!("Мне нравится: {e}"));
                                 let tracks: Vec<Track> = crate::sc::local_likes().into_iter().filter(|t| t.id.starts_with("yt:")).collect();
                                 app.set_sc_meta(format!("{} треков", tracks.len()).into());
                                 app.set_sc_likes_count(tracks.len() as i32);
@@ -697,13 +721,22 @@ impl Ctx {
             return;
         }
         let liked = !crate::sc::is_liked(&t.id);
-        let remote = if is_yt {
-            let res = crate::yt::set_like(&t.id, liked);
+        if is_yt {
+            // YouTube Music: не сохраняем локально, если сервер отклонил лайк
+            // (иначе «Мне нравится» расходится с аккаунтом и локальные лайки теряются).
+            if let Err(e) = crate::yt::set_like(&t.id, liked) {
+                let msg = if e.contains("400") {
+                    "Лайк не сохранён: сессия YouTube истекла — войдите заново".to_string()
+                } else {
+                    format!("Лайк не сохранён: {e}")
+                };
+                self.toast(msg);
+                self.yt_refresh_account();
+                return;
+            }
             crate::sc::set_local_like(&t, liked);
-            res
-        } else {
-            crate::sc::set_like(&t, liked)
-        };
+        }
+        let remote = if is_yt { Ok(()) } else { crate::sc::set_like(&t, liked) };
         let ui = self.ui();
         let app = ui.global::<App>();
         for model in [app.get_sc_tracks(), app.get_sc_list_tracks()] {

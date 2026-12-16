@@ -595,6 +595,8 @@ struct Engine {
     output_known: bool,
     /// Выход пропал посреди трека: с этого места трек продолжится по Play.
     held_pos: Option<f32>,
+    /// Выход пропал, пока трек играл: когда устройство появится, продолжим само.
+    resume_pending: bool,
     api: Option<Api>,
     uid: String,
     source: Source,
@@ -680,6 +682,7 @@ impl Engine {
             #[cfg(windows)]
             output_known: false,
             held_pos: None,
+            resume_pending: false,
             api: None,
             uid: String::new(),
             source: Source::Wave,
@@ -811,6 +814,14 @@ impl Engine {
             return;
         }
         if now == self.out_name {
+            // Выход не открылся с первого раза (устройство ещё просыпается) — пробуем ещё.
+            if self.resume_pending && self.loaded && self.audio.is_none() && now.is_some() {
+                let pos = self.held_pos.unwrap_or_else(|| self.pos());
+                self.paused = false;
+                if !self.restore_at(pos) {
+                    self.paused = true;
+                }
+            }
             return;
         }
         log(format!("аудиовыход: {} → {}", self.out_name.as_deref().unwrap_or("нет"), now.as_deref().unwrap_or("нет")));
@@ -821,8 +832,25 @@ impl Engine {
         if !self.loaded {
             return;
         }
-        if now.is_none() || !self.restore_at(pos) {
-            // Выхода нет: трек встаёт на паузу и ждёт Play с того же места.
+        if now.is_none() {
+            // Выхода нет: ставим на паузу, но помним, что трек играл —
+            // когда устройство появится, продолжим сами.
+            self.held_pos = Some(pos);
+            if !self.paused {
+                self.resume_pending = true;
+                self.paused = true;
+                if let Some(l) = &mut self.listen {
+                    l.stop();
+                    l.pause = true;
+                }
+            }
+            (self.notify)();
+            return;
+        }
+        if self.resume_pending {
+            self.paused = false;
+        }
+        if !self.restore_at(pos) {
             self.held_pos = Some(pos);
             if !self.paused {
                 self.paused = true;
@@ -1095,6 +1123,7 @@ impl Engine {
         self.fresh_sink();
         self.loaded = false;
         self.held_pos = None;
+        self.resume_pending = false;
     }
 
     fn clear_queue(&mut self) {
@@ -1382,6 +1411,7 @@ impl Engine {
             Cmd::PlayPause if self.paused => self.resume(),
             Cmd::PlayPause => {
                 self.paused = true;
+                self.resume_pending = false;
                 if let Some(l) = &mut self.listen {
                     l.stop();
                     l.pause = true;
@@ -2322,6 +2352,7 @@ impl Engine {
                 if let Some(cur) = &mut self.current {
                     cur.duration_ms = d;
                 }
+                crate::sc::fix_duration(&t.id, d);
             }
         }
         if !self.ensure_audio() {
@@ -2349,6 +2380,7 @@ impl Engine {
         self.current_buf = Some(buf);
         self.loaded = true;
         self.held_pos = None;
+        self.resume_pending = false;
         self.errors_in_row = 0;
         {
             let mut state = self.sh();

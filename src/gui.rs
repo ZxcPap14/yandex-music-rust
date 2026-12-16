@@ -1077,13 +1077,19 @@ impl Ctx {
     }
 
     fn make_track_item(player: &Player, t: &Track) -> TrackItem {
+        // У результатов поиска YouTube длительность в списке неизвестна (0) — берём из
+        // уже загруженных метаданных трека; если их ещё нет — пусто, а не «00:00».
+        let dur_ms = if t.duration_ms == 0 && t.id.starts_with("yt:") {
+            crate::yt::cached_duration_ms(&t.id)
+        } else {
+            t.duration_ms
+        };
         TrackItem {
             id: t.id.clone().into(),
             title: t.title.clone().into(),
             version: t.version.clone().into(),
             artists: t.artists.clone().into(),
-            // У результатов поиска YouTube длительность неизвестна (0) — не показываем «00:00».
-            duration: if t.duration_ms == 0 { String::new() } else { mm_ss(t.duration_ms) }.into(),
+            duration: if dur_ms == 0 { String::new() } else { mm_ss(dur_ms) }.into(),
             cover: Image::default(),
             liked: if t.id.starts_with("sc:") || t.id.starts_with("yt:") { crate::sc::is_liked(&t.id) } else { player.is_liked(&t.id) },
             explicit: t.explicit,

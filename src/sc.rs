@@ -1055,6 +1055,7 @@ pub fn set_like(t: &Track, liked: bool) -> Res<()> {
 }
 
 /// Лайк без SoundCloud API (YouTube Music): только локальные лайки в sc.json.
+/// `like_touched` хранит время снятых лайков (чтобы отставший ответ аккаунта их не вернул).
 pub fn set_local_like(t: &Track, liked: bool) {
     let key = format!("sc:{}", bare_id(&t.id));
     let yt = t.id.starts_with("yt:");
@@ -1073,7 +1074,11 @@ pub fn set_local_like(t: &Track, liked: bool) {
             f.liked.insert(0, ScSavedTrack::from_track(t));
         }
         if yt {
-            f.like_touched.insert(t.id.clone(), now);
+            if liked {
+                f.like_touched.remove(&t.id);
+            } else {
+                f.like_touched.insert(t.id.clone(), now);
+            }
             f.like_touched.retain(|_, at| now.saturating_sub(*at) < 300);
         }
     });
@@ -1095,6 +1100,20 @@ pub fn history_add(t: &Track) {
 
 pub fn history_list() -> Vec<Track> {
     store().lock().unwrap().history.iter().map(|s| s.to_track()).collect()
+}
+
+/// Запомнить найденную длительность трека в истории и лайках (у треков из поиска YouTube она 0).
+pub fn fix_duration(id: &str, dur_ms: u64) {
+    if dur_ms == 0 {
+        return;
+    }
+    with_file(|f| {
+        for x in f.history.iter_mut().chain(f.liked.iter_mut()) {
+            if x.id == id && x.duration_ms == 0 {
+                x.duration_ms = dur_ms;
+            }
+        }
+    });
 }
 
 pub fn history_clear() {
@@ -1196,8 +1215,9 @@ pub fn set_yt_auth(a: Option<crate::yt::YtAuth>) {
 }
 
 /// Синхронизировать локальные лайки YouTube Music со списком из аккаунта («Мне нравится»).
-/// Ответ аккаунта отстаёт после like/like, поэтому свежие локальные изменения (до 5 мин)
-/// не затираются: новый лайк остаётся в списке, свежий дизлайк не возвращается.
+/// Только добавляем недостающее из аккаунта и не удаляем локальные лайки: ответ аккаунта
+/// бывает устаревшим/частичным (или без входа вовсе), и раньше это стирало список.
+/// Недавно снятые лайки (до 5 мин) не возвращаются отставшим ответом.
 pub fn sync_yt_likes(tracks: &[Track]) {
     let now = crate::config::now_secs();
     let (local, touched) = {
@@ -1205,22 +1225,19 @@ pub fn sync_yt_likes(tracks: &[Track]) {
         let local: Vec<ScSavedTrack> = f.liked.iter().filter(|x| x.id.starts_with("yt:")).cloned().collect();
         (local, f.like_touched.clone())
     };
-    let recent = |id: &str| touched.get(id).is_some_and(|at| now.saturating_sub(*at) < 300);
-    let remote_ids: HashSet<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
-    let local_ids: HashSet<&str> = local.iter().map(|s| s.id.as_str()).collect();
+    let recent_unlike = |id: &str| touched.get(id).is_some_and(|at| now.saturating_sub(*at) < 300);
     let mut merged: Vec<Track> = Vec::new();
-    for s in &local {
-        if !remote_ids.contains(s.id.as_str()) && recent(&s.id) {
-            merged.push(s.to_track());
-        }
-    }
     for t in tracks {
-        if !local_ids.contains(t.id.as_str()) && recent(&t.id) {
+        if recent_unlike(&t.id) || merged.iter().any(|m| m.id == t.id) {
             continue;
         }
-        if !merged.iter().any(|m| m.id == t.id) {
-            merged.push(t.clone());
+        merged.push(t.clone());
+    }
+    for s in &local {
+        if recent_unlike(&s.id) || merged.iter().any(|m| m.id == s.id) {
+            continue;
         }
+        merged.push(s.to_track());
     }
     {
         let mut cache = likes_cache().lock().unwrap();

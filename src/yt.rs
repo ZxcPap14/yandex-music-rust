@@ -564,6 +564,17 @@ fn response_logged_in(v: &Value) -> bool {
     yes
 }
 
+/// Явный флаг `logged_in` из ответа YouTube: `Some(false)` — точно не вошёл, `None` — поля нет.
+fn logged_in_flag(v: &Value) -> Option<bool> {
+    let mut flag = None;
+    walk_json(v, &mut |node| {
+        if flag.is_none() && node.get("key").and_then(|k| k.as_str()) == Some("logged_in") {
+            flag = Some(node.get("value").and_then(|x| x.as_str()) == Some("1"));
+        }
+    });
+    flag
+}
+
 fn account_name_of(v: &Value) -> String {
     let mut name = String::new();
     walk_json(v, &mut |node| {
@@ -598,6 +609,13 @@ pub fn verify_auth(auth: &YtAuth) -> Res<String> {
     Ok(if name.is_empty() { "YouTube Music".into() } else { name })
 }
 
+/// Жива ли сохранённая сессия: `Some(false)` — YouTube точно ответил «не вошёл»
+/// (куки истекли), `None` — проверить не удалось (сеть/ошибка), не трогаем вход.
+pub fn auth_alive(auth: &YtAuth) -> Option<bool> {
+    let v = innertube_with("account/account_menu", serde_json::json!({}), Some(auth)).ok()?;
+    Some(response_logged_in(&v))
+}
+
 /// Войти через выбранный браузер (отдельный профиль, куки через CDP).
 pub fn login(browser: &str) -> Res<String> {
     crate::yt_login::login(browser)
@@ -624,11 +642,17 @@ pub fn set_like(id: &str, liked: bool) -> Res<()> {
 }
 
 /// Метаданные «Мне нравится» из аккаунта (browseId `FEmusic_liked_videos`).
+/// Если YouTube ответил «не вошёл» — ошибка, а не пустой список: иначе локальные лайки
+/// можно принять за устаревшие и стереть.
 pub fn liked_tracks() -> Res<Vec<Track>> {
     if !logged_in() {
-        return Ok(Vec::new());
+        return Err("YouTube Music: нет входа".into());
     }
-    Ok(parse_playlist(&innertube("browse", serde_json::json!({ "browseId": "FEmusic_liked_videos" }))?).tracks)
+    let v = innertube("browse", serde_json::json!({ "browseId": "FEmusic_liked_videos" }))?;
+    if logged_in_flag(&v) == Some(false) {
+        return Err("сессия истекла — войдите в аккаунт заново".into());
+    }
+    Ok(parse_playlist(&v).tracks)
 }
 
 /// Карточка подборки/микса/альбома с главной YouTube Music.
@@ -785,6 +809,13 @@ pub fn collections() -> Res<Vec<YtSection>> {
         }
         out.push(YtSection { title, cards: fresh });
     };
+    // «Миксы для вас» — первыми, как на music.youtube.com.
+    let (mixes, home): (Vec<YtSection>, Vec<YtSection>) = home
+        .into_iter()
+        .partition(|s| s.title.to_lowercase().contains("микс"));
+    for s in mixes {
+        add(s.title, s.cards);
+    }
     add("Из библиотеки".into(), lib);
     for s in home {
         add(s.title, s.cards);
