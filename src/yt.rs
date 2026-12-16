@@ -89,6 +89,22 @@ pub fn stored_name() -> String {
 /// Основной путь — напрямую, DPI обходит zapret.
 pub const PROXY: &str = "http://127.0.0.1:12334";
 
+/// Слушает ли локальный порт Hiddify. На машинах без него «запасной» путь иначе
+/// каждый раз ждал бы таймаут; проверяем не чаще раза в 30 с.
+pub fn proxy_available() -> bool {
+    static CACHE: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((at, ok)) = *cache {
+        if at.elapsed() < Duration::from_secs(30) {
+            return ok;
+        }
+    }
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 12334));
+    let ok = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok();
+    *cache = Some((std::time::Instant::now(), ok));
+    ok
+}
+
 fn ytdlp() -> std::path::PathBuf {
     crate::tools::ytdlp()
 }
@@ -117,6 +133,9 @@ fn run_ytdlp(args: &[&str]) -> Result<std::process::Output, String> {
     direct.extend_from_slice(args);
     let out = command(&program, &direct)?;
     if out.status.success() {
+        return Ok(out);
+    }
+    if !proxy_available() {
         return Ok(out);
     }
     let _ = crate::config::log(format!(
@@ -397,6 +416,9 @@ fn get_text(url: &str) -> Option<String> {
     if let Some(b) = fetch(direct) {
         return Some(b);
     }
+    if !proxy_available() {
+        return None;
+    }
     let proxy = reqwest::blocking::Client::builder()
         .proxy(reqwest::Proxy::all(PROXY).ok()?)
         .connect_timeout(Duration::from_secs(4))
@@ -479,27 +501,45 @@ fn open_audio(url: &str, from: Option<u64>) -> Result<(reqwest::blocking::Respon
         Some(n) => rb.header(reqwest::header::RANGE, format!("bytes={n}-")),
         None => rb,
     };
-    let direct_err: Option<(Option<u16>, String)>;
-    let t0 = std::time::Instant::now();
-    match client().and_then(|c| {
-        with_range(c.get(url).header(reqwest::header::ACCEPT, "*/*")).send().map_err(|e| format!("{}", e.without_url()))
-    }) {
-        Ok(r) if r.status().is_success() => {
-            if t0.elapsed() > Duration::from_millis(1200) {
-                let _ = crate::config::log(format!("YouTube: аудио напрямую за {} мс", t0.elapsed().as_millis()));
+    let started = std::time::Instant::now();
+    let mut direct_err: (Option<u16>, String) = (None, "YouTube: поток недоступен".into());
+    // Прямые попытки: соединение с googlevideo на части сетей рвётся сразу, но вторая-третья
+    // попытка проходит; прокси (если он есть) — только после них.
+    for attempt in 0..3u32 {
+        let res = match client() {
+            Ok(c) => with_range(c.get(url).header(reqwest::header::ACCEPT, "*/*"))
+                .send()
+                .map_err(|e| (None, format!("{}", e.without_url()))),
+            Err(e) => Err((None, e)),
+        };
+        match res {
+            Ok(r) if r.status().is_success() => {
+                if started.elapsed() > Duration::from_millis(1200) {
+                    let _ = crate::config::log(format!("YouTube: аудио напрямую за {} мс", started.elapsed().as_millis()));
+                }
+                return Ok((r, "напрямую"));
             }
-            return Ok((r, "напрямую"));
+            Ok(r) => {
+                let status = r.status().as_u16();
+                direct_err = (Some(status), format!("YouTube: поток вернул {status}"));
+                // 403/404 — ссылка протухла, повторять её бессмысленно.
+                if status == 403 || status == 404 {
+                    break;
+                }
+            }
+            Err(e) => direct_err = e,
         }
-        Ok(r) => {
-            let status = r.status().as_u16();
-            let e = format!("YouTube: поток вернул {status}");
-            let _ = crate::config::log(format!("YouTube: аудио напрямую за {} мс — {e}", t0.elapsed().as_millis()));
-            direct_err = Some((Some(status), e));
+        if attempt < 2 {
+            std::thread::sleep(Duration::from_millis(300 + 300 * attempt as u64));
         }
-        Err(e) => {
-            let _ = crate::config::log(format!("YouTube: аудио напрямую за {} мс — {e}", t0.elapsed().as_millis()));
-            direct_err = Some((None, e));
-        }
+    }
+    let _ = crate::config::log(format!(
+        "YouTube: аудио напрямую за {} мс — {}",
+        started.elapsed().as_millis(),
+        direct_err.1
+    ));
+    if !proxy_available() {
+        return Err(direct_err);
     }
     let t1 = std::time::Instant::now();
     let cli = reqwest::blocking::Client::builder()
@@ -521,7 +561,7 @@ fn open_audio(url: &str, from: Option<u64>) -> Result<(reqwest::blocking::Respon
             let _ = crate::config::log(format!("YouTube: аудио через прокси за {} мс — {msg}", t1.elapsed().as_millis()));
             // Сеть/прокси не ответили: если напрямую был явный HTTP-код (403), он важнее.
             match direct_err {
-                Some((Some(code), m)) if code == 403 => Err((Some(code), m)),
+                (Some(code), m) if code == 403 => Err((Some(code), m)),
                 _ => Err((None, msg)),
             }
         }
@@ -855,14 +895,22 @@ fn innertube_with(endpoint: &str, body: Value, auth: Option<&YtAuth>) -> Res<Val
         b.build().map_err(|e| format!("YouTube Music: клиент — {e}"))
     };
     let direct = client(false).map_err(|e| format!("YouTube Music: клиент — {e}"))?;
-    let last = match send(&direct) {
-        Ok(v) => return Ok(v),
-        Err(e) => e,
-    };
-    let _ = crate::config::log(format!("YouTube Music /{endpoint}: напрямую не вышло ({last}), пробую прокси"));
-    if let Ok(cli) = client(true) {
-        if let Ok(v) = send(&cli) {
-            return Ok(v);
+    let mut last = String::new();
+    for attempt in 0..2u32 {
+        match send(&direct) {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+        if attempt == 0 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+    if proxy_available() {
+        let _ = crate::config::log(format!("YouTube Music /{endpoint}: напрямую не вышло ({last}), пробую прокси"));
+        if let Ok(cli) = client(true) {
+            if let Ok(v) = send(&cli) {
+                return Ok(v);
+            }
         }
     }
     Err(last)

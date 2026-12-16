@@ -97,11 +97,12 @@ fn sc_part(http: &Client, rest: &str, from: u64, to: u64, start: usize) -> Resul
 fn ytimg_client() -> &'static Client {
     static C: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
     C.get_or_init(|| {
-        Client::builder()
-            .proxy(reqwest::Proxy::all(crate::yt::PROXY).expect("proxy"))
-            .timeout(Duration::from_secs(6))
-            .build()
-            .expect("proxy http client")
+        let mut b = Client::builder().timeout(Duration::from_secs(6));
+        // На машинах без локального Hiddify прокси заведомо мёртв — тянем напрямую.
+        if crate::yt::proxy_available() {
+            b = b.proxy(reqwest::Proxy::all(crate::yt::PROXY).expect("proxy"));
+        }
+        b.build().expect("proxy http client")
     })
 }
 

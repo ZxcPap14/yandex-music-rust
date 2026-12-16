@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const CHUNK: usize = 512 * 1024;
-const AHEAD: usize = 6;
+const AHEAD: usize = 4;
 /// Сколько кусков позади читаемой позиции ещё держим в памяти (остальное выкидываем).
 const KEEP_BEHIND: usize = 2;
 
@@ -75,7 +75,9 @@ fn probe_size(url: &str) -> u64 {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.trim().parse::<u64>().ok())
     };
-    try_one(false).or_else(|| try_one(true)).unwrap_or(0)
+    try_one(false)
+        .or_else(|| if crate::yt::proxy_available() { try_one(true) } else { None })
+        .unwrap_or(0)
 }
 
 fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, refresh: Option<&Refresh>) -> Option<Vec<u8>> {
@@ -91,14 +93,17 @@ fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, ref
         .pool_max_idle_per_host(0)
         .build()
         .ok();
+    let attempts = 6u32;
     let mut last_err = String::from("нет попыток");
     let mut refreshed = false;
-    for attempt in 0..4u32 {
+    for attempt in 0..attempts {
         if stop.load(Ordering::Relaxed) {
             return None;
         }
         let attempt_start = Instant::now();
-        let use_proxy = attempt % 2 == 1;
+        // Прокси — только если он реально слушает порт, и не чаще каждой третьей попытки:
+        // остальные попытки прямые (на сетях без Hiddify прокси заведомо мёртв).
+        let use_proxy = attempt % 3 == 2 && crate::yt::proxy_available();
         let cli = if use_proxy { proxy.as_ref() } else { direct.as_ref() };
         let Some(cli) = cli else {
             last_err = "клиент не создан".into();
@@ -111,7 +116,7 @@ fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, ref
                 .get(&current)
                 .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
                 .header(reqwest::header::ACCEPT, "*/*")
-                .timeout(Duration::from_secs(if use_proxy { 4 } else { 3 }))
+                .timeout(Duration::from_secs(if use_proxy { 8 } else { 6 }))
                 .send()
                 .map_err(|e| e.without_url().to_string())?;
             if !r.status().is_success() {
@@ -153,10 +158,14 @@ fn fetch_range(url: &Mutex<String>, start: u64, end: u64, stop: &AtomicBool, ref
                 continue;
             }
         }
-        let backoff = if forbidden { 60 } else { 100 * (attempt as u64 + 1) };
+        let jitter = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_millis() as u64 % 150)
+            .unwrap_or(0);
+        let backoff = if forbidden { 60 } else { 150 * (attempt as u64 + 1) + jitter };
         thread::sleep(Duration::from_millis(backoff));
     }
-    let _ = crate::config::log(format!("YouTube stream: кусок {start}-{end} не скачан за 4 попытки: {last_err}"));
+    let _ = crate::config::log(format!("YouTube stream: кусок {start}-{end} не скачан за {attempts} попыток: {last_err}"));
     None
 }
 
@@ -210,7 +219,7 @@ fn wait_chunk(
             if s.stop || stop.load(Ordering::Relaxed) {
                 return None;
             }
-            // Два подряд неудачных раунда по 4 попытки — отдаём обрыв, чтобы не крутить
+            // Два подряд неудачных раунда — отдаём обрыв, чтобы не крутить
             // поток и ffmpeg бесконечно; следующее соединение начнёт с чистого счётчика.
             if s.fails.get(&idx).copied().unwrap_or(0) >= 2 {
                 s.fails.remove(&idx);
