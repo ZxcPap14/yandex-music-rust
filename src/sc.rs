@@ -93,14 +93,20 @@ fn api_get(path: &str, params: &[(&str, &str)]) -> Res<Value> {
     let cid = client_id()?;
     let mut query: Vec<(&str, &str)> = params.to_vec();
     query.push(("client_id", &cid));
-    http()
+    let resp = http()
         .get(format!("{API}{path}"))
         .query(&query)
         .send()
-        .and_then(|r| r.text())
-        .map_err(|e| format!("SoundCloud: {e}"))?
-        .parse::<Value>()
-        .map_err(|e| format!("SoundCloud: непонятный ответ ({e})"))
+        .map_err(|e| format!("SoundCloud: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("SoundCloud: ошибка {} ({})", status.as_u16(), text.chars().take(120).collect::<String>()));
+    }
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    text.parse::<Value>().map_err(|e| format!("SoundCloud: непонятный ответ ({e})"))
 }
 
 /// Запрос с OAuth-токеном: только для методов, которым нужен аккаунт.
@@ -264,7 +270,12 @@ fn load_file() -> ScFile {
 fn save_file(file: &ScFile) {
     let _ = std::fs::create_dir_all(crate::config::dir());
     if let Ok(text) = serde_json::to_string_pretty(file) {
-        let _ = std::fs::write(store_path(), text);
+        let path = store_path();
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+            return;
+        }
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -453,8 +464,14 @@ fn apply_token(session: &mut ScSession, tok: TokenResp) {
     }
 }
 
+static REFRESH_LOCK: Mutex<()> = Mutex::new(());
+
 fn refresh_session() -> Res<String> {
+    let _guard = REFRESH_LOCK.lock().unwrap();
     let Some(mut s) = session() else { return Err("SoundCloud: войдите в аккаунт".into()) };
+    if s.expires_at > crate::config::now_secs() + 20 && !s.access_token.is_empty() {
+        return Ok(s.access_token);
+    }
     if s.refresh_token.is_empty() {
         return Err("SoundCloud: сессия истекла — войдите в аккаунт заново".into());
     }
@@ -1017,9 +1034,22 @@ pub fn liked_tracks() -> Res<Vec<Track>> {
             match liked_pages(&s.user_id) {
                 Ok(tracks) => {
                     let saved: Vec<ScSavedTrack> = tracks.iter().map(ScSavedTrack::from_track).collect();
-                    with_file(|f| f.liked = saved);
+                    // Только добавляем недостающее из аккаунта: в f.liked лежат и лайки YouTube Music,
+                    // и локальные лайки SoundCloud, не дошедшие до сервера.
+                    with_file(|f| {
+                        let mut merged = saved;
+                        for old in &f.liked {
+                            if !merged.iter().any(|x| x.id == old.id) {
+                                merged.push(old.clone());
+                            }
+                        }
+                        f.liked = merged;
+                    });
                     sync_likes_cache();
-                    return Ok(tracks);
+                    return Ok(local_likes()
+                        .into_iter()
+                        .filter(|t| !t.id.starts_with("yt:") && !t.id.starts_with("sc:yt:"))
+                        .collect());
                 }
                 Err(e) => crate::config::log(format!("SoundCloud: лайки из аккаунта не загрузились ({e}), беру локальные")),
             }
@@ -1265,34 +1295,41 @@ pub fn set_yt_auth(a: Option<crate::yt::YtAuth>) {
 /// Недавно снятые лайки (до 5 мин) не возвращаются отставшим ответом.
 pub fn sync_yt_likes(tracks: &[Track]) {
     let now = crate::config::now_secs();
-    let (local, touched) = {
-        let f = store().lock().unwrap();
-        let local: Vec<ScSavedTrack> = f.liked.iter().filter(|x| x.id.starts_with("yt:")).cloned().collect();
-        (local, f.like_touched.clone())
-    };
-    let recent_unlike = |id: &str| touched.get(id).is_some_and(|at| now.saturating_sub(*at) < 300);
-    let mut merged: Vec<Track> = Vec::new();
-    for t in tracks {
-        if recent_unlike(&t.id) || merged.iter().any(|m| m.id == t.id) {
-            continue;
-        }
-        merged.push(t.clone());
-    }
-    for s in &local {
-        if recent_unlike(&s.id) || merged.iter().any(|m| m.id == s.id) {
-            continue;
-        }
-        merged.push(s.to_track());
-    }
-    {
-        let mut cache = likes_cache().lock().unwrap();
-        let set = cache.get_or_insert_with(|| liked_ids().into_iter().collect());
-        set.retain(|k| !k.starts_with("sc:yt:"));
-        for t in &merged {
-            set.insert(format!("sc:{}", t.id));
-        }
-    }
     with_file(|f| {
+        let recent_unlike = |id: &str| f.like_touched.get(id).is_some_and(|at| now.saturating_sub(*at) < 300);
+        let local: Vec<ScSavedTrack> = f
+            .liked
+            .iter()
+            .filter(|x| x.id.starts_with("yt:") || x.id.starts_with("sc:yt:"))
+            .cloned()
+            .collect();
+        let mut merged: Vec<Track> = Vec::new();
+        for t in tracks {
+            if recent_unlike(&t.id) || merged.iter().any(|m| m.id == t.id) {
+                continue;
+            }
+            let mut t = t.clone();
+            if let Some(s) = local.iter().find(|s| s.id == t.id) {
+                if t.duration_ms == 0 && s.duration_ms > 0 {
+                    t.duration_ms = s.duration_ms;
+                }
+                let placeholder = t.artists.is_empty() || t.artists == "YouTube Music" || t.artists == "YouTube";
+                if placeholder && !s.artists.is_empty() && s.artists != "YouTube Music" && s.artists != "YouTube" {
+                    t.artists = s.artists.clone();
+                    let names: Vec<Named> = s.artist_list.iter().map(|a| Named { id: a.id.clone(), name: a.name.clone() }).collect();
+                    if !names.is_empty() {
+                        t.artist_list = names;
+                    }
+                }
+            }
+            merged.push(t);
+        }
+        for s in &local {
+            if recent_unlike(&s.id) || merged.iter().any(|m| m.id == s.id) {
+                continue;
+            }
+            merged.push(s.to_track());
+        }
         // Старые записи YT могли храниться и как "yt:…", и как "sc:yt:…".
         f.liked.retain(|x| !x.id.starts_with("yt:") && !x.id.starts_with("sc:yt:"));
         let mut fresh: Vec<ScSavedTrack> = merged.iter().map(ScSavedTrack::from_track).collect();
@@ -1300,6 +1337,7 @@ pub fn sync_yt_likes(tracks: &[Track]) {
         f.liked = fresh;
         f.like_touched.retain(|_, at| now.saturating_sub(*at) < 300);
     });
+    sync_likes_cache();
 }
 
 /// (байты на диске, число файлов) в кэше треков.
@@ -1600,12 +1638,24 @@ fn fetch_part(url: &str, from: u64, to: u64) -> Res<(Vec<u8>, Option<u64>)> {
         .map_err(|e| format!("SoundCloud: {e}"))?
         .error_for_status()
         .map_err(|e| format!("SoundCloud: {e}"))?;
+    let status = resp.status();
     let total = resp
         .headers()
         .get(reqwest::header::CONTENT_RANGE)
         .and_then(|v| v.to_str().ok())
         .and_then(total_of);
+    let content_len = resp.content_length();
     let bytes = resp.bytes().map(|b| b.to_vec()).map_err(|e| format!("SoundCloud: {e}"))?;
+    if status.as_u16() == 200 && from == 0 {
+        return Ok((bytes, content_len));
+    }
+    let want = match total {
+        Some(t) => to.min(t.saturating_sub(1)).saturating_sub(from) + 1,
+        None => to - from + 1,
+    };
+    if bytes.len() as u64 != want {
+        return Err(format!("SoundCloud: короткий ответ {}/{}", bytes.len(), want));
+    }
     Ok((bytes, total))
 }
 

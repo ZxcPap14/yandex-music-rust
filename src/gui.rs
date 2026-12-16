@@ -450,6 +450,7 @@ impl Ctx {
             self.update_list_current();
         } else {
             // Трек тот же, но метаданные могли уточниться после загрузки (реальный автор YouTube).
+            app.set_has_lyrics(crate::anticensor::has_lyrics(&t));
             let names: Vec<SharedString> = t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect();
             let same_names = app.get_artist_list().row_count() == names.len()
                 && t.artist_list.iter().enumerate().all(|(i, a)| {
@@ -4219,6 +4220,10 @@ impl Ctx {
     fn fs_controls_touch(self: &Rc<Self>) {
         let ui = self.ui();
         ui.global::<App>().set_fs_controls_visible(true);
+        if let Some(t) = &self.st.borrow().fs_controls_timer {
+            t.restart();
+            return;
+        }
         let weak = self.ui.clone();
         let t = Timer::default();
         t.start(TimerMode::SingleShot, Duration::from_millis(2600), move || {
@@ -4233,6 +4238,8 @@ impl Ctx {
     }
 
     fn load_cover_big(self: &Rc<Self>) {
+        let ui = self.ui();
+        ui.global::<App>().set_cover_big(Image::default());
         let Some(t) = self.player.state().track else { return };
         let size = self.size_for(720.0);
         let Some(url) = t.cover_url(size) else { return };
@@ -4314,7 +4321,10 @@ impl Ctx {
             });
             return;
         }
-        let Some(net) = self.st.borrow().net.clone() else { return };
+        let Some(net) = self.st.borrow().net.clone() else {
+            app.set_lyrics_loading(false);
+            return;
+        };
         match net.get_with_track(&key, Some(&t)) {
             None => app.set_lyrics_loading(true),
             Some(res) => {
@@ -4355,6 +4365,9 @@ impl Ctx {
         app.set_lyric_current(-1);
         app.set_lyric_target(-1);
         app.set_lyrics_scrolled(false);
+        app.set_lyrics_loading(false);
+        app.set_lyrics_writers(SharedString::new());
+        app.set_lyrics_source(SharedString::new());
         app.set_lyrics_epoch(app.get_lyrics_epoch() + 1);
     }
 
@@ -5472,6 +5485,9 @@ fn register_extra(app: &App) {
     app.on_row_open_album(|block, i| {
         with_ctx(|c| {
             let Some(t) = c.row_track(&block, i.max(0) as usize) else { return };
+            if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
+                return;
+            }
             if let Some(a) = t.album_id {
                 c.navigate(Page::List, Some(format!("album:{a}")), true);
             }

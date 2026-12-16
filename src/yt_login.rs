@@ -277,6 +277,9 @@ impl Ws {
                 self.read_exact(&mut mask)?;
             }
             let mut payload = vec![0u8; len];
+            if len > 16 * 1024 * 1024 {
+                return Err("CDP: слишком большое сообщение".into());
+            }
             self.read_exact(&mut payload)?;
             if masked {
                 for (i, b) in payload.iter_mut().enumerate() {
@@ -321,7 +324,7 @@ fn ws_cookies(ws_url: &str) -> Result<Vec<Value>, String> {
 }
 
 fn build_auth(cookies: &[Value]) -> Option<YtAuth> {
-    let mut list: Vec<(String, String)> = Vec::new();
+    let mut cands: Vec<(u8, String, String)> = Vec::new();
     for c in cookies {
         let name = c["name"].as_str().unwrap_or("");
         let value = c["value"].as_str().unwrap_or("");
@@ -331,11 +334,24 @@ fn build_auth(cookies: &[Value]) -> Option<YtAuth> {
         }
         // Только домены, которые браузер сам шлёт на music.youtube.com: куки .google.com
         // с тем же именем (SID/HSID/SSID) имеют другие значения и ломают проверку входа.
-        let rel = domain == "music.youtube.com" || domain == "youtube.com" || domain == "www.youtube.com" || domain.ends_with(".youtube.com");
-        if !rel || list.iter().any(|(n, _)| n == name) {
+        let rank = if domain == "music.youtube.com" {
+            0
+        } else if domain == "youtube.com" || domain == "www.youtube.com" {
+            1
+        } else if domain.ends_with(".youtube.com") {
+            2
+        } else {
             continue;
+        };
+        cands.push((rank, name.to_string(), value.to_string()));
+    }
+    // Порядок getAllCookies не гарантирован: сначала берём куки music.youtube.com.
+    cands.sort_by_key(|c| c.0);
+    let mut list: Vec<(String, String)> = Vec::new();
+    for (_, name, value) in cands {
+        if !list.iter().any(|(n, _)| n == &name) {
+            list.push((name, value));
         }
-        list.push((name.to_string(), value.to_string()));
     }
     let get = |n: &str| list.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
     let sapisid = get("SAPISID").or_else(|| get("__Secure-3PAPISID"))?;

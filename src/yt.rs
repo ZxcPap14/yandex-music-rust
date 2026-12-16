@@ -423,6 +423,7 @@ fn audio_stream(id: String, first: reqwest::blocking::Response, total: Option<u6
         let mut received: u64 = 0;
         let mut skip: u64 = 0;
         let mut fails: u32 = 0;
+        let mut resume_at: u64 = 0;
         loop {
             let mut r = match resp.take() {
                 Some(r) => r,
@@ -439,6 +440,7 @@ fn audio_stream(id: String, first: reqwest::blocking::Response, total: Option<u6
                         Ok((r, _)) => {
                             // Сервер может проигнорировать Range и отдать файл с начала.
                             skip = if received > 0 && r.status().as_u16() != 206 { received } else { 0 };
+                            resume_at = received;
                             r
                         }
                         Err((_, e)) => {
@@ -459,7 +461,6 @@ fn audio_stream(id: String, first: reqwest::blocking::Response, total: Option<u6
                         break;
                     }
                     Ok(n) => {
-                        fails = 0;
                         let mut data = &chunk[..n];
                         if skip > 0 {
                             let cut = (skip as usize).min(data.len());
@@ -472,6 +473,12 @@ fn audio_stream(id: String, first: reqwest::blocking::Response, total: Option<u6
                                 return;
                             }
                             received += data.len() as u64;
+                            // Сбрасываем счётчик обрывов только после заметного прогресса,
+                            // иначе прокси, отдающий по паре байт и рвущий связь, крутит цикл вечно.
+                            if received >= resume_at + 64 * 1024 {
+                                fails = 0;
+                                resume_at = received;
+                            }
                         }
                         if total.is_some_and(|t| received >= t) {
                             b.finish();
@@ -501,6 +508,7 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
     let (resp, via) = open_audio_url(id, None).map_err(|(_, e)| e)?;
     let _ = crate::config::log(format!("YouTube: {id} — соединение {} мс ({via})", started.elapsed().as_millis()));
     let total = resp.content_length();
+    let saveable = total.is_some();
     let buf = audio_stream(id.to_string(), resp, total).map_err(|e| format!("YouTube: буфер — {e}"))?;
     // Докачанный трек кладём на диск (фоном, через читателя копии буфера).
     let save_id = cache_key.clone();
@@ -508,7 +516,7 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
     std::thread::spawn(move || {
         let mut r = weak_buf.reader();
         let mut all = Vec::new();
-        if r.read_to_end(&mut all).is_ok() && !all.is_empty() {
+        if saveable && r.read_to_end(&mut all).is_ok() && !all.is_empty() {
             crate::sc::save_disk(&save_id, &all);
         }
     });
@@ -775,7 +783,7 @@ pub fn verify_auth(auth: &YtAuth) -> Res<String> {
 /// (куки истекли), `None` — проверить не удалось (сеть/ошибка), не трогаем вход.
 pub fn auth_alive(auth: &YtAuth) -> Option<bool> {
     let v = innertube_with("account/account_menu", serde_json::json!({}), Some(auth)).ok()?;
-    Some(response_logged_in(&v))
+    logged_in_flag(&v)
 }
 
 /// Войти через выбранный браузер (отдельный профиль, куки через CDP).
@@ -792,7 +800,8 @@ pub fn logout() {
     crate::sc::set_yt_auth(None);
 }
 
-/// Лайк/дизлайк на YouTube Music (`like/like` / `like/removelike`). Без входа — no-op.
+/// Лайк/дизлайк на YouTube Music (`like/like` / `like/removelike`). Без входа — no-op:
+/// лайки тогда хранятся только локально (в «Мне нравится» без аккаунта).
 pub fn set_like(id: &str, liked: bool) -> Res<()> {
     if !logged_in() {
         return Ok(());

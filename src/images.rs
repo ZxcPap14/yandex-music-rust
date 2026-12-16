@@ -315,6 +315,9 @@ impl Images {
         let image = Image::from_rgba8(buf);
         inner.tick += 1;
         let tick = inner.tick;
+        if let Some(old) = inner.cache.remove(&url) {
+            inner.bytes = inner.bytes.saturating_sub(old.bytes);
+        }
         inner.bytes += bytes;
         inner.cache.insert(url, Entry { image: image.clone(), bytes, tick });
         Self::evict(&mut inner, BUDGET[self.lite.get() as usize]);

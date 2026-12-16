@@ -39,7 +39,7 @@ impl Ctx {
         let likes_n = if app.get_service() == 2 {
             likes_all.iter().filter(|t| t.id.starts_with("yt:")).count()
         } else {
-            likes_all.len()
+            likes_all.iter().filter(|t| !t.id.starts_with("yt:") && !t.id.starts_with("sc:yt:")).count()
         };
         app.set_sc_likes_count(likes_n as i32);
         if !logged {
@@ -90,23 +90,28 @@ impl Ctx {
         crate::sc::set_last_service(svc);
         app.set_sc_account_open(false);
         self.sc_refresh_account();
+        // Сбрасываем состояние поиска/списков при любом переключении сервиса, чтобы
+        // отставший ответ прошлого сервиса не попал в новый.
+        app.set_sc_query(SharedString::new());
+        app.set_sc_loading(false);
+        app.set_sc_error(SharedString::new());
+        app.set_sc_empty(SharedString::new());
+        app.set_sc_tracks(ModelRc::default());
+        app.set_sc_playlists(ModelRc::default());
+        app.set_sc_artists(ModelRc::default());
+        app.set_sc_list_tracks(ModelRc::default());
+        {
+            let mut st = self.st.borrow_mut();
+            st.sc_gen += 1;
+            st.sc_tracks.clear();
+            st.sc_playlists.clear();
+            st.sc_artists.clear();
+            st.sc_list_tracks.clear();
+            st.sc_list_all.clear();
+            st.sc_query.clear();
+        }
         if svc == 2 {
             // YouTube Music: главная — миксы, плейлисты и альбомы из music.youtube.com.
-            app.set_sc_query(SharedString::new());
-            app.set_sc_loading(false);
-            app.set_sc_error(SharedString::new());
-            app.set_sc_empty(SharedString::new());
-            app.set_sc_tracks(ModelRc::default());
-            app.set_sc_playlists(ModelRc::default());
-            app.set_sc_artists(ModelRc::default());
-            {
-                let mut st = self.st.borrow_mut();
-                st.sc_gen += 1;
-                st.sc_tracks.clear();
-                st.sc_playlists.clear();
-                st.sc_artists.clear();
-                st.sc_query.clear();
-            }
             self.navigate(Page::ScPlaylists, None, true);
         } else if svc == 1 {
             self.navigate(Page::ScHome, None, true);
@@ -487,12 +492,15 @@ impl Ctx {
                 let gen = {
                     let mut st = self.st.borrow_mut();
                     st.sc_gen += 1;
+                    st.sc_list_tracks.clear();
+                    st.sc_list_all.clear();
                     st.sc_retry = Some((3, String::new()));
                     st.sc_gen
                 };
                 app.set_sc_loading(true);
                 app.set_sc_error(SharedString::new());
                 app.set_sc_empty(SharedString::new());
+                app.set_sc_list_tracks(ModelRc::default());
                 crate::net::background(move || {
                     let res = crate::yt::liked_tracks();
                     let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
@@ -588,6 +596,7 @@ impl Ctx {
             st.sc_list_tracks = list;
         }
         let tracks = self.st.borrow().sc_list_tracks.clone();
+        app.set_sc_loading(false);
         app.set_sc_error(SharedString::new());
         self.sc_show_list(tracks);
     }
@@ -724,56 +733,78 @@ impl Ctx {
             return;
         }
         let liked = !crate::sc::is_liked(&t.id);
-        if is_yt {
-            // YouTube Music: не сохраняем локально, если сервер отклонил лайк
-            // (иначе «Мне нравится» расходится с аккаунтом и локальные лайки теряются).
-            if let Err(e) = crate::yt::set_like(&t.id, liked) {
-                let msg = if e.contains("400") {
-                    "Лайк не сохранён: сессия YouTube истекла — войдите заново".to_string()
-                } else {
-                    format!("Лайк не сохранён: {e}")
-                };
-                self.toast(msg);
-                self.yt_refresh_account();
-                return;
-            }
-            crate::sc::set_local_like(&t, liked);
-        }
-        let remote = if is_yt { Ok(()) } else { crate::sc::set_like(&t, liked) };
-        let ui = self.ui();
-        let app = ui.global::<App>();
-        for model in [app.get_sc_tracks(), app.get_sc_list_tracks()] {
-            for (i, mut row) in model.iter().enumerate() {
-                if row.id == t.id.as_str() && row.liked != liked {
-                    row.liked = liked;
-                    model.set_row_data(i, row);
+        let weak = self.ui.clone();
+        let t = t.clone();
+        // Сеть не держим на UI-потоке: лайк может висеть секундами на медленном прокси.
+        crate::net::background(move || {
+            let (apply, remote): (bool, Result<(), String>) = if is_yt {
+                // YouTube Music: не сохраняем локально, если сервер отклонил лайк
+                // (иначе «Мне нравится» расходится с аккаунтом и локальные лайки теряются).
+                match crate::yt::set_like(&t.id, liked) {
+                    Ok(()) => {
+                        crate::sc::set_local_like(&t, liked);
+                        (true, Ok(()))
+                    }
+                    Err(e) => (false, Err(e)),
                 }
-            }
-        }
-        if app.get_track_id().as_str() == t.id.as_str() {
-            app.set_liked(liked);
-        }
-        if remote.is_err() {
-            self.toast(if is_yt {
-                if liked { "Лайк сохранён локально — YouTube Music отклонил запрос" } else { "Убран локально — YouTube Music отклонил запрос" }
-            } else if liked {
-                "Лайк сохранён локально — SoundCloud отклонил запрос"
             } else {
-                "Убран локально — SoundCloud отклонил запрос"
+                let r = crate::sc::set_like(&t, liked);
+                (true, r)
+            };
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else { return };
+                with_ctx(|c| {
+                    let app = ui.global::<App>();
+                    if !apply {
+                        let msg = match &remote {
+                            Err(e) if e.contains("400") => "Лайк не сохранён: сессия YouTube истекла — войдите заново".to_string(),
+                            Err(e) => format!("Лайк не сохранён: {e}"),
+                            Ok(()) => String::new(),
+                        };
+                        c.toast(msg);
+                        c.yt_refresh_account();
+                        return;
+                    }
+                    for model in [app.get_sc_tracks(), app.get_sc_list_tracks()] {
+                        for (i, mut row) in model.iter().enumerate() {
+                            if row.id == t.id.as_str() && row.liked != liked {
+                                row.liked = liked;
+                                model.set_row_data(i, row);
+                            }
+                        }
+                    }
+                    if app.get_track_id().as_str() == t.id.as_str() {
+                        app.set_liked(liked);
+                    }
+                    match &remote {
+                        Err(_) => {
+                            let msg = if is_yt {
+                                if liked { "Лайк сохранён локально — YouTube Music отклонил запрос" } else { "Убран локально — YouTube Music отклонил запрос" }
+                            } else if liked {
+                                "Лайк сохранён локально — SoundCloud отклонил запрос"
+                            } else {
+                                "Убран локально — SoundCloud отклонил запрос"
+                            };
+                            c.toast(msg);
+                        }
+                        Ok(()) => {
+                            let msg = if liked {
+                                format!("Трек «{}» добавлен в «Мне нравится»", t.title)
+                            } else {
+                                format!("Трек «{}» убран из «Мне нравится»", t.title)
+                            };
+                            c.toast(msg);
+                        }
+                    }
+                    c.sc_refresh_account();
+                    // Для YouTube Music список не перезапрашиваем: сервер отдаёт «Мне нравится»
+                    // с задержкой и мог бы вернуть старую строку с прежним сердечком.
+                    if app.get_page() == Page::ScFavorites && !is_yt {
+                        c.sc_load_favorites();
+                    }
+                });
             });
-        } else {
-            self.toast(if liked {
-                format!("Трек «{}» добавлен в «Мне нравится»", t.title)
-            } else {
-                format!("Трек «{}» убран из «Мне нравится»", t.title)
-            });
-        }
-        self.sc_refresh_account();
-        // Для YouTube Music список не перезапрашиваем: сервер отдаёт «Мне нравится»
-        // с задержкой и мог бы вернуть старую строку с прежним сердечком.
-        if app.get_page() == Page::ScFavorites && !is_yt {
-            self.sc_load_favorites();
-        }
+        });
     }
 
     pub(super) fn yt_login(self: &Rc<Self>, browser: String) {

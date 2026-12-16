@@ -174,7 +174,7 @@ impl Source for Decoder {
                     position.as_secs_f32(), self.time_base, required, actual
                 ));
                 // symphonia isomp4 на фрагментированном потоке может вернуть Ok и начать с начала.
-                if actual.is_none_or(|a| a + 1.0 >= position.as_secs_f32()) {
+                if actual.is_none_or(|a| (a - position.as_secs_f32()).abs() <= 1.0) {
                     seeked = Some(seek.required_ts);
                     ok = true;
                 } else {
@@ -214,6 +214,12 @@ impl Source for Decoder {
                 if fresh.offset == have && fresh.fill(None).is_err() {
                     break;
                 }
+            }
+            if skip > 0 {
+                return Err(SeekError::Other(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "seek не дошёл до позиции",
+                ))));
             }
         }
         self.format = fresh.format;

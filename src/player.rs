@@ -151,7 +151,7 @@ enum Msg {
     LikeSaved { session: u64, track: Track, liked: bool, result: Res<()> },
     Batch { res: Res<Batch>, feedbacks: Vec<serde_json::Value>, replace: bool, gen: u64 },
     WaveFilters { source: Source, res: Res<Batch>, gen: u64, finish: WaveFilterResult },
-    Audio { gen: u64, res: Res<Audio>, cue: f32 },
+    Audio { gen: u64, res: Res<Audio>, cue: f32, resume: Option<f32> },
     Prefetch { id: String, revision: u64, res: Res<Audio> },
     Output(Option<String>),
     Error(String),
@@ -841,6 +841,11 @@ impl Engine {
         self.audio = None;
         self.out_name = now.clone();
         if !self.loaded {
+            if self.retry_current && now.is_some() {
+                self.paused = false;
+                self.errors_in_row = 0;
+                self.start_current();
+            }
             return;
         }
         if now.is_none() {
@@ -907,7 +912,7 @@ impl Engine {
                 }
                 Ok((buf, decoder))
             })();
-            let _ = tx.send(Msg::Audio { gen, res, cue });
+            let _ = tx.send(Msg::Audio { gen, res, cue, resume: Some(pos) });
         });
         true
     }
@@ -1281,9 +1286,9 @@ impl Engine {
     fn replay(&mut self) -> bool {
         let Some(buf) = self.current_buf.clone() else { return false };
         let Ok(src) = Decoder::new(buf.reader()) else { return false };
-        let src = Eq::new(src, self.eq.clone(), self.fade.clone());
         self.song_cue = 0.0; self.song_tempo = None;
         self.fresh_sink();
+        let src = Eq::new(src, self.eq.clone(), self.fade.clone());
         if let Some(sink) = self.sink() {
             sink.append(src);
             sink.play();
@@ -1343,12 +1348,21 @@ impl Engine {
                     self.on_batch(batch, true);
                 }));
             }
-            Msg::Audio { gen, res, cue } => {
+            Msg::Audio { gen, res, cue, resume } => {
                 if gen == self.gen {
                     match res {
                         Ok(b) => {
                             self.song_cue = cue;
                             self.play_loaded(b);
+                        }
+                        Err(e) if resume.is_some() => {
+                            // Не удалось перечитать поток после перемотки/возврата устройства:
+                            // остаёмся на треке и ждём, а не перескакиваем к следующему.
+                            self.held_pos = resume;
+                            self.paused = true;
+                            self.retry_current = true;
+                            self.sh().loading = false;
+                            self.error(format!("Не удалось продолжить трек: {e}"));
                         }
                         Err(e) => self.on_load_error(e),
                     }
@@ -1846,8 +1860,10 @@ impl Engine {
         }
         if matches!(end, End::Skip) && self.overlap.as_ref().is_some_and(|o| o.rendered) {
             if let Some(overlap) = self.overlap.take() {
-                if let Ok(decoder) = Decoder::new(overlap.buffer.reader()) {
-                    self.prefetch = Some((overlap.track_id, (overlap.buffer, decoder)));
+                if overlap.buffer.complete() {
+                    if let Ok(decoder) = Decoder::new(overlap.buffer.reader()) {
+                        self.prefetch = Some((overlap.track_id, (overlap.buffer, decoder)));
+                    }
                 }
             }
         }
@@ -2002,8 +2018,13 @@ impl Engine {
             }
             if self.sh().status == Status::Ready { self.fetch_batch(); }
         }
-        if let Some(sink) = self.sink() { sink.play(); }
-        if let Some(overlap) = &self.overlap { overlap.sink.play(); }
+        if let Some(overlap) = &self.overlap {
+            overlap.sink.pause();
+        }
+        if loaded {
+            if let Some(sink) = self.sink() { sink.play(); }
+            if let Some(overlap) = &self.overlap { overlap.sink.play(); }
+        }
         self.record_wave_play();
     }
 
@@ -2277,7 +2298,7 @@ impl Engine {
             } else {
                 load_track(&api, &t, enabled, Duration::from_secs(2))
             };
-            let _ = tx.send(Msg::Audio { gen, res, cue });
+            let _ = tx.send(Msg::Audio { gen, res, cue, resume });
         });
     }
 
@@ -2287,7 +2308,7 @@ impl Engine {
         self.shared.lock().unwrap().mix_transition.clear();
         let Some(overlap) = self.overlap.take() else { return };
         drop(overlap.sink);
-        if self.queue.front().is_some_and(|t| t.id == overlap.track_id) {
+        if self.queue.front().is_some_and(|t| t.id == overlap.track_id) && overlap.buffer.complete() {
             if let Ok(decoder) = Decoder::new(overlap.buffer.reader()) {
                 self.prefetch = Some((overlap.track_id, (overlap.buffer, decoder)));
             }
@@ -2310,7 +2331,7 @@ impl Engine {
             }
         }
         if let Some(sink) = self.sink() { sink.set_volume(self.volume * self.volume); }
-        if self.queue.front().is_some_and(|t| t.id == overlap.track_id) {
+        if self.queue.front().is_some_and(|t| t.id == overlap.track_id) && overlap.buffer.complete() {
             if let Ok(decoder) = Decoder::new(overlap.buffer.reader()) {
                 self.prefetch = Some((overlap.track_id, (overlap.buffer, decoder)));
             }

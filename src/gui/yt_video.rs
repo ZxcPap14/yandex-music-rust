@@ -39,15 +39,20 @@ struct Active {
     _server: crate::yt_stream::VideoServer,
 }
 
-fn wait_until(t: Instant) {
+fn wait_until(t: Instant, stop: &AtomicBool) {
     loop {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
         let now = Instant::now();
         if now >= t {
             break;
         }
         let left = t - now;
         // У Sleep шаг ~15.6 мс: далёкий остаток спим, последние миллисекунды докручиваем.
-        if left > Duration::from_millis(17) {
+        if left > Duration::from_millis(50) {
+            std::thread::sleep((left - Duration::from_millis(40)).min(Duration::from_millis(50)));
+        } else if left > Duration::from_millis(17) {
             std::thread::sleep(left - Duration::from_millis(15));
         } else {
             std::thread::yield_now();
@@ -83,8 +88,22 @@ fn open_video(video_id: &str, q: &'static Quality) -> Result<(String, crate::yt_
         };
         let out = res.and_then(|(url, size)| {
             let vid = video_id.to_string();
-            let refresh: crate::yt_stream::Refresh =
-                Arc::new(move || crate::yt::video_url_refresh(&vid, q.height).ok().map(|(u, _)| u));
+            // Несколько кусков могут одновременно получить 403: переполучаем ссылку
+            // один раз и несколько секунд отдаём её остальным потокам.
+            let gate: Arc<Mutex<Option<(std::time::Instant, String)>>> = Arc::new(Mutex::new(None));
+            let refresh: crate::yt_stream::Refresh = Arc::new(move || {
+                let mut g = gate.lock().unwrap();
+                if let Some((at, u)) = g.as_ref() {
+                    if at.elapsed() < Duration::from_secs(3) {
+                        return Some(u.clone());
+                    }
+                }
+                let fresh = crate::yt::video_url_refresh(&vid, q.height).ok().map(|(u, _)| u);
+                if let Some(u) = &fresh {
+                    *g = Some((std::time::Instant::now(), u.clone()));
+                }
+                fresh
+            });
             let server = crate::yt_stream::serve_with(&url, size, Some(refresh))?;
             Ok((url, server))
         });
@@ -210,7 +229,7 @@ fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32
             // Читаем кадр с небольшим запасом, чтобы отдать его ровно к сроку.
             if wall + 0.014 < due {
                 let target = at + Duration::from_secs_f64((due - 0.014 - pos0).max(0.0));
-                wait_until(target);
+                wait_until(target, &stop2);
                 continue;
             }
             let rt = Instant::now();
@@ -253,7 +272,7 @@ fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32
             let flight = in_flight.clone();
             let ui_ms2 = ui_ms.clone();
             let t0 = Instant::now();
-            let _ = slint::invoke_from_event_loop(move || {
+            if slint::invoke_from_event_loop(move || {
                 let img = Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
                     frame.as_slice(),
                     fw as u32,
@@ -262,7 +281,13 @@ fn spawn_clip(player: Player, video_id: String, track_id: String, start_pos: f32
                 with_ctx(|c| c.ui().global::<App>().set_yt_frame(img));
                 ui_ms2.store(t0.elapsed().as_millis() as u64, Ordering::Relaxed);
                 flight.store(false, Ordering::Relaxed);
-            });
+            })
+            .is_err()
+            {
+                in_flight.store(false, Ordering::Relaxed);
+                exit_reason = "UI недоступен";
+                break;
+            }
             if last_stat.elapsed() >= Duration::from_secs(2) {
                 let dt = last_stat.elapsed().as_secs_f64();
                 let r = read_n - last_stat_read;

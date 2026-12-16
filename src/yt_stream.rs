@@ -24,6 +24,7 @@ pub type Refresh = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 struct State {
     chunks: HashMap<usize, Arc<Vec<u8>>>,
     inflight: HashSet<usize>,
+    fails: HashMap<usize, u32>,
     stop: bool,
 }
 
@@ -166,7 +167,8 @@ fn spawn_fetch(shared: Shared, url: Arc<Mutex<String>>, total: u64, idx: usize, 
             return;
         }
     }
-    let _ = thread::Builder::new().name("yt-chunk".into()).spawn(move || {
+    let fallback = shared.clone();
+    let spawned = thread::Builder::new().name("yt-chunk".into()).spawn(move || {
         let start = (idx * CHUNK) as u64;
         let end = ((idx + 1) * CHUNK - 1).min(total.saturating_sub(1) as usize) as u64;
         let data = fetch_range(&url, start, end, &stop, refresh.as_ref());
@@ -175,10 +177,19 @@ fn spawn_fetch(shared: Shared, url: Arc<Mutex<String>>, total: u64, idx: usize, 
         if !s.stop {
             if let Some(d) = data {
                 s.chunks.insert(idx, Arc::new(d));
+                s.fails.remove(&idx);
+            } else {
+                *s.fails.entry(idx).or_insert(0) += 1;
             }
         }
         shared.1.notify_all();
     });
+    if spawned.is_err() {
+        let mut s = fallback.0.lock().unwrap();
+        s.inflight.remove(&idx);
+        *s.fails.entry(idx).or_insert(0) += 1;
+        fallback.1.notify_all();
+    }
 }
 
 fn wait_chunk(
@@ -192,11 +203,17 @@ fn wait_chunk(
     let count = (total as usize + CHUNK - 1) / CHUNK;
     loop {
         {
-            let s = shared.0.lock().unwrap();
+            let mut s = shared.0.lock().unwrap();
             if let Some(c) = s.chunks.get(&idx) {
                 return Some(c.clone());
             }
             if s.stop || stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            // Три подряд неудачных раунда по 8 попыток — отдаём обрыв, чтобы не крутить
+            // поток и yt-dlp бесконечно; следующее соединение начнёт с чистого счётчика.
+            if s.fails.get(&idx).copied().unwrap_or(0) >= 3 {
+                s.fails.remove(&idx);
                 return None;
             }
         }
@@ -322,7 +339,7 @@ pub fn serve_with(url: &str, size: u64, refresh: Option<Refresh>) -> Result<Vide
     let port = listener.local_addr().map_err(|e| format!("YouTube видео: адрес сервера ({e})"))?.port();
     let _ = crate::config::log(format!("YouTube stream: сервер 127.0.0.1:{port}, размер {total} байт"));
     listener.set_nonblocking(true).map_err(|e| format!("YouTube видео: сервер ({e})"))?;
-    let shared: Shared = Arc::new((Mutex::new(State { chunks: HashMap::new(), inflight: HashSet::new(), stop: false }), Condvar::new()));
+    let shared: Shared = Arc::new((Mutex::new(State { chunks: HashMap::new(), inflight: HashSet::new(), fails: HashMap::new(), stop: false }), Condvar::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let sh2 = shared.clone();
     let st2 = stop.clone();

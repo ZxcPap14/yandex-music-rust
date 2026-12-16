@@ -75,6 +75,9 @@ pub(crate) fn public_lyrics_any(track: &crate::api::Track) -> Option<crate::api:
         }
         let got_title = norm(d["trackName"].as_str().unwrap_or(""));
         let got_artist = norm(d["artistName"].as_str().unwrap_or(""));
+        if got_title.is_empty() || want_title.is_empty() {
+            return false;
+        }
         let title_ok = got_title == want_title || got_title.contains(&want_title) || want_title.contains(&got_title);
         let artist_ok = got_artist == want_artist
             || got_artist.contains(&want_artist)
@@ -86,17 +89,24 @@ pub(crate) fn public_lyrics_any(track: &crate::api::Track) -> Option<crate::api:
     if !items.iter().any(&matches) {
         items = search(&[("track_name", title)]).unwrap_or_default();
     }
-    let best = items.iter().filter(|d| matches(d)).min_by(|a, b| {
-        let da = (a["duration"].as_f64().unwrap_or(duration) - duration).abs();
-        let db = (b["duration"].as_f64().unwrap_or(duration) - duration).abs();
-        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-    })?;
-    let mut lyrics = best["syncedLyrics"]
-        .as_str()
-        .and_then(|s| parse_lyrics_file("song.lrc", s.as_bytes()))
-        .or_else(|| parse_lyrics_file("song.txt", best["plainLyrics"].as_str()?.as_bytes()))?;
-    lyrics.source = "LRCLIB".to_owned();
-    Some(lyrics)
+    let score = |d: &serde_json::Value| {
+        let got = d["duration"].as_f64();
+        let missing = if got.is_none() { 1000.0 } else { 0.0 };
+        (got.unwrap_or(duration) - duration).abs() + missing
+    };
+    let mut candidates: Vec<&serde_json::Value> = items.iter().filter(|d| matches(d)).collect();
+    candidates.sort_by(|a, b| score(a).partial_cmp(&score(b)).unwrap_or(std::cmp::Ordering::Equal));
+    for best in candidates {
+        let parsed = best["syncedLyrics"]
+            .as_str()
+            .and_then(|s| parse_lyrics_file("song.lrc", s.as_bytes()))
+            .or_else(|| best["plainLyrics"].as_str().and_then(|s| parse_lyrics_file("song.txt", s.as_bytes())));
+        if let Some(mut lyrics) = parsed {
+            lyrics.source = "LRCLIB".to_owned();
+            return Some(lyrics);
+        }
+    }
+    None
 }
 
 pub(crate) fn lyrics(track: &str) -> Option<crate::api::Lyrics> {

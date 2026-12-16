@@ -169,6 +169,9 @@ impl Buf {
 
     pub fn push(&self, bytes: &[u8]) -> io::Result<()> {
         let mut st = self.state.lock().unwrap();
+        if st.done || st.err.is_some() {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "поток уже закрыт"));
+        }
         let r = st.receive(bytes, None);
         drop(st);
         self.cv.notify_all();
@@ -177,6 +180,9 @@ impl Buf {
 
     pub fn finish(&self) {
         let mut st = self.state.lock().unwrap();
+        if st.err.is_none() && st.len.is_some_and(|len| st.data.len() < len) {
+            st.err = Some("неполный аудиофайл".into());
+        }
         st.done = true;
         drop(st);
         self.cv.notify_all();

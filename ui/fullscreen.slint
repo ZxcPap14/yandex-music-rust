@@ -590,6 +590,7 @@ export component FullscreenPlayer inherits Rectangle {
             ink: #ffffffb3;
             ink-hover: #ffffff;
             opacity: root.ctl-op;
+            links: root.ctl-on;
             clicked(i) => { App.open-current-artist(i); }
         }
         if App.artist-list.length == 0: Text {
