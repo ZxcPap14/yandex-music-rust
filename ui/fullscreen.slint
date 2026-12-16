@@ -544,7 +544,7 @@ export component FullscreenPlayer inherits Rectangle {
                 font-weight: 600;
                 color: #ffffff;
             }
-            vta := TouchArea { enabled: root.ctl-on; mouse-cursor: pointer; clicked => { App.yt-video-toggle(); } }
+            vta := TouchArea { enabled: root.ctl-on; mouse-cursor: pointer; clicked => { App.fs-controls-activity(); App.yt-video-toggle(); } }
         }
         // Кнопка текста песни поверх видео.
         Rectangle {
@@ -733,7 +733,7 @@ export component FullscreenPlayer inherits Rectangle {
             font-weight: 600;
             color: #ffffff;
         }
-        vta2 := TouchArea { mouse-cursor: pointer; clicked => { App.yt-video-toggle(); } }
+        vta2 := TouchArea { mouse-cursor: pointer; clicked => { App.fs-controls-activity(); App.yt-video-toggle(); } }
     }
 
     // Очередь: «Сейчас играет …», текущий трек, «Далее в очереди».
@@ -806,21 +806,13 @@ export component FullscreenPlayer inherits Rectangle {
         window-width: root.width;
     }
 
-    // Текст песни поверх видео YouTube: справа, с мягким затемнением для читаемости.
-    property <length> vlyrics-h: max(240px, root.height - 230px);
-    if App.fs-mode == 2 && root.video-mode: Rectangle {
-        x: root.width * 0.46;
-        y: 0;
-        width: root.width * 0.54;
-        height: root.vlyrics-h;
-        background: @linear-gradient(90deg, #00000000 0%, #000000c4 24%, #000000c4 100%);
-    }
+    // Текст песни поверх видео YouTube: правая половина во всю высоту, без затемнения.
     if App.fs-mode == 2 && root.video-mode: SyncLyrics {
-        x: root.width * 0.54;
+        x: root.width / 2;
         y: 0;
-        width: root.width * 0.42;
-        height: root.vlyrics-h;
-        window-height: root.vlyrics-h;
+        width: root.width / 2;
+        height: root.height;
+        window-height: root.height;
         window-width: root.width;
         fade-edges: false;
     }
