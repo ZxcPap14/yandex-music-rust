@@ -448,6 +448,20 @@ impl Ctx {
                 });
             }
             self.update_list_current();
+        } else {
+            // Трек тот же, но метаданные могли уточниться после загрузки (реальный автор YouTube).
+            let names: Vec<SharedString> = t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect();
+            let same_names = app.get_artist_list().row_count() == names.len()
+                && t.artist_list.iter().enumerate().all(|(i, a)| {
+                    app.get_artist_list().row_data(i).is_some_and(|s| s.as_str() == a.name)
+                });
+            if app.get_artists().as_str() != t.artists || !same_names {
+                app.set_artists(t.artists.clone().into());
+                app.set_artist_list(ModelRc::from(Rc::new(VecModel::from(names))));
+                let longest = t.artists.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("");
+                app.set_artists_longest(longest.into());
+                self.update_artist_current();
+            }
         }
     }
 
@@ -2349,10 +2363,15 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     let weak = ui.as_weak();
     app.on_drag_window(move || {
         if let Some(ui) = weak.upgrade() {
-            ui.window().with_winit_window(|w| {
-                let _ = w.drag_window();
-            });
-            release_after_system_drag(&ui);
+            #[cfg(windows)]
+            sys::drag_window(&ui.window());
+            #[cfg(not(windows))]
+            {
+                ui.window().with_winit_window(|w| {
+                    let _ = w.drag_window();
+                });
+                release_after_system_drag(&ui);
+            }
         }
     });
     let weak = ui.as_weak();
@@ -4704,6 +4723,8 @@ impl Ctx {
             "chart" => self.st.borrow().chart.get(i).cloned(),
             "results" => self.st.borrow().results.get(i).cloned(),
             "history" => self.history_track(i),
+            "sc-tracks" => self.st.borrow().sc_tracks.get(i).cloned(),
+            "sc-list" => self.st.borrow().sc_list_tracks.get(i).cloned(),
             "likes-preview" => {
                 let data = self.collection()?;
                 let Data::Collection(c) = &*data else { return None };

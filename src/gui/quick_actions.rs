@@ -150,6 +150,17 @@ impl Ctx {
             if !repeat { self.service((app.get_service() + 1) % 3); }
             return true;
         }
+        // F — полноэкранный плеер / видео ↔ обычное окно.
+        if key == PhysicalKey::Code(KeyCode::KeyF) && !shortcut && !mods.alt_key() && !mods.shift_key() && !app.get_quick_open() && !app.get_text_typing() {
+            if !repeat {
+                if app.get_fullscreen() {
+                    app.set_fullscreen(false);
+                } else {
+                    self.open_fullscreen(0);
+                }
+            }
+            return true;
+        }
         if !app.get_quick_open() { return false; }
         match key {
             PhysicalKey::Code(KeyCode::Escape) => self.quick_toggle(),

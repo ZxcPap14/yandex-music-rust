@@ -2122,7 +2122,39 @@ impl Engine {
 
     /// Длительность для таймеров: у треков YouTube из поиска/подборок `duration_ms` бывает 0 —
     /// берём её из уже загруженных метаданных потока и запоминаем в текущем треке и очереди.
+    /// Подставить настоящего автора YouTube из уже полученных метаданных (в истории/лайках
+    /// и старых списках бывает заглушка «YouTube Music» без ссылки на артиста).
+    fn apply_known_meta(&mut self, t: &mut Track) {
+        if !t.id.starts_with("yt:") {
+            return;
+        }
+        let Some((cid, artist)) = crate::yt::cached_artist(&t.id) else { return };
+        if artist.is_empty() || artist == "YouTube Music" || artist == "YouTube" {
+            return;
+        }
+        if t.artists == artist && !t.artist_list.is_empty() {
+            return;
+        }
+        t.artists = artist.clone();
+        t.artist_list = vec![crate::api::Named { id: cid.clone(), name: artist.clone() }];
+        if let Some(cur) = &mut self.current {
+            if cur.id == t.id {
+                cur.artists = artist.clone();
+                cur.artist_list = t.artist_list.clone();
+            }
+        }
+        for q in self.queue.iter_mut() {
+            if q.id == t.id && (q.artists != artist || q.artist_list.is_empty()) {
+                q.artists = artist.clone();
+                q.artist_list = t.artist_list.clone();
+            }
+        }
+        crate::sc::fix_metadata(&t.id, &artist, &cid);
+        self.sh().track = Some(t.clone());
+    }
+
     fn apply_known_duration(&mut self, t: &mut Track) -> u64 {
+        self.apply_known_meta(t);
         if t.duration_ms == 0 && t.id.starts_with("yt:") {
             let d = crate::yt::cached_duration_ms(&t.id);
             if d > 0 {

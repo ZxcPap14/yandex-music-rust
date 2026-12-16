@@ -175,6 +175,14 @@ fn default_yt_quality() -> String {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct SavedArtist {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct ScSavedTrack {
     id: String,
     title: String,
@@ -182,6 +190,8 @@ struct ScSavedTrack {
     duration_ms: u64,
     #[serde(default)]
     cover: Option<String>,
+    #[serde(default)]
+    artist_list: Vec<SavedArtist>,
 }
 
 impl ScSavedTrack {
@@ -192,6 +202,11 @@ impl ScSavedTrack {
             artists: t.artists.clone(),
             duration_ms: t.duration_ms,
             cover: t.cover.clone(),
+            artist_list: t
+                .artist_list
+                .iter()
+                .map(|a| SavedArtist { id: a.id.clone(), name: a.name.clone() })
+                .collect(),
         }
     }
 
@@ -204,7 +219,12 @@ impl ScSavedTrack {
             title: self.title.clone(),
             version: String::new(),
             artists: self.artists.clone(),
-            artist_list: Vec::new(),
+            artist_list: self
+                .artist_list
+                .iter()
+                .filter(|a| !a.name.is_empty())
+                .map(|a| Named { id: a.id.clone(), name: a.name.clone() })
+                .collect(),
             duration_ms: self.duration_ms,
             cover: self.cover.clone(),
             wave_cutout: None,
@@ -1111,6 +1131,31 @@ pub fn fix_duration(id: &str, dur_ms: u64) {
         for x in f.history.iter_mut().chain(f.liked.iter_mut()) {
             if x.id == id && x.duration_ms == 0 {
                 x.duration_ms = dur_ms;
+            }
+        }
+    });
+}
+
+/// Поправить автора/ссылку на исполнителя в истории и лайках (старые записи YouTube Music
+/// сохранились с заглушкой и без artist_list).
+pub fn fix_metadata(id: &str, artists: &str, channel_id: &str) {
+    if artists.is_empty() {
+        return;
+    }
+    with_file(|f| {
+        for x in f.history.iter_mut().chain(f.liked.iter_mut()) {
+            if x.id != id {
+                continue;
+            }
+            let placeholder = x.artists.is_empty() || x.artists == "YouTube Music" || x.artists == "YouTube";
+            if placeholder || x.artists != artists {
+                x.artists = artists.to_string();
+            }
+            let need_link = !channel_id.is_empty()
+                && (x.artist_list.is_empty()
+                    || x.artist_list.iter().all(|a| a.name.is_empty() || a.name == "YouTube Music" || a.id.is_empty()));
+            if need_link {
+                x.artist_list = vec![SavedArtist { id: channel_id.to_string(), name: artists.to_string() }];
             }
         }
     });

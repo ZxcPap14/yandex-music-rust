@@ -580,7 +580,18 @@ export component FullscreenPlayer inherits Rectangle {
             color: #ffffff;
             opacity: root.ctl-op;
         }
-        Text {
+        if App.artist-list.length > 0: ArtistLinks {
+            x: 48px;
+            y: parent.height - 174px;
+            width: parent.width - 96px;
+            names: App.artist-list;
+            font-size: 13px;
+            ink: #ffffffb3;
+            ink-hover: #ffffff;
+            opacity: root.ctl-op;
+            clicked(i) => { App.open-current-artist(i); }
+        }
+        if App.artist-list.length == 0: Text {
             x: 48px;
             y: parent.height - 174px;
             width: parent.width - 96px;
@@ -806,7 +817,16 @@ export component FullscreenPlayer inherits Rectangle {
         window-width: root.width;
     }
 
-    // Текст песни поверх видео YouTube: правая половина во всю высоту, без затемнения.
+    // Мягкое затемнение под словами справа, чтобы текст читался на светлом видео.
+    if App.fs-mode == 2 && root.video-mode: Rectangle {
+        x: root.width * 0.45;
+        y: 0;
+        width: root.width * 0.55;
+        height: root.height;
+        background: @linear-gradient(90deg, #00000000 0%, #000000a0 28%, #000000c4 100%);
+    }
+
+    // Текст песни поверх видео YouTube: правая половина во всю высоту.
     if App.fs-mode == 2 && root.video-mode: SyncLyrics {
         x: root.width / 2;
         y: 0;

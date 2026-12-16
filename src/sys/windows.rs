@@ -370,3 +370,73 @@ pub fn copy_text(text: &str) {
         let _ = clipboard.set_text(text);
     }
 }
+
+thread_local! {
+    static DRAG: std::cell::Cell<(isize, i32, i32, i32, i32)> = const { std::cell::Cell::new((0, 0, 0, 0, 0)) };
+    static DRAG_TIMER: std::cell::RefCell<Option<slint::Timer>> = const { std::cell::RefCell::new(None) };
+}
+
+fn drag_tick() {
+    let (hwnd, sx, sy, ox, oy) = DRAG.with(|d| d.get());
+    if hwnd == 0 {
+        return;
+    }
+    let down = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON as i32) } as u16 & 0x8000 != 0;
+    if !down {
+        DRAG.with(|d| d.set((0, 0, 0, 0, 0)));
+        DRAG_TIMER.with(|s| {
+            if let Some(t) = s.borrow().as_ref() {
+                t.stop();
+            }
+        });
+        return;
+    }
+    let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut pt) } != 0 {
+        unsafe {
+            SetWindowPos(hwnd as HWND, null_mut(), ox + (pt.x - sx), oy + (pt.y - sy), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// Перетаскивание окна за заголовок без winit `drag_window` (он ломается после полноэкранного видео).
+pub fn drag_window(w: &slint::Window) {
+    let hwnd = handle(w);
+    if hwnd == 0 {
+        return;
+    }
+    let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut pt) } == 0 {
+        return;
+    }
+    let mut r = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if unsafe { GetWindowRect(hwnd as HWND, &mut r) } == 0 {
+        return;
+    }
+    let (mut ox, mut oy) = (r.left, r.top);
+    // Из развёрнутого окна тянем как из восстановленного: курсор держит ту же долю ширины.
+    if unsafe { IsZoomed(hwnd as HWND) } != 0 {
+        let w0 = (r.right - r.left).max(1);
+        let fx = (pt.x - r.left) as f64 / w0 as f64;
+        unsafe {
+            ShowWindow(hwnd as HWND, SW_RESTORE);
+            GetWindowRect(hwnd as HWND, &mut r);
+        }
+        ox = pt.x - (fx * (r.right - r.left) as f64) as i32;
+        oy = pt.y - 14;
+        unsafe {
+            SetWindowPos(hwnd as HWND, null_mut(), ox, oy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    DRAG.with(|d| d.set((hwnd, pt.x, pt.y, ox, oy)));
+    DRAG_TIMER.with(|s| {
+        let mut slot = s.borrow_mut();
+        if let Some(t) = slot.as_ref() {
+            t.restart();
+        } else {
+            let t = slint::Timer::default();
+            t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(12), drag_tick);
+            *slot = Some(t);
+        }
+    });
+}

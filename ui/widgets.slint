@@ -261,6 +261,7 @@ export component Field inherits TextInput {
     selection-background-color: #5c8ff566;
     selection-foreground-color: self.color;
     callback escape();
+    changed has-focus => { App.text-typing = self.has-focus; }
     key-pressed(e) => {
         if e.text == Key.Escape {
             self.escape();

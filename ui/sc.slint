@@ -873,7 +873,7 @@ component ScTracks inherits Rectangle {
         width: root.col-w;
         visible: i < root.limit;
         item: t;
-        block: "";
+        block: root.block == 0 ? "sc-tracks" : "sc-list";
         index: i;
         current: App.has-track && App.track-id == t.id;
         play => { root.play(root.block, i); }

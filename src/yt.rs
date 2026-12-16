@@ -232,6 +232,7 @@ pub struct Info {
     pub videos: Vec<(u64, String, u64)>,
     pub title: String,
     pub artist: String,
+    pub channel_id: String,
     pub duration_ms: u64,
     /// Когда получены ссылки: googlevideo-URL живут ~6 часов, потом дают 403.
     at: std::time::Instant,
@@ -302,11 +303,18 @@ pub fn info(id: &str) -> Res<Info> {
         .collect();
     videos.sort_by_key(|(h, _, _)| *h);
     videos.dedup_by_key(|(h, _, _)| *h);
+    let raw_artist = v["artist"]
+        .as_str()
+        .or_else(|| v["uploader"].as_str())
+        .or_else(|| v["channel"].as_str())
+        .unwrap_or("YouTube");
+    let artist = raw_artist.strip_suffix(" - Topic").unwrap_or(raw_artist).trim().to_string();
     let info = Info {
         audio_url: audio["url"].as_str().unwrap_or_default().to_string(),
         videos,
         title: v["title"].as_str().unwrap_or_default().to_string(),
-        artist: v["uploader"].as_str().or_else(|| v["channel"].as_str()).unwrap_or("YouTube").to_string(),
+        artist,
+        channel_id: v["channel_id"].as_str().unwrap_or_default().to_string(),
         duration_ms: v["duration"].as_f64().unwrap_or(0.0).max(0.0) as u64 * 1000,
         at: std::time::Instant::now(),
     };
@@ -321,6 +329,16 @@ pub fn info(id: &str) -> Res<Info> {
 /// Длительность из уже загруженного `info()` (без запуска yt-dlp), мс; 0 — если ещё не знаем.
 pub fn cached_duration_ms(id: &str) -> u64 {
     info_cache().lock().unwrap().get(bare_id(id)).map(|i| i.duration_ms).unwrap_or(0)
+}
+
+/// Настоящий автор и канал из уже полученных метаданных (для подстановки в историю/лайки).
+pub fn cached_artist(id: &str) -> Option<(String, String)> {
+    let cache = info_cache().lock().unwrap();
+    let i = cache.get(bare_id(id))?;
+    if i.channel_id.is_empty() || i.artist.is_empty() || i.artist == "YouTube" {
+        return None;
+    }
+    Some((i.channel_id.clone(), i.artist.clone()))
 }
 
 /// URL и размер видео-дорожки не выше `max_height` (если такой нет — ближайшая большая).
