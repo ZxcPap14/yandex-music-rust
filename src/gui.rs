@@ -138,6 +138,7 @@ struct State {
     lyric_target: i32,
     lyrics_wheel_timer: Option<Timer>,
     lyrics_mouse_timer: Option<Timer>,
+    fs_controls_timer: Option<Timer>,
     queue_snapshot: Option<(Arc<[Track]>, Source)>,
     pending_list: Option<(u64, String, Option<String>)>,
     likes_revision: u64,
@@ -2160,6 +2161,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             lyric_target: -1,
             lyrics_wheel_timer: None,
             lyrics_mouse_timer: None,
+            fs_controls_timer: None,
             queue_snapshot: None,
             pending_list: None,
             likes_revision: 0,
@@ -4187,10 +4189,28 @@ impl Ctx {
         }
         app.set_fs_mode(mode);
         app.set_fullscreen(true);
+        self.fs_controls_touch();
         if mode == 1 { self.sync_queue(&self.player.state()); }
         app.set_menu_open(false);
         self.load_cover_big();
         self.sync_lyrics();
+    }
+
+    /// Мышь двигалась в полноэкранном режиме: показать управление и спрятать через 2,6 с.
+    fn fs_controls_touch(self: &Rc<Self>) {
+        let ui = self.ui();
+        ui.global::<App>().set_fs_controls_visible(true);
+        let weak = self.ui.clone();
+        let t = Timer::default();
+        t.start(TimerMode::SingleShot, Duration::from_millis(2600), move || {
+            if let Some(ui) = weak.upgrade() {
+                let app = ui.global::<App>();
+                if app.get_fullscreen() && app.get_playing() {
+                    app.set_fs_controls_visible(false);
+                }
+            }
+        });
+        self.st.borrow_mut().fs_controls_timer = Some(t);
     }
 
     fn load_cover_big(self: &Rc<Self>) {
@@ -4213,6 +4233,37 @@ impl Ctx {
         });
     }
 
+    /// Показать загруженный текст (или «текста нет»).
+    fn apply_lyrics(self: &Rc<Self>, lyrics: Option<crate::api::Lyrics>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_lyrics_loading(false);
+        let (lines, writers, source, synced) = match lyrics {
+            Some(l) if !l.synced.is_empty() => (l.synced, l.writers, l.source, true),
+            Some(l) => (
+                l.text.iter().map(|s| crate::api::SyncLine { from: -1.0, to: None, text: s.clone() }).collect(),
+                l.writers,
+                l.source,
+                false,
+            ),
+            None => (Vec::new(), String::new(), String::new(), false),
+        };
+        app.set_lyrics_writers(writers.into());
+        app.set_lyrics_source(source.into());
+        app.set_lyrics(ModelRc::from(Rc::new(VecModel::from(
+            lines.iter().map(|l| LyricLine { text: l.text.clone().into(), time: l.from }).collect::<Vec<_>>(),
+        ))));
+        {
+            let mut st = self.st.borrow_mut();
+            st.lyrics = lines;
+            st.lyrics_static = !synced;
+            st.lyric_target = -1;
+        }
+        app.set_lyrics_scrolled(!synced);
+        app.set_lyrics_epoch(app.get_lyrics_epoch() + 1);
+        self.update_lyric_current(self.player.state().position);
+    }
+
     /// Текст песни грузится, только когда его показывают.
     fn sync_lyrics(self: &Rc<Self>) {
         let ui = self.ui();
@@ -4221,40 +4272,42 @@ impl Ctx {
             return;
         }
         let Some(t) = self.player.state().track else { return };
-        let Some(net) = self.st.borrow().net.clone() else { return };
         let key = format!("lyrics:{}", t.id);
+        if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
+            if self.st.borrow().lyrics_for.as_deref() == Some(key.as_str()) {
+                return;
+            }
+            self.st.borrow_mut().lyrics_for = Some(key);
+            app.set_lyrics_loading(true);
+            let weak = self.ui.clone();
+            let id = t.id.clone();
+            crate::net::background(move || {
+                let found = crate::anticensor::public_lyrics_any(&t);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    with_ctx(|c| {
+                        if c.st.borrow().lyrics_track.as_deref() == Some(id.as_str()) {
+                            c.apply_lyrics(found);
+                        }
+                    });
+                    drop(ui);
+                });
+            });
+            return;
+        }
+        let Some(net) = self.st.borrow().net.clone() else { return };
         match net.get_with_track(&key, Some(&t)) {
             None => app.set_lyrics_loading(true),
             Some(res) => {
-                app.set_lyrics_loading(false);
                 if self.st.borrow().lyrics_for.as_deref() == Some(key.as_str()) {
                     return;
                 }
                 self.st.borrow_mut().lyrics_for = Some(key);
-                let (lines, writers, source, synced) = match res.as_deref() {
-                    Ok(Data::Lyrics(l)) if !l.synced.is_empty() => (l.synced.clone(), l.writers.clone(), l.source.clone(), true),
-                    Ok(Data::Lyrics(l)) => (
-                        l.text.iter().map(|s| crate::api::SyncLine { from: -1.0, to: None, text: s.clone() }).collect(),
-                        l.writers.clone(),
-                        l.source.clone(),
-                        false,
-                    ),
-                    _ => (Vec::new(), String::new(), String::new(), false),
+                let lyrics = match res.as_deref() {
+                    Ok(Data::Lyrics(l)) => Some(l.clone()),
+                    _ => None,
                 };
-                app.set_lyrics_writers(writers.into());
-                app.set_lyrics_source(source.into());
-                app.set_lyrics(ModelRc::from(Rc::new(VecModel::from(
-                    lines.iter().map(|l| LyricLine { text: l.text.clone().into(), time: l.from }).collect::<Vec<_>>(),
-                ))));
-                {
-                    let mut st = self.st.borrow_mut();
-                    st.lyrics = lines;
-                    st.lyrics_static = !synced;
-                    st.lyric_target = -1;
-                }
-                app.set_lyrics_scrolled(!synced);
-                app.set_lyrics_epoch(app.get_lyrics_epoch() + 1);
-                self.update_lyric_current(self.player.state().position);
+                self.apply_lyrics(lyrics);
             }
         }
     }
@@ -5038,6 +5091,7 @@ fn register_extra(app: &App) {
     app.on_quick_edited(|text| with_ctx(|c| c.quick_edited(&text)));
     app.on_quick_pick(|i, next| with_ctx(|c| c.quick_pick(i, next)));
     app.on_open_fullscreen(|m| with_ctx(|c| c.open_fullscreen(m)));
+    app.on_fs_controls_activity(|| with_ctx(|c| c.fs_controls_touch()));
     app.on_open_track_menu(|x, y| with_ctx(|c| c.open_track_menu(x, y)));
     app.on_open_list_menu(|x, y| with_ctx(|c| c.open_list_menu(x, y)));
     app.on_row_menu(|block, i, x, y| {

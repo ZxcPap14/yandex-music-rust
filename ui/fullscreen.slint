@@ -20,6 +20,7 @@ component RoundButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
+        moved => { if App.fullscreen { App.fs-controls-activity(); } }
         clicked => { root.clicked(); }
     }
 }
@@ -166,7 +167,7 @@ component Poster inherits Rectangle {
                 icon: Icons.more-m;
                 clicked => { App.open-track-menu(self.absolute-position.x + 32px, self.absolute-position.y); }
             }
-            if App.service == 0: RoundButton {
+            RoundButton {
                 x: 168px;
                 y: 320px;
                 icon: Icons.lyrics-m;
@@ -328,6 +329,7 @@ component LyricRow inherits Rectangle {
 component SyncLyrics inherits Rectangle {
     in property <length> window-height;
     in property <length> window-width;
+    in property <bool> fade-edges: true;
     property <length> font: max(32px, window-width * 0.025);
     property <length> inset: window-height * 0.4;
     property <bool> scrolled: App.lyrics-scrolled;
@@ -451,13 +453,13 @@ component SyncLyrics inherits Rectangle {
     }
 
     // Затухание сверху и снизу цветом плеера, 5rem.
-    Rectangle {
+    if root.fade-edges: Rectangle {
         y: 0;
         height: 80px;
         cache-rendering-hint: App.motion;
         background: @linear-gradient(180deg, App.tint 0%, App.tint.transparentize(1) 100%);
     }
-    Rectangle {
+    if root.fade-edges: Rectangle {
         y: parent.height - 80px;
         height: 80px;
         cache-rendering-hint: App.motion;
@@ -476,11 +478,15 @@ export component FullscreenPlayer inherits Rectangle {
     property <float> vprog: vdrag >= 0 ? vdrag : App.track-progress;
     property <length> vseekw: min(720px, root.width - 96px);
     property <length> vseek-x: (root.width - self.vseekw) / 2;
+    // Органы управления поверх видео: плавно скрываются, пока курсор стоит.
+    property <float> ctl-op: App.fs-controls-visible || !App.playing ? 1 : 0;
+    animate ctl-op { duration: App.motion ? 250ms : 0ms; easing: ease-out; }
+    property <bool> ctl-on: App.fs-controls-visible || !App.playing;
 
-    // Движение мыши показывает строки текста выше текущей.
+    // Движение мыши показывает строки текста выше текущей и будит управление.
     TouchArea {
-        changed mouse-x => { if App.fs-mode == 2 { App.lyrics-mouse(); } }
-        changed mouse-y => { if App.fs-mode == 2 { App.lyrics-mouse(); } }
+        changed mouse-x => { if App.fs-mode == 2 { App.lyrics-mouse(); } App.fs-controls-activity(); }
+        changed mouse-y => { if App.fs-mode == 2 { App.lyrics-mouse(); } App.fs-controls-activity(); }
     }
 
     if root.video-mode: Rectangle {
@@ -514,6 +520,7 @@ export component FullscreenPlayer inherits Rectangle {
             y: parent.height - 214px;
             width: parent.width;
             height: 214px;
+            opacity: root.ctl-op;
             background: @linear-gradient(180deg, #00000000 0%, #000000e6 100%);
         }
         // Кнопка возврата к аудио-режиму (обложке).
@@ -523,6 +530,7 @@ export component FullscreenPlayer inherits Rectangle {
             width: 138px;
             height: 40px;
             border-radius: 20px;
+            opacity: root.ctl-op;
             background: vta.has-hover ? #ffffff2e : #ffffff17;
             Text {
                 x: 0;
@@ -536,7 +544,30 @@ export component FullscreenPlayer inherits Rectangle {
                 font-weight: 600;
                 color: #ffffff;
             }
-            vta := TouchArea { mouse-cursor: pointer; clicked => { App.yt-video-toggle(); } }
+            vta := TouchArea { enabled: root.ctl-on; mouse-cursor: pointer; clicked => { App.yt-video-toggle(); } }
+        }
+        // Кнопка текста песни поверх видео.
+        Rectangle {
+            x: 195px;
+            y: 45px;
+            width: 124px;
+            height: 40px;
+            border-radius: 20px;
+            opacity: root.ctl-op;
+            background: lta.has-hover ? #ffffff2e : #ffffff17;
+            Text {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                text: "Текст песни";
+                font-size: 12px;
+                font-weight: 600;
+                color: App.fs-mode == 2 ? #ffffff : #ffffffc8;
+            }
+            lta := TouchArea { enabled: root.ctl-on; mouse-cursor: pointer; clicked => { App.fs-mode = App.fs-mode == 2 ? 0 : 2; } }
         }
         Text {
             x: 48px;
@@ -547,6 +578,7 @@ export component FullscreenPlayer inherits Rectangle {
             font-size: 20px;
             font-weight: 700;
             color: #ffffff;
+            opacity: root.ctl-op;
         }
         Text {
             x: 48px;
@@ -556,6 +588,7 @@ export component FullscreenPlayer inherits Rectangle {
             overflow: elide;
             font-size: 13px;
             color: #ffffffb3;
+            opacity: root.ctl-op;
         }
         // Полоса прогресса с перемоткой — по центру, ширина ограничена.
         Rectangle {
@@ -564,6 +597,7 @@ export component FullscreenPlayer inherits Rectangle {
             width: root.vseekw;
             height: 4px;
             border-radius: 2px;
+            opacity: root.ctl-op;
             background: #ffffff33;
             Rectangle {
                 x: 0;
@@ -579,6 +613,7 @@ export component FullscreenPlayer inherits Rectangle {
             width: 12px;
             height: 16px;
             border-radius: 6px;
+            opacity: root.ctl-op;
             background: #ffffff;
         }
         vseek := TouchArea {
@@ -586,6 +621,7 @@ export component FullscreenPlayer inherits Rectangle {
             y: parent.height - 82px;
             width: root.vseekw;
             height: 24px;
+            enabled: root.ctl-on;
             mouse-cursor: pointer;
             pointer-event(e) => {
                 if e.kind == PointerEventKind.down {
@@ -608,6 +644,7 @@ export component FullscreenPlayer inherits Rectangle {
             text: App.format-time(root.vprog * App.duration);
             font-size: 11px;
             color: #ffffffb3;
+            opacity: root.ctl-op;
         }
         Text {
             x: root.vseek-x + root.vseekw - 80px;
@@ -617,6 +654,7 @@ export component FullscreenPlayer inherits Rectangle {
             text: App.format-time(App.duration);
             font-size: 11px;
             color: #ffffffb3;
+            opacity: root.ctl-op;
         }
         // Управление поверх видео: перемотка/пауза по центру, лайк отдельно справа.
         RoundButton {
@@ -625,7 +663,8 @@ export component FullscreenPlayer inherits Rectangle {
             size: 44px;
             icon: Icons.prev-small;
             icon-size: 20px;
-            enabled: App.can-prev;
+            opacity: root.ctl-op;
+            enabled: App.can-prev && root.ctl-on;
             clicked => { App.prev(); }
         }
         Rectangle {
@@ -634,6 +673,7 @@ export component FullscreenPlayer inherits Rectangle {
             width: 54px;
             height: 54px;
             border-radius: 27px;
+            opacity: root.ctl-op;
             background: vplay.has-hover ? #e60000 : #ff0000;
             Icon {
                 x: (parent.width - self.width) / 2;
@@ -642,7 +682,7 @@ export component FullscreenPlayer inherits Rectangle {
                 size: 26px;
                 colorize: #ffffff;
             }
-            vplay := TouchArea { mouse-cursor: pointer; clicked => { App.play-pause(); } }
+            vplay := TouchArea { enabled: root.ctl-on; mouse-cursor: pointer; clicked => { App.play-pause(); } }
         }
         RoundButton {
             x: parent.width / 2 + 27px + 14px;
@@ -650,6 +690,8 @@ export component FullscreenPlayer inherits Rectangle {
             size: 44px;
             icon: Icons.next-small;
             icon-size: 20px;
+            opacity: root.ctl-op;
+            enabled: root.ctl-on;
             clicked => { App.next(); }
         }
         RoundButton {
@@ -659,6 +701,8 @@ export component FullscreenPlayer inherits Rectangle {
             icon: App.liked ? Icons.liked-m : Icons.like-m;
             icon-size: 20px;
             ink: App.liked ? #ff0000 : #ffffff;
+            opacity: root.ctl-op;
+            enabled: root.ctl-on;
             clicked => { App.like(); }
         }
     }
@@ -762,6 +806,25 @@ export component FullscreenPlayer inherits Rectangle {
         window-width: root.width;
     }
 
+    // Текст песни поверх видео YouTube: справа, с мягким затемнением для читаемости.
+    property <length> vlyrics-h: max(240px, root.height - 230px);
+    if App.fs-mode == 2 && root.video-mode: Rectangle {
+        x: root.width * 0.46;
+        y: 0;
+        width: root.width * 0.54;
+        height: root.vlyrics-h;
+        background: @linear-gradient(90deg, #00000000 0%, #000000c4 24%, #000000c4 100%);
+    }
+    if App.fs-mode == 2 && root.video-mode: SyncLyrics {
+        x: root.width * 0.54;
+        y: 0;
+        width: root.width * 0.42;
+        height: root.vlyrics-h;
+        window-height: root.vlyrics-h;
+        window-width: root.width;
+        fade-edges: false;
+    }
+
     // Качество видео YouTube Music (360p / 480p / 720p / 1080p) — клик переключает по кругу.
     if root.video-mode: Rectangle {
         x: root.width - 236px;
@@ -769,6 +832,7 @@ export component FullscreenPlayer inherits Rectangle {
         width: 128px;
         height: 40px;
         border-radius: 20px;
+        opacity: root.ctl-op;
         background: qta.has-hover ? #ffffff2e : #ffffff17;
         Text {
             x: 0;
@@ -782,7 +846,7 @@ export component FullscreenPlayer inherits Rectangle {
             font-weight: 600;
             color: #ffffff;
         }
-        qta := TouchArea { mouse-cursor: pointer; clicked => { App.yt-quality-cycle(); } }
+        qta := TouchArea { enabled: root.ctl-on; mouse-cursor: pointer; clicked => { App.yt-quality-cycle(); } }
     }
 
     Rectangle {
@@ -791,11 +855,14 @@ export component FullscreenPlayer inherits Rectangle {
         width: 48px;
         height: 48px;
         border-radius: 24px;
+        opacity: root.video-mode ? root.ctl-op : 1;
         background: close-ta.has-hover ? #ffffff29 : #ffffff14;
         animate background { duration: App.motion ? 150ms : 0ms; }
         Icon { source: Icons.arrow-down; size: 24px; colorize: #ffffff; }
         close-ta := TouchArea {
+            enabled: !root.video-mode || root.ctl-on;
             mouse-cursor: MouseCursor.pointer;
+            moved => { if App.fullscreen { App.fs-controls-activity(); } }
             clicked => { App.fullscreen = false; }
         }
     }

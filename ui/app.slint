@@ -266,10 +266,10 @@ export component AppWindow inherits Window {
 
     // Перетаскивание окна за полосу заголовка.
     if !App.macos: TouchArea {
-        x: App.fullscreen ? 0 : content.x;
+        x: 0;
         y: 0;
-        width: parent.width - self.x - 4 * 46px;
-        height: new-vibe && !App.fullscreen ? 20px : top;
+        width: parent.width - 4 * 46px;
+        height: new-vibe && !App.fullscreen ? 24px : top;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 App.drag-window();

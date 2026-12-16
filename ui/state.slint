@@ -348,6 +348,9 @@ export global App {
     // Полноэкранный плеер: 0 обложка, 1 очередь, 2 текст.
     in-out property <bool> fullscreen;
     in-out property <int> fs-mode;
+    // Органы управления поверх видео скрываются, пока курсор не двигается.
+    in-out property <bool> fs-controls-visible: true;
+    callback fs-controls-activity();
     in property <image> cover-big;
     in property <string> queue-header;
     in property <string> queue-title;

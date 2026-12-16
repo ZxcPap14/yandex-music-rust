@@ -32,6 +32,10 @@ pub(crate) fn invalidate() {
 }
 
 pub(crate) fn has_lyrics(track: &crate::api::Track) -> bool {
+    // SoundCloud / YouTube Music: текст ищем в LRCLIB по названию и исполнителю.
+    if track.id.starts_with("sc:") || track.id.starts_with("yt:") {
+        return !track.title.trim().is_empty() && !track.artists.trim().is_empty();
+    }
     track.lyrics
         || (enabled()
             && (catalog::lyrics_url(&track.id).is_some()
@@ -39,6 +43,60 @@ pub(crate) fn has_lyrics(track: &crate::api::Track) -> bool {
                     && !track.artists.is_empty()
                     && !track.album_title.is_empty()
                     && track.duration_ms > 0))
+}
+
+/// Текст песни из LRCLIB для треков SoundCloud/YouTube (альбома может не быть):
+/// поиск по названию и исполнителю, выбор ближайшего по длительности варианта.
+pub(crate) fn public_lyrics_any(track: &crate::api::Track) -> Option<crate::api::Lyrics> {
+    let artist = track.artists.trim();
+    let title = track.title.trim();
+    if artist.is_empty() || title.is_empty() {
+        return None;
+    }
+    let http = lyrics_client()?;
+    let search = |params: &[(&str, &str)]| -> Option<Vec<serde_json::Value>> {
+        let response = http
+            .get("https://lrclib.net/api/search")
+            .header("User-Agent", concat!("music-rust/", env!("CARGO_PKG_VERSION")))
+            .query(params)
+            .send()
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        serde_json::from_slice(&catalog::read_bounded(response, 1024 * 1024).ok()?).ok()
+    };
+    let norm = |s: &str| s.trim().to_lowercase();
+    let want_title = norm(title);
+    let want_artist = norm(artist);
+    let duration = track.duration_ms as f64 / 1000.0;
+    let matches = |d: &serde_json::Value| {
+        if d["instrumental"].as_bool() == Some(true) {
+            return false;
+        }
+        let got_title = norm(d["trackName"].as_str().unwrap_or(""));
+        let got_artist = norm(d["artistName"].as_str().unwrap_or(""));
+        let title_ok = got_title == want_title || got_title.contains(&want_title) || want_title.contains(&got_title);
+        let artist_ok = got_artist == want_artist
+            || got_artist.contains(&want_artist)
+            || want_artist.split(&[',', '&'][..]).any(|a| !a.trim().is_empty() && got_artist.contains(a.trim()));
+        let duration_ok = duration <= 0.0 || d["duration"].as_f64().is_none_or(|x| (x - duration).abs() <= 5.0);
+        title_ok && artist_ok && duration_ok
+    };
+    let mut items = search(&[("track_name", title), ("artist_name", artist)]).unwrap_or_default();
+    if !items.iter().any(&matches) {
+        items = search(&[("track_name", title)]).unwrap_or_default();
+    }
+    let best = items.iter().filter(|d| matches(d)).min_by(|a, b| {
+        let da = (a["duration"].as_f64().unwrap_or(duration) - duration).abs();
+        let db = (b["duration"].as_f64().unwrap_or(duration) - duration).abs();
+        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    let mut lyrics = best["syncedLyrics"]
+        .as_str()
+        .and_then(|s| parse_lyrics_file("song.lrc", s.as_bytes()))
+        .or_else(|| parse_lyrics_file("song.txt", best["plainLyrics"].as_str()?.as_bytes()))?;
+    lyrics.source = "LRCLIB".to_owned();
+    Some(lyrics)
 }
 
 pub(crate) fn lyrics(track: &str) -> Option<crate::api::Lyrics> {

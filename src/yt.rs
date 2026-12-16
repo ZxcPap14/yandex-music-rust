@@ -343,11 +343,15 @@ pub fn video_url_refresh(id: &str, max_height: u64) -> Res<(String, u64)> {
 
 /// Открыть аудиопоток по прямой ссылке: системный прокси, если не вышло — явный PROXY.
 /// `Some(код)` в ошибке — googlevideo ответил HTTP-ошибкой (403 = ссылка протухла).
-fn open_audio(url: &str) -> Result<(reqwest::blocking::Response, &'static str), (Option<u16>, String)> {
+fn open_audio(url: &str, from: Option<u64>) -> Result<(reqwest::blocking::Response, &'static str), (Option<u16>, String)> {
     // client() сам берёт системный прокси Windows (Hiddify и т.п.): DNS и connect идут через
     // прокси, локальный DNS для googlevideo не используется (он может висеть ~20 с).
+    let with_range = |rb: reqwest::blocking::RequestBuilder| match from {
+        Some(n) => rb.header(reqwest::header::RANGE, format!("bytes={n}-")),
+        None => rb,
+    };
     let direct_err: Option<(Option<u16>, String)>;
-    match client().and_then(|c| c.get(url).header(reqwest::header::ACCEPT, "*/*").send().map_err(|e| format!("{e}"))) {
+    match client().and_then(|c| with_range(c.get(url).header(reqwest::header::ACCEPT, "*/*")).send().map_err(|e| format!("{e}"))) {
         Ok(r) if r.status().is_success() => return Ok((r, "системный прокси")),
         Ok(r) => direct_err = Some((Some(r.status().as_u16()), format!("YouTube: поток вернул {}", r.status().as_u16()))),
         Err(e) => direct_err = Some((None, e)),
@@ -358,7 +362,7 @@ fn open_audio(url: &str) -> Result<(reqwest::blocking::Response, &'static str), 
         .pool_max_idle_per_host(0)
         .build()
         .map_err(|e| (None, format!("YouTube: клиент - {e}")))?;
-    let proxied = cli.get(url).header(reqwest::header::ACCEPT, "*/*").send();
+    let proxied = with_range(cli.get(url).header(reqwest::header::ACCEPT, "*/*")).send();
     match proxied {
         Ok(r) if r.status().is_success() => Ok((r, "прокси")),
         Ok(r) => Err((Some(r.status().as_u16()), format!("YouTube: поток вернул {}", r.status().as_u16()))),
@@ -372,6 +376,102 @@ fn open_audio(url: &str) -> Result<(reqwest::blocking::Response, &'static str), 
     }
 }
 
+/// Свежая ссылка на аудио и открытый поток; при 403 перезапрашивает ссылку.
+fn open_audio_url(id: &str, from: Option<u64>) -> Result<(reqwest::blocking::Response, &'static str), (Option<u16>, String)> {
+    // 403 от googlevideo = ссылка протухла/не принята: быстро берём свежую через yt-dlp.
+    let mut attempt = 0u32;
+    loop {
+        let meta = info(id).map_err(|e| (None, e))?;
+        match open_audio(&meta.audio_url, from) {
+            Ok(x) => return Ok(x),
+            Err((Some(403), _)) if attempt < 3 => {
+                attempt += 1;
+                let _ = crate::config::log(format!("YouTube: {id} — 403, повторное получение ссылки, попытка {attempt}"));
+                std::thread::sleep(Duration::from_millis((60 + 80 * attempt as u64).min(250)));
+                info_cache().lock().unwrap().remove(id);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Качает аудио в буфер с докачкой: при обрыве берёт свежую ссылку и продолжает
+/// с того же байта (Range), чтобы перемотка в конец и обрывы сети не роняли трек.
+fn audio_stream(id: String, first: reqwest::blocking::Response, total: Option<u64>) -> std::io::Result<Arc<crate::stream::Buf>> {
+    let buf = crate::stream::Buf::streaming(total)?;
+    let b = buf.clone();
+    std::thread::spawn(move || {
+        let mut resp = Some(first);
+        let mut received: u64 = 0;
+        let mut skip: u64 = 0;
+        let mut fails: u32 = 0;
+        loop {
+            let mut r = match resp.take() {
+                Some(r) => r,
+                None => {
+                    fails += 1;
+                    if fails > 10 {
+                        b.fail("YouTube: поток оборвался".into());
+                        return;
+                    }
+                    let _ = crate::config::log(format!("YouTube: {id} — докачка с {received} байт, попытка {fails}"));
+                    std::thread::sleep(Duration::from_millis((80 + 120 * fails as u64).min(500)));
+                    info_cache().lock().unwrap().remove(&id);
+                    match open_audio_url(&id, (received > 0).then_some(received)) {
+                        Ok((r, _)) => {
+                            // Сервер может проигнорировать Range и отдать файл с начала.
+                            skip = if received > 0 && r.status().as_u16() != 206 { received } else { 0 };
+                            r
+                        }
+                        Err((_, e)) => {
+                            b.fail(e);
+                            return;
+                        }
+                    }
+                }
+            };
+            let mut chunk = vec![0u8; 64 * 1024];
+            loop {
+                match std::io::Read::read(&mut r, &mut chunk) {
+                    Ok(0) => {
+                        if total.is_none() {
+                            b.finish();
+                            return;
+                        }
+                        break;
+                    }
+                    Ok(n) => {
+                        fails = 0;
+                        let mut data = &chunk[..n];
+                        if skip > 0 {
+                            let cut = (skip as usize).min(data.len());
+                            skip -= cut as u64;
+                            data = &data[cut..];
+                        }
+                        if !data.is_empty() {
+                            if let Err(e) = b.push(data) {
+                                b.fail(format!("YouTube: буфер — {e}"));
+                                return;
+                            }
+                            received += data.len() as u64;
+                        }
+                        if total.is_some_and(|t| received >= t) {
+                            b.finish();
+                            return;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => {
+                        let _ = crate::config::log(format!("YouTube: {id} — обрыв на {received} байт: {e}"));
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    Ok(buf)
+}
+
 /// Аудиопоток для плеера: `id` без `yt:`.
 pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
     let id = bare_id(id);
@@ -380,28 +480,10 @@ pub fn track_stream(id: &str) -> Res<Arc<crate::stream::Buf>> {
         return Ok(crate::stream::Buf::complete_bytes(data));
     }
     let started = std::time::Instant::now();
-    let mut meta = info(id)?;
-    let mut after_info = started.elapsed().as_millis();
-    // 403 от googlevideo = ссылка протухла/не принята: быстро берём свежую через yt-dlp
-    // и пробуем снова, чтобы плеер не перескакивал на следующий трек.
-    let mut attempt = 0u32;
-    let (resp, via) = loop {
-        match open_audio(&meta.audio_url) {
-            Ok(x) => break x,
-            Err((Some(403), _)) if attempt < 3 => {
-                attempt += 1;
-                let _ = crate::config::log(format!("YouTube: {id} — 403, повторное получение ссылки, попытка {attempt}"));
-                std::thread::sleep(Duration::from_millis((60 + 80 * attempt as u64).min(250)));
-                info_cache().lock().unwrap().remove(id);
-                meta = info(id)?;
-                after_info = started.elapsed().as_millis();
-            }
-            Err((_, e)) => return Err(e),
-        }
-    };
-    let _ = crate::config::log(format!("YouTube: {id} — инфо {after_info} мс, соединение {} мс ({via})", started.elapsed().as_millis()));
-    let buf = crate::stream::Buf::download(resp, None).map_err(|e| format!("YouTube: буфер — {e}"))?;
-    buf.hide_seekable();
+    let (resp, via) = open_audio_url(id, None).map_err(|(_, e)| e)?;
+    let _ = crate::config::log(format!("YouTube: {id} — соединение {} мс ({via})", started.elapsed().as_millis()));
+    let total = resp.content_length();
+    let buf = audio_stream(id.to_string(), resp, total).map_err(|e| format!("YouTube: буфер — {e}"))?;
     // Докачанный трек кладём на диск (фоном, через читателя копии буфера).
     let save_id = cache_key.clone();
     let weak_buf = buf.clone();
