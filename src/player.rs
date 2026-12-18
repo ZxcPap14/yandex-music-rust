@@ -506,7 +506,8 @@ fn open_output() -> Result<(OutputStream, rodio::OutputStreamHandle), rodio::Str
     OutputStream::try_default()
 }
 
-fn load_track(api: &Api, t: &Track, enabled: bool, budget: Duration) -> Res<Audio> {
+/// `api` нужен только для треков Яндекса: SoundCloud и YouTube играют и без входа в Яндекс.
+fn load_track(api: Option<&Api>, t: &Track, enabled: bool, budget: Duration) -> Res<Audio> {
     // SoundCloud: fMP4-поток из чанков по 16 КБ (или готовый буфер из кэша) — декодер стартует, не дожидаясь конца файла.
     if let Some(id) = t.id.strip_prefix("sc:") {
         let buf = crate::sc::track_stream(id)?;
@@ -519,6 +520,7 @@ fn load_track(api: &Api, t: &Track, enabled: bool, budget: Duration) -> Res<Audi
         let dec = Decoder::new_buffered(buf.clone()).map_err(|e| format!("не удалось декодировать: {e}"))?;
         return Ok((buf, dec));
     }
+    let Some(api) = api else { return Err("Нужен вход в Яндекс Музыку".into()) };
     crate::anticensor::resolve(&t.id, enabled && crate::api::allow_explicit(), budget, || load_original(api, t))
 }
 
@@ -2277,26 +2279,30 @@ impl Engine {
     }
 
     fn download_current(&self, resume: Option<f32>) {
-        let (Some(api), Some(t)) = (self.api.clone(), self.current.clone()) else { return };
+        let Some(t) = self.current.clone() else { return };
         let gen = self.gen;
         let enabled = self.anticensor;
         let tx = self.tx.clone();
+        let api = self.api.clone();
         thread::spawn(move || {
             let mut cue = 0.0;
             let res = if let Some(pos) = resume {
-                load_original(&api, &t).and_then(|(buf, mut decoder)| {
-                    if pos > 0.0 {
-                        let end = decoder.total_duration().map_or(pos, |d| (d.as_secs_f32() - 0.05).max(0.0));
-                        cue = pos.min(end);
-                        if decoder.try_seek(Duration::from_secs_f32(cue)).is_err() {
-                            cue = 0.0;
-                            decoder = Decoder::new(buf.reader()).map_err(|e| e.to_string())?;
+                match api.as_ref() {
+                    Some(api) => load_original(api, &t).and_then(|(buf, mut decoder)| {
+                        if pos > 0.0 {
+                            let end = decoder.total_duration().map_or(pos, |d| (d.as_secs_f32() - 0.05).max(0.0));
+                            cue = pos.min(end);
+                            if decoder.try_seek(Duration::from_secs_f32(cue)).is_err() {
+                                cue = 0.0;
+                                decoder = Decoder::new(buf.reader()).map_err(|e| e.to_string())?;
+                            }
                         }
-                    }
-                    Ok((buf, decoder))
-                })
+                        Ok((buf, decoder))
+                    }),
+                    None => Err("Нужен вход в Яндекс Музыку".to_string()),
+                }
             } else {
-                load_track(&api, &t, enabled, Duration::from_secs(2))
+                load_track(api.as_ref(), &t, enabled, Duration::from_secs(2))
             };
             let _ = tx.send(Msg::Audio { gen, res, cue, resume });
         });
@@ -2428,13 +2434,13 @@ impl Engine {
         if have || self.prefetching.is_some() {
             return;
         }
-        let Some(api) = self.api.clone() else { return };
+        let api = self.api.clone();
         self.prefetching = Some(next.id.clone());
         let enabled = self.anticensor;
         let revision = self.prefetch_revision;
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let res = load_track(&api, &next, enabled, Duration::from_secs(4));
+            let res = load_track(api.as_ref(), &next, enabled, Duration::from_secs(4));
             let _ = tx.send(Msg::Prefetch { id: next.id, revision, res });
         });
     }
@@ -2646,7 +2652,7 @@ mod tests {
             let found = api.search(&format!("{artist} {title}"), "track").expect("catalog search failed");
             let t = found.tracks.into_iter().find(|t| t.title.eq_ignore_ascii_case(title)
                 && t.artist_list.iter().any(|a| a.name.eq_ignore_ascii_case(artist))).expect("exact track missing");
-            let (buf, decoder) = load_track(&api, &t, true, Duration::from_secs(2)).expect("playback unavailable");
+            let (buf, decoder) = load_track(Some(&api), &t, true, Duration::from_secs(2)).expect("playback unavailable");
             let duration = decoder.total_duration().map(|d| d.as_secs_f32()).unwrap_or(t.duration_ms as f32 / 1000.0);
             let deadline = Instant::now() + Duration::from_secs(45);
             while !buf.complete() {
