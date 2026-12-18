@@ -94,16 +94,31 @@ fn sc_part(http: &Client, rest: &str, from: u64, to: u64, start: usize) -> Resul
     Err(last)
 }
 
-fn ytimg_client() -> &'static Client {
-    static C: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
-    C.get_or_init(|| {
+fn ytimg_client() -> Client {
+    static C: std::sync::OnceLock<Mutex<(String, Client)>> = std::sync::OnceLock::new();
+    let key = crate::yt::proxy_url().unwrap_or_default();
+    let mut g = C
+        .get_or_init(|| {
+            Mutex::new((
+                String::new(),
+                Client::builder().timeout(Duration::from_secs(6)).build().expect("http client"),
+            ))
+        })
+        .lock()
+        .unwrap();
+    if g.0 != key {
         let mut b = Client::builder().timeout(Duration::from_secs(6));
-        // На машинах без локального Hiddify прокси заведомо мёртв — тянем напрямую.
-        if crate::yt::proxy_available() {
-            b = b.proxy(reqwest::Proxy::all(crate::yt::PROXY).expect("proxy"));
+        if !key.is_empty() {
+            if let Ok(proxy) = reqwest::Proxy::all(&key) {
+                b = b.proxy(proxy);
+            }
         }
-        b.build().expect("proxy http client")
-    })
+        if let Ok(c) = b.build() {
+            g.1 = c;
+            g.0 = key;
+        }
+    }
+    g.1.clone()
 }
 
 /// Превью YouTube (`i.ytimg.com/vi/<id>/hqdefault.jpg`) в более высоком качестве под нужный

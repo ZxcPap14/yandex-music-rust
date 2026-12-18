@@ -586,7 +586,7 @@ export component YtNavbar inherits Rectangle {
     // Мини-меню входа YouTube Music (над профилем): выбор браузера или выход.
     if App.yt-account-open: Rectangle {
         x: 10px;
-        property <length> acc-h: App.yt-logged-in ? 78px : (58px + max(App.yt-browsers.length, 1) * 30px + 6px);
+        property <length> acc-h: (App.yt-logged-in ? 78px : (58px + max(App.yt-browsers.length, 1) * 30px + 6px)) + 36px;
         y: parent.height - 64px - self.acc-h;
         width: parent.width - 20px;
         height: self.acc-h;
@@ -662,6 +662,19 @@ export component YtNavbar inherits Rectangle {
             ta-yt-br := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { App.yt-account-open = false; App.yt-login(b); }
+            }
+        }
+        Rectangle {
+            x: 6px;
+            y: parent.height - 32px;
+            width: parent.width - 12px;
+            height: 26px;
+            border-radius: 8px;
+            background: ta-yt-set.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Настройки YouTube Music"; font-size: 11.5px; color: #e6e6ea; vertical-alignment: center; }
+            ta-yt-set := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { App.yt-account-open = false; App.sc-open-settings(); }
             }
         }
     }
@@ -786,6 +799,117 @@ component PillButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ScToggleRow inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    in property <bool> on;
+    callback clicked();
+    height: 42px;
+    Text {
+        x: 20px;
+        y: 0;
+        width: parent.width - 86px;
+        height: 22px;
+        text: root.title;
+        vertical-alignment: center;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #f4f4f5;
+    }
+    Text {
+        x: 20px;
+        y: 22px;
+        width: parent.width - 86px;
+        height: 16px;
+        text: root.desc;
+        overflow: elide;
+        font-size: 11px;
+        color: #8d8d95;
+    }
+    Rectangle {
+        x: parent.width - 64px;
+        y: 11px;
+        width: 36px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.on ? #ff5500 : #ffffff26;
+        animate background { duration: App.motion ? 150ms : 0ms; }
+        Rectangle {
+            x: root.on ? parent.width - 18px : 2px;
+            y: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: #ffffff;
+            animate x { duration: App.motion ? 150ms : 0ms; }
+        }
+    }
+    TouchArea {
+        accessible-role: switch;
+        accessible-label: root.title;
+        accessible-description: root.desc;
+        accessible-checked: root.on;
+        accessible-action-default => { root.clicked(); }
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component YtConnOption inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    in property <bool> selected;
+    callback clicked();
+    height: 46px;
+    border-radius: 12px;
+    background: root.selected ? #ff00001a : (ta.has-hover ? #ffffff08 : transparent);
+    border-width: 1px;
+    border-color: root.selected ? #ff0000aa : #ffffff12;
+    Rectangle {
+        x: 12px;
+        y: 14px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.selected ? #ff0000 : transparent;
+        border-width: root.selected ? 0px : 2px;
+        border-color: #6a6a72;
+        if root.selected: Rectangle {
+            x: 6px;
+            y: 6px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: #ffffff;
+        }
+    }
+    Text {
+        x: 40px;
+        y: 4px;
+        width: parent.width - 52px;
+        height: 20px;
+        text: root.title;
+        vertical-alignment: center;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #f4f4f5;
+    }
+    Text {
+        x: 40px;
+        y: 23px;
+        width: parent.width - 52px;
+        height: 16px;
+        text: root.desc;
+        overflow: elide;
+        font-size: 10.5px;
+        color: #8d8d95;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
@@ -1949,7 +2073,7 @@ export component ScPlaylistsPage inherits Rectangle {
 
 export component ScSettingsPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 720px;
+    property <length> body-h: 900px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -2226,6 +2350,222 @@ export component ScSettingsPage inherits Rectangle {
         }
         Text { x: 156px; y: 80px; height: 26px; vertical-alignment: center; text: "Переключить Яндекс ⇄ SoundCloud"; font-size: 12px; color: #c9c9d1; }
     }
+
+    // Сервисы.
+    Rectangle {
+        x: 32px;
+        y: 676px;
+        width: parent.width - 64px;
+        height: 180px;
+        border-radius: 18px;
+        background: #141417;
+        border-width: 1px;
+        border-color: #ffffff12;
+
+        Text { x: 20px; y: 14px; text: "Сервисы"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        ScToggleRow {
+            y: 38px;
+            width: parent.width;
+            title: "Яндекс Музыка";
+            desc: "Показывать сервис в приложении";
+            on: App.service-yandex-enabled;
+            clicked => { App.set-service-enabled(0, !App.service-yandex-enabled); }
+        }
+        ScToggleRow {
+            y: 80px;
+            width: parent.width;
+            title: "SoundCloud";
+            desc: "Показывать сервис в приложении";
+            on: App.service-soundcloud-enabled;
+            clicked => { App.set-service-enabled(1, !App.service-soundcloud-enabled); }
+        }
+        ScToggleRow {
+            y: 122px;
+            width: parent.width;
+            title: "YouTube Music";
+            desc: "Показывать сервис в приложении";
+            on: App.service-youtube-enabled;
+            clicked => { App.set-service-enabled(2, !App.service-youtube-enabled); }
+        }
+    }
+        }
+    }
+}
+
+export component YtSettingsPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: 820px;
+    property <string> draft: App.yt-proxy-url;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+
+            // Шапка.
+            Rectangle {
+                x: 32px;
+                y: 30px;
+                width: 88px;
+                height: 88px;
+                border-radius: 20px;
+                clip: true;
+                background: @linear-gradient(135deg, #ff0000 0%, #7f1d1d 100%);
+                GearGlyph { x: 23px; y: 23px; gsize: 42px; ink: #ffffff; }
+            }
+            Text {
+                x: 142px;
+                y: 38px;
+                text: "YOUTUBE MUSIC";
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 1px;
+                color: #ff8a80;
+            }
+            Text {
+                x: 142px;
+                y: 58px;
+                text: "Настройки";
+                font-size: 27px;
+                font-weight: 800;
+                color: #f4f4f5;
+            }
+            Text {
+                x: 142px;
+                y: 96px;
+                width: parent.width - 180px;
+                text: "Подключение к YouTube Music и сервисы";
+                font-size: 12.5px;
+                color: #8d8d95;
+            }
+
+            // Подключение.
+            Rectangle {
+                x: 32px;
+                y: 140px;
+                width: parent.width - 64px;
+                height: 350px;
+                border-radius: 18px;
+                background: #141417;
+                border-width: 1px;
+                border-color: #ffffff12;
+
+                Text { x: 20px; y: 14px; text: "Подключение"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                Text {
+                    x: 20px;
+                    y: 34px;
+                    width: parent.width - 40px;
+                    height: 32px;
+                    wrap: word-wrap;
+                    text: "Как приложение обращается к YouTube Music и googlevideo. Прямые запросы идут через системный TLS Windows.";
+                    font-size: 11px;
+                    color: #8d8d95;
+                }
+                YtConnOption {
+                    x: 20px;
+                    y: 72px;
+                    width: parent.width - 40px;
+                    title: "Автоматически";
+                    desc: "Напрямую, а при сбое — через локальный прокси 127.0.0.1:12334, если он запущен";
+                    selected: App.yt-connection-mode == "auto";
+                    clicked => { App.yt-set-connection("auto"); }
+                }
+                YtConnOption {
+                    x: 20px;
+                    y: 122px;
+                    width: parent.width - 40px;
+                    title: "Напрямую";
+                    desc: "Только прямые запросы, без прокси. Подходит для zapret и обычного подключения";
+                    selected: App.yt-connection-mode == "direct";
+                    clicked => { App.yt-set-connection("direct"); }
+                }
+                YtConnOption {
+                    x: 20px;
+                    y: 172px;
+                    width: parent.width - 40px;
+                    title: "Свой прокси";
+                    desc: "Только через указанный ниже прокси (HTTP или SOCKS)";
+                    selected: App.yt-connection-mode == "proxy";
+                    clicked => { App.yt-set-connection("proxy"); }
+                }
+                Text {
+                    x: 20px;
+                    y: 228px;
+                    text: "Адрес прокси";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: #c9c9d1;
+                }
+                Rectangle {
+                    x: 20px;
+                    y: 248px;
+                    width: parent.width - 40px;
+                    height: 40px;
+                    border-radius: 12px;
+                    background: #0e0e11;
+                    border-width: 1px;
+                    border-color: #ffffff14;
+                    Field {
+                        x: 12px;
+                        y: 0;
+                        width: parent.width - 24px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text <=> root.draft;
+                        font-size: 12.5px;
+                        font-weight: 500;
+                        color: #f4f4f5;
+                        accepted => { App.yt-set-proxy-url(root.draft); }
+                    }
+                }
+                PillButton {
+                    x: 20px;
+                    y: 298px;
+                    text: "Сохранить адрес";
+                    primary: true;
+                    clicked => { App.yt-set-proxy-url(root.draft); root.draft = App.yt-proxy-url; }
+                }
+            }
+
+            // Сервисы.
+            Rectangle {
+                x: 32px;
+                y: 510px;
+                width: parent.width - 64px;
+                height: 180px;
+                border-radius: 18px;
+                background: #141417;
+                border-width: 1px;
+                border-color: #ffffff12;
+
+                Text { x: 20px; y: 14px; text: "Сервисы"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                ScToggleRow {
+                    y: 38px;
+                    width: parent.width;
+                    title: "Яндекс Музыка";
+                    desc: "Показывать сервис в приложении";
+                    on: App.service-yandex-enabled;
+                    clicked => { App.set-service-enabled(0, !App.service-yandex-enabled); }
+                }
+                ScToggleRow {
+                    y: 80px;
+                    width: parent.width;
+                    title: "SoundCloud";
+                    desc: "Показывать сервис в приложении";
+                    on: App.service-soundcloud-enabled;
+                    clicked => { App.set-service-enabled(1, !App.service-soundcloud-enabled); }
+                }
+                ScToggleRow {
+                    y: 122px;
+                    width: parent.width;
+                    title: "YouTube Music";
+                    desc: "Показывать сервис в приложении";
+                    on: App.service-youtube-enabled;
+                    clicked => { App.set-service-enabled(2, !App.service-youtube-enabled); }
+                }
+            }
         }
     }
 }

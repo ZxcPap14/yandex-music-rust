@@ -85,13 +85,39 @@ pub fn stored_name() -> String {
     crate::sc::yt_auth().map(|a| a.name).unwrap_or_default()
 }
 
-/// Резервный прокси (Hiddify), используется только если прямой запрос не удался.
-/// Основной путь — напрямую, DPI обходит zapret.
-pub const PROXY: &str = "http://127.0.0.1:12334";
+/// Локальный резервный прокси (Hiddify), используется в режиме «Авто», если он запущен.
+pub const LOCAL_PROXY: &str = "http://127.0.0.1:12334";
 
-/// Слушает ли локальный порт Hiddify. На машинах без него «запасной» путь иначе
-/// каждый раз ждал бы таймаут; проверяем не чаще раза в 30 с.
-pub fn proxy_available() -> bool {
+struct Connection {
+    mode: String,
+    proxy: String,
+}
+
+fn connection() -> &'static Mutex<Connection> {
+    static CONN: OnceLock<Mutex<Connection>> = OnceLock::new();
+    CONN.get_or_init(|| {
+        Mutex::new(Connection { mode: "auto".into(), proxy: LOCAL_PROXY.into() })
+    })
+}
+
+/// Настройка подключения YouTube Music: auto / direct / proxy и адрес прокси.
+pub fn set_connection(mode: &str, proxy: &str) {
+    let mode = match mode.trim() {
+        "direct" => "direct",
+        "proxy" => "proxy",
+        _ => "auto",
+    };
+    let proxy = match proxy.trim() {
+        "" => LOCAL_PROXY.to_string(),
+        p if p.contains("://") => p.to_string(),
+        p => format!("http://{p}"),
+    };
+    if let Ok(mut conn) = connection().lock() {
+        *conn = Connection { mode: mode.into(), proxy };
+    }
+}
+
+fn local_proxy_available() -> bool {
     static CACHE: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
     let mut cache = CACHE.lock().unwrap();
     if let Some((at, ok)) = *cache {
@@ -103,6 +129,20 @@ pub fn proxy_available() -> bool {
     let ok = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok();
     *cache = Some((std::time::Instant::now(), ok));
     ok
+}
+
+/// Адрес прокси, если он должен использоваться в текущем режиме.
+pub fn proxy_url() -> Option<String> {
+    let conn = connection().lock().ok()?;
+    match conn.mode.as_str() {
+        "direct" => None,
+        "proxy" => Some(conn.proxy.clone()),
+        _ => local_proxy_available().then(|| LOCAL_PROXY.to_string()),
+    }
+}
+
+pub fn forced_proxy() -> bool {
+    connection().lock().map(|c| c.mode == "proxy").unwrap_or(false)
 }
 
 fn ytdlp() -> std::path::PathBuf {
@@ -124,25 +164,31 @@ fn command(program: &std::path::Path, args: &[&str]) -> Result<std::process::Out
     cmd.output().map_err(|e| format!("YouTube: не удалось запустить {} ({e})", program.display()))
 }
 
-/// yt-dlp напрямую; если не вышло — один повтор через PROXY.
+/// yt-dlp: в режиме «прокси» — только через прокси; в «авто» — напрямую, при неудаче через прокси.
 fn run_ytdlp(args: &[&str]) -> Result<std::process::Output, String> {
     let program = ytdlp();
     // Меньше внутренних ретраев yt-dlp: медленный первый путь не должен висеть десятки секунд.
     let base = ["--socket-timeout", "8", "--retries", "1", "--fragment-retries", "1"];
+    let proxy = proxy_url();
+    if forced_proxy() {
+        let Some(p) = proxy else { return Err("YouTube: прокси не настроен".into()) };
+        let mut proxied: Vec<&str> = vec!["--proxy", p.as_str()];
+        proxied.extend_from_slice(&base);
+        proxied.extend_from_slice(args);
+        return command(&program, &proxied);
+    }
     let mut direct: Vec<&str> = base.to_vec();
     direct.extend_from_slice(args);
     let out = command(&program, &direct)?;
     if out.status.success() {
         return Ok(out);
     }
-    if !proxy_available() {
-        return Ok(out);
-    }
+    let Some(p) = proxy else { return Ok(out) };
     let _ = crate::config::log(format!(
         "YouTube: yt-dlp напрямую не сработал ({}), повтор через прокси",
         String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("").chars().take(120).collect::<String>()
     ));
-    let mut proxied: Vec<&str> = vec!["--proxy", PROXY];
+    let mut proxied: Vec<&str> = vec!["--proxy", p.as_str()];
     proxied.extend_from_slice(&base);
     proxied.extend_from_slice(args);
     let retry = command(&program, &proxied)?;
@@ -413,20 +459,20 @@ fn get_text(url: &str) -> Option<String> {
         r.take(4 * 1024 * 1024).read_to_string(&mut body).ok()?;
         (!body.is_empty()).then_some(body)
     };
-    let direct = crate::http_tls::builder()
-        .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(10))
-        .pool_max_idle_per_host(0)
-        .build()
-        .ok()?;
-    if let Some(b) = fetch(direct) {
-        return Some(b);
+    if !forced_proxy() {
+        let direct = crate::http_tls::builder()
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(10))
+            .pool_max_idle_per_host(0)
+            .build()
+            .ok()?;
+        if let Some(b) = fetch(direct) {
+            return Some(b);
+        }
     }
-    if !proxy_available() {
-        return None;
-    }
+    let proxy_url = proxy_url()?;
     let proxy = crate::http_tls::builder()
-        .proxy(reqwest::Proxy::all(PROXY).ok()?)
+        .proxy(reqwest::Proxy::all(&proxy_url).ok()?)
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(10))
         .pool_max_idle_per_host(0)
@@ -500,7 +546,8 @@ pub fn video_url_refresh(id: &str, max_height: u64) -> Res<(String, u64)> {
     video_url(id, max_height)
 }
 
-/// Открыть аудиопоток по прямой ссылке: напрямую, если не вышло — через PROXY.
+/// Открыть аудиопоток по прямой ссылке: в «авто» напрямую, при неудаче через прокси;
+/// в режиме «прокси» — только через прокси.
 /// `Some(код)` в ошибке — googlevideo ответил HTTP-ошибкой (403 = ссылка протухла).
 fn open_audio(url: &str, from: Option<u64>) -> Result<(reqwest::blocking::Response, &'static str), (Option<u16>, String)> {
     let with_range = |rb: reqwest::blocking::RequestBuilder| match from {
@@ -509,47 +556,49 @@ fn open_audio(url: &str, from: Option<u64>) -> Result<(reqwest::blocking::Respon
     };
     let started = std::time::Instant::now();
     let mut direct_err: (Option<u16>, String) = (None, "YouTube: поток недоступен".into());
-    // Прямые попытки: соединение с googlevideo на части сетей рвётся сразу, но вторая-третья
-    // попытка проходит; прокси (если он есть) — только после них.
-    for attempt in 0..3u32 {
-        let res = match direct_client(url, Duration::from_secs(4), Duration::from_secs(12)) {
-            Ok(c) => with_range(c.get(url).header(reqwest::header::ACCEPT, "*/*"))
-                .send()
-                .map_err(|e| (None, format!("{}", e.without_url()))),
-            Err(e) => Err((None, e)),
-        };
-        match res {
-            Ok(r) if r.status().is_success() => {
-                if started.elapsed() > Duration::from_millis(1200) {
-                    let _ = crate::config::log(format!("YouTube: аудио напрямую за {} мс", started.elapsed().as_millis()));
+    if !forced_proxy() {
+        // Прямые попытки: соединение с googlevideo на части сетей рвётся сразу, но вторая-третья
+        // попытка проходит; прокси (если он есть) — только после них.
+        for attempt in 0..3u32 {
+            let res = match direct_client(url, Duration::from_secs(4), Duration::from_secs(12)) {
+                Ok(c) => with_range(c.get(url).header(reqwest::header::ACCEPT, "*/*"))
+                    .send()
+                    .map_err(|e| (None, format!("{}", e.without_url()))),
+                Err(e) => Err((None, e)),
+            };
+            match res {
+                Ok(r) if r.status().is_success() => {
+                    if started.elapsed() > Duration::from_millis(1200) {
+                        let _ = crate::config::log(format!("YouTube: аудио напрямую за {} мс", started.elapsed().as_millis()));
+                    }
+                    return Ok((r, "напрямую"));
                 }
-                return Ok((r, "напрямую"));
-            }
-            Ok(r) => {
-                let status = r.status().as_u16();
-                direct_err = (Some(status), format!("YouTube: поток вернул {status}"));
-                // 403/404 — ссылка протухла, повторять её бессмысленно.
-                if status == 403 || status == 404 {
-                    break;
+                Ok(r) => {
+                    let status = r.status().as_u16();
+                    direct_err = (Some(status), format!("YouTube: поток вернул {status}"));
+                    // 403/404 — ссылка протухла, повторять её бессмысленно.
+                    if status == 403 || status == 404 {
+                        break;
+                    }
                 }
+                Err(e) => direct_err = e,
             }
-            Err(e) => direct_err = e,
+            if attempt < 2 {
+                std::thread::sleep(Duration::from_millis(300 + 300 * attempt as u64));
+            }
         }
-        if attempt < 2 {
-            std::thread::sleep(Duration::from_millis(300 + 300 * attempt as u64));
-        }
+        let _ = crate::config::log(format!(
+            "YouTube: аудио напрямую за {} мс — {}",
+            started.elapsed().as_millis(),
+            direct_err.1
+        ));
     }
-    let _ = crate::config::log(format!(
-        "YouTube: аудио напрямую за {} мс — {}",
-        started.elapsed().as_millis(),
-        direct_err.1
-    ));
-    if !proxy_available() {
+    let Some(proxy_url) = proxy_url() else {
         return Err(direct_err);
-    }
+    };
     let t1 = std::time::Instant::now();
     let cli = crate::http_tls::builder()
-        .proxy(reqwest::Proxy::all(PROXY).map_err(|e| (None, format!("YouTube: прокси - {e}")))?)
+        .proxy(reqwest::Proxy::all(&proxy_url).map_err(|e| (None, format!("YouTube: прокси - {e}")))?)
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(12))
         .pool_max_idle_per_host(0)
@@ -890,17 +939,33 @@ fn innertube_with(endpoint: &str, body: Value, auth: Option<&YtAuth>) -> Res<Val
         }
         r.json::<Value>().map_err(|e| format!("YouTube Music /{endpoint}: ответ — {}", e.without_url()))
     };
-    let client = |proxy: bool| -> Result<reqwest::blocking::Client, String> {
+    let client = |proxy: Option<&str>| -> Result<reqwest::blocking::Client, String> {
         let mut b = crate::http_tls::builder()
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(12))
             .pool_max_idle_per_host(0);
-        if proxy {
-            b = b.proxy(reqwest::Proxy::all(PROXY).map_err(|e| format!("YouTube Music: прокси — {e}"))?);
+        if let Some(p) = proxy {
+            b = b.proxy(reqwest::Proxy::all(p).map_err(|e| format!("YouTube Music: прокси — {e}"))?);
         }
         b.build().map_err(|e| format!("YouTube Music: клиент — {e}"))
     };
-    let direct = client(false).map_err(|e| format!("YouTube Music: клиент — {e}"))?;
+    let proxy_url = proxy_url();
+    if forced_proxy() {
+        let Some(p) = proxy_url.as_deref() else { return Err("YouTube Music: прокси не настроен".into()) };
+        let cli = client(Some(p))?;
+        let mut last = String::new();
+        for attempt in 0..2u32 {
+            match send(&cli) {
+                Ok(v) => return Ok(v),
+                Err(e) => last = e,
+            }
+            if attempt == 0 {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
+        return Err(last);
+    }
+    let direct = client(None).map_err(|e| format!("YouTube Music: клиент — {e}"))?;
     let mut last = String::new();
     for attempt in 0..2u32 {
         match send(&direct) {
@@ -911,9 +976,9 @@ fn innertube_with(endpoint: &str, body: Value, auth: Option<&YtAuth>) -> Res<Val
             std::thread::sleep(Duration::from_millis(300));
         }
     }
-    if proxy_available() {
+    if let Some(p) = proxy_url.as_deref() {
         let _ = crate::config::log(format!("YouTube Music /{endpoint}: напрямую не вышло ({last}), пробую прокси"));
-        if let Ok(cli) = client(true) {
+        if let Ok(cli) = client(Some(p)) {
             if let Ok(v) = send(&cli) {
                 return Ok(v);
             }

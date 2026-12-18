@@ -9,70 +9,68 @@ export component ServiceSwitcher inherits Rectangle {
     background: #16161a;
     border-width: 1px;
     border-color: #ffffff1f;
-    property <length> seg-w: (self.width - 16px) / 3;
 
-    Rectangle {
+    HorizontalLayout {
         x: 4px;
         y: 4px;
-        width: parent.seg-w;
+        width: parent.width - 8px;
         height: parent.height - 8px;
-        border-radius: 9px;
-        background: App.service == 0
-            ? @linear-gradient(90deg, #ffdb4d 0%, #ffd000 100%)
-            : (ya-ta.has-hover ? #ffffff14 : transparent);
-        Text {
-            text: "★ Яндекс";
-            font-size: 9.5px;
-            font-weight: 700;
-            color: App.service == 0 ? #1a1400 : #a7a7b0;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        ya-ta := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { if App.service != 0 { App.service-select(0); } }
-        }
-    }
+        spacing: 4px;
 
-    Rectangle {
-        x: parent.seg-w + 6px;
-        y: 4px;
-        width: parent.seg-w;
-        height: parent.height - 8px;
-        border-radius: 9px;
-        background: App.service == 1 ? #ff5500 : (sc-ta.has-hover ? #ffffff14 : transparent);
-        Text {
-            text: "☁ SC";
-            font-size: 10px;
-            font-weight: 700;
-            color: App.service == 1 ? #ffffff : #ffb188;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        if App.service-yandex-enabled: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 9px;
+            background: App.service == 0
+                ? @linear-gradient(90deg, #ffdb4d 0%, #ffd000 100%)
+                : (ya-ta.has-hover ? #ffffff14 : transparent);
+            Text {
+                text: "★ Яндекс";
+                font-size: 9.5px;
+                font-weight: 700;
+                color: App.service == 0 ? #1a1400 : #a7a7b0;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            ya-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { if App.service != 0 { App.service-select(0); } }
+            }
         }
-        sc-ta := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { if App.service != 1 { App.service-select(1); } }
-        }
-    }
 
-    Rectangle {
-        x: parent.seg-w * 2 + 8px;
-        y: 4px;
-        width: parent.seg-w;
-        height: parent.height - 8px;
-        border-radius: 9px;
-        background: App.service == 2 ? #ff0000 : (yt-ta.has-hover ? #ffffff14 : transparent);
-        Text {
-            text: "▶ YT";
-            font-size: 10px;
-            font-weight: 700;
-            color: App.service == 2 ? #ffffff : #ff9d96;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        if App.service-soundcloud-enabled: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 9px;
+            background: App.service == 1 ? #ff5500 : (sc-ta.has-hover ? #ffffff14 : transparent);
+            Text {
+                text: "☁ SC";
+                font-size: 10px;
+                font-weight: 700;
+                color: App.service == 1 ? #ffffff : #ffb188;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            sc-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { if App.service != 1 { App.service-select(1); } }
+            }
         }
-        yt-ta := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { if App.service != 2 { App.service-select(2); } }
+
+        if App.service-youtube-enabled: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 9px;
+            background: App.service == 2 ? #ff0000 : (yt-ta.has-hover ? #ffffff14 : transparent);
+            Text {
+                text: "▶ YT";
+                font-size: 10px;
+                font-weight: 700;
+                color: App.service == 2 ? #ffffff : #ff9d96;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            yt-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { if App.service != 2 { App.service-select(2); } }
+            }
         }
     }
 }

@@ -2036,6 +2036,29 @@ fn set_icons(ui: &AppWindow, sprite: &Sprite) {
 }
 
 pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> {
+    let mut cfg = cfg;
+    if !cfg.services_initialized {
+        let file = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("services.txt")));
+        if let Some(path) = file {
+            if cfg.apply_installer_services(&path) {
+                cfg.services_initialized = true;
+                cfg.save();
+                log(format!(
+                    "Установщик: сервисы Яндекс={} SoundCloud={} YouTube={}",
+                    cfg.service_yandex, cfg.service_soundcloud, cfg.service_youtube
+                ));
+            }
+        }
+    }
+    if !(cfg.service_yandex || cfg.service_soundcloud || cfg.service_youtube) {
+        cfg.service_yandex = true;
+        cfg.service_soundcloud = true;
+        cfg.service_youtube = true;
+        cfg.save();
+    }
+    crate::yt::set_connection(&cfg.yt_connection_mode, &cfg.yt_proxy_url);
     let saved_login = cfg.has_saved_login().then(|| cfg.clone());
     let yandex_login_skipped = cfg.yandex_login_skipped;
     crate::api::set_lang(&cfg.lang);
@@ -2075,6 +2098,11 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     ui.global::<T>().set_lang(cfg.lang.clone().into());
     ui.global::<T>().on_tr(|s: SharedString| SharedString::from(crate::i18n::tr(s.as_str())));
     app.set_nav_collapsed(cfg.navbar_collapsed);
+    app.set_service_yandex_enabled(cfg.service_yandex);
+    app.set_service_soundcloud_enabled(cfg.service_soundcloud);
+    app.set_service_youtube_enabled(cfg.service_youtube);
+    app.set_yt_connection_mode(cfg.yt_connection_mode.clone().into());
+    app.set_yt_proxy_url(cfg.yt_proxy_url.clone().into());
     app.set_logged_out(true);
     app.set_restoring_login(saved_login.is_some());
     app.set_login_chooser(false);
@@ -2367,11 +2395,22 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     register_extra(&app);
     sc_ui::register(&app);
     yt_video::register(&app);
-    if crate::sc::last_service() == 1 {
+    let start_cfg = ctx.st.borrow().cfg.clone();
+    let last_svc = crate::sc::last_service();
+    let start_svc = if start_cfg.service_enabled(last_svc) {
+        last_svc.clamp(0, 2)
+    } else if start_cfg.service_soundcloud {
+        1
+    } else if start_cfg.service_youtube {
+        2
+    } else {
+        0
+    };
+    if start_svc == 1 {
         app.set_service(1);
         app.set_page(Page::ScHome);
         with_ctx(|c| c.sc_refresh_account());
-    } else if crate::sc::last_service() == 2 {
+    } else if start_svc == 2 {
         app.set_service(2);
         app.set_page(Page::ScPlaylists);
         with_ctx(|c| {
@@ -2662,9 +2701,12 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     if !start_hidden {
         reveal(&ui);
     }
-    if let Some(cfg) = saved_login {
+    if start_svc != 0 {
+        // Открыт SoundCloud/YouTube Music — экран входа в Яндекс не нужен.
+        app.set_logged_out(false);
+    } else if let Some(cfg) = saved_login {
         Timer::single_shot(Duration::ZERO, move || restore_login(cfg));
-    } else if yandex_login_skipped && matches!(crate::sc::last_service(), 1 | 2) {
+    } else if yandex_login_skipped && matches!(last_svc, 1 | 2) {
         // Вход в Яндекс пропущен ранее — сразу открываем выбранный сервис без экрана входа.
         app.set_logged_out(false);
     } else {
@@ -3064,6 +3106,9 @@ impl Ctx {
     }
 
     fn login_choose(self: &Rc<Self>, svc: i32) {
+        if !(0..=2).contains(&svc) || !self.st.borrow().cfg.service_enabled(svc) {
+            return;
+        }
         let ui = self.ui();
         let app = ui.global::<App>();
         match svc {
@@ -3122,9 +3167,12 @@ impl Ctx {
         }
         app.set_logged_out(false);
         if app.get_service() == 0 {
+            let cfg = self.st.borrow().cfg.clone();
             let last = crate::sc::last_service();
-            let target = if last == 1 || last == 2 { last } else { 1 };
-            self.service(target);
+            let target = [last, 1, 2].into_iter().find(|&s| (1..=2).contains(&s) && cfg.service_enabled(s));
+            if let Some(target) = target {
+                self.service(target);
+            }
         }
         let _ = crate::config::log("Вход: авторизация Яндекса пропущена".to_string());
     }

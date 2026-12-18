@@ -68,13 +68,15 @@ fn probe_size(url: &str) -> u64 {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.trim().parse::<u64>().ok())
     };
-    if let Ok(cli) = crate::yt::direct_client(url, Duration::from_secs(4), Duration::from_secs(6)) {
-        if let Some(total) = fetch(&cli) {
-            return total;
+    if !crate::yt::forced_proxy() {
+        if let Ok(cli) = crate::yt::direct_client(url, Duration::from_secs(4), Duration::from_secs(6)) {
+            if let Some(total) = fetch(&cli) {
+                return total;
+            }
         }
     }
-    if crate::yt::proxy_available() {
-        if let Ok(proxy) = reqwest::Proxy::all(crate::yt::PROXY) {
+    if let Some(proxy_url) = crate::yt::proxy_url() {
+        if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
             if let Ok(cli) = crate::http_tls::builder()
                 .proxy(proxy)
                 .timeout(Duration::from_secs(6))
@@ -99,12 +101,16 @@ fn fetch_range(
     refresh_gate: &Mutex<()>,
 ) -> Option<Vec<u8>> {
     let want = end.saturating_sub(start) + 1;
-    let proxy = crate::http_tls::builder()
-        .proxy(reqwest::Proxy::all(crate::yt::PROXY).ok()?)
-        .timeout(Duration::from_secs(8))
-        .pool_max_idle_per_host(0)
-        .build()
-        .ok();
+    let forced = crate::yt::forced_proxy();
+    let proxy_url = crate::yt::proxy_url();
+    let proxy = proxy_url.as_deref().and_then(|u| {
+        crate::http_tls::builder()
+            .proxy(reqwest::Proxy::all(u).ok()?)
+            .timeout(Duration::from_secs(8))
+            .pool_max_idle_per_host(0)
+            .build()
+            .ok()
+    });
     let attempts = 6u32;
     let mut last_err = String::from("нет попыток");
     let mut refreshed = false;
@@ -113,9 +119,9 @@ fn fetch_range(
             return None;
         }
         let attempt_start = Instant::now();
-        // Прокси — только если он реально слушает порт, и не чаще каждой третьей попытки:
-        // остальные попытки прямые (на сетях без Hiddify прокси заведомо мёртв).
-        let use_proxy = attempt % 3 == 2 && crate::yt::proxy_available();
+        // В режиме «прокси» — всегда через прокси; в «авто» прокси не чаще каждой третьей
+        // попытки и только если он реально слушает порт (остальные попытки прямые).
+        let use_proxy = if forced { true } else { attempt % 3 == 2 && proxy.is_some() };
         let current = url.lock().unwrap().clone();
         // Прямой клиент идёт через системный TLS (Schannel) — rustls к googlevideo на DPI-сетях нестабилен.
         let direct = if use_proxy {

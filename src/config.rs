@@ -67,6 +67,50 @@ pub struct Config {
     pub mini_pos: Option<[i32; 2]>,
     /// Пользователь пропустил вход в Яндекс (выбрал SoundCloud/YouTube Music).
     pub yandex_login_skipped: bool,
+    /// Включённые музыкальные сервисы (можно отключить в установщике или настройках).
+    pub service_yandex: bool,
+    pub service_soundcloud: bool,
+    pub service_youtube: bool,
+    /// Выбор сервисов из установщика уже применён (повторная установка не перетирает настройки).
+    pub services_initialized: bool,
+    /// Подключение YouTube Music: auto (локальный прокси, если доступен) / direct / proxy.
+    pub yt_connection_mode: String,
+    pub yt_proxy_url: String,
+}
+
+impl Config {
+    pub fn service_enabled(&self, svc: i32) -> bool {
+        match svc {
+            0 => self.service_yandex,
+            1 => self.service_soundcloud,
+            2 => self.service_youtube,
+            _ => false,
+        }
+    }
+
+    /// Применяет выбор сервисов из установщика (`services.txt` рядом с exe):
+    /// строки `yandex=1/0`, `soundcloud=1/0`, `youtube=1/0`. Хотя бы один должен быть включён.
+    pub fn apply_installer_services(&mut self, path: &std::path::Path) -> bool {
+        let Ok(text) = std::fs::read_to_string(path) else { return false };
+        let (mut y, mut s, mut t) = (false, false, false);
+        let mut any = false;
+        for line in text.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let on = matches!(v.trim(), "1" | "true" | "yes");
+            match k.trim() {
+                "yandex" => { y = on; any = true; }
+                "soundcloud" => { s = on; any = true; }
+                "youtube" => { t = on; any = true; }
+                _ => {}
+            }
+        }
+        if any && (y || s || t) {
+            self.service_yandex = y;
+            self.service_soundcloud = s;
+            self.service_youtube = t;
+        }
+        any
+    }
 }
 
 /// Блок запоминается по id из скелета: он постоянный («recommended_playlists»), а заголовок
@@ -118,6 +162,12 @@ impl Default for Config {
             window_maximized: false,
             mini_pos: None,
             yandex_login_skipped: false,
+            service_yandex: true,
+            service_soundcloud: true,
+            service_youtube: true,
+            services_initialized: false,
+            yt_connection_mode: "auto".into(),
+            yt_proxy_url: "http://127.0.0.1:12334".into(),
         }
     }
 }
@@ -391,6 +441,22 @@ mod tests {
         assert_eq!(cfg.refresh_token.as_deref(), Some("refresh-fixture"));
         #[cfg(not(target_os = "macos"))]
         assert_eq!(cfg.token_sealed.as_deref(), Some("fixture"));
+    }
+
+    #[test]
+    fn installer_services_apply_once_and_legacy_defaults_enable_all() {
+        let legacy: Config = serde_json::from_str("{}").unwrap();
+        assert!(legacy.service_enabled(0) && legacy.service_enabled(1) && legacy.service_enabled(2));
+        assert_eq!(legacy.yt_connection_mode, "auto");
+        assert!(!legacy.services_initialized);
+
+        let path = std::env::temp_dir().join(format!("mrust-services-{}.txt", std::process::id()));
+        std::fs::write(&path, "yandex=0\nsoundcloud=1\nyoutube=0\n").unwrap();
+        let mut cfg = Config::default();
+        assert!(cfg.apply_installer_services(&path));
+        let _ = std::fs::remove_file(&path);
+        assert!(!cfg.service_enabled(0) && cfg.service_enabled(1) && !cfg.service_enabled(2));
+        assert!(!Config::default().apply_installer_services(std::path::Path::new("missing-services-file.txt")));
     }
 
     #[cfg(target_os = "macos")]

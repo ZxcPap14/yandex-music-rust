@@ -658,8 +658,16 @@ export global App {
     callback toggle-mini();
     callback close();
 
-    // Режим SoundCloud: второй сервис в том же окне (service: 0 — Яндекс, 1 — SoundCloud).
+    // Режим SoundCloud: второй сервис в том же окне (service: 0 — Яндекс, 1 — SoundCloud, 2 — YouTube Music).
     in-out property <int> service: 0;
+    in-out property <bool> service-yandex-enabled: true;
+    in-out property <bool> service-soundcloud-enabled: true;
+    in-out property <bool> service-youtube-enabled: true;
+    callback set-service-enabled(int, bool);
+    in-out property <string> yt-connection-mode: "auto";
+    in-out property <string> yt-proxy-url: "http://127.0.0.1:12334";
+    callback yt-set-connection(string);
+    callback yt-set-proxy-url(string);
     in property <int> sc-likes-count;
     in property <bool> sc-logged-in;
     in property <string> sc-user-name;

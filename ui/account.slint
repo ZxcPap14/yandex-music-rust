@@ -346,6 +346,38 @@ export component SettingsPage inherits Rectangle {
             width: 482px;
             spacing: 36px;
             alignment: start;
+            VerticalLayout {
+                spacing: 16px;
+                Text {
+                    height: 24px;
+                    text: T.t("Сервисы");
+                    vertical-alignment: center;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                SettingItem {
+                    title: T.t("Яндекс Музыка");
+                    desc: T.t("Показывать сервис в приложении");
+                    toggle: true;
+                    on: App.service-yandex-enabled;
+                    clicked => { App.set-service-enabled(0, !App.service-yandex-enabled); }
+                }
+                SettingItem {
+                    title: "SoundCloud";
+                    desc: T.t("Показывать сервис в приложении");
+                    toggle: true;
+                    on: App.service-soundcloud-enabled;
+                    clicked => { App.set-service-enabled(1, !App.service-soundcloud-enabled); }
+                }
+                SettingItem {
+                    title: "YouTube Music";
+                    desc: T.t("Показывать сервис в приложении");
+                    toggle: true;
+                    on: App.service-youtube-enabled;
+                    clicked => { App.set-service-enabled(2, !App.service-youtube-enabled); }
+                }
+            }
             SettingItem { title: T.t("Очистить память"); clicked => { App.setting("clear"); } }
             SettingItem {
                 title: T.t("Эквалайзер");
@@ -713,37 +745,37 @@ export component LoginScreen inherits Rectangle {
                 }
                 Rectangle { height: 8px; }
                 Text {
-                    text: T.t("Войдите в Яндекс по коду или сразу откройте SoundCloud / YouTube Music — без входа в Яндекс.");
+                    text: T.t("Войдите в Яндекс по коду или откройте другой сервис без входа в Яндекс.");
                     wrap: word-wrap;
                     font-size: Theme.font-size-label-m;
                     color: root.secondary;
                 }
                 Rectangle { height: 20px; }
-                LoginOption {
+                if App.service-yandex-enabled: LoginOption {
                     title: T.t("Яндекс Музыка");
                     subtitle: T.t("Вход по коду Яндекс ID");
                     mark: "Я";
                     accent: #ffd000;
                     clicked => { App.login-choose(0); }
                 }
-                Rectangle { height: 8px; }
-                LoginOption {
+                if App.service-yandex-enabled && (App.service-soundcloud-enabled || App.service-youtube-enabled): Rectangle { height: 8px; }
+                if App.service-soundcloud-enabled: LoginOption {
                     title: "SoundCloud";
                     subtitle: T.t("Открыть без входа в Яндекс");
                     mark: "SC";
                     accent: #ff5500;
                     clicked => { App.login-choose(1); }
                 }
-                Rectangle { height: 8px; }
-                LoginOption {
+                if App.service-soundcloud-enabled && App.service-youtube-enabled: Rectangle { height: 8px; }
+                if App.service-youtube-enabled: LoginOption {
                     title: "YouTube Music";
                     subtitle: T.t("Открыть без входа в Яндекс");
                     mark: "YT";
                     accent: #ff0000;
                     clicked => { App.login-choose(2); }
                 }
-                Rectangle { height: 16px; }
-                Text {
+                if App.service-soundcloud-enabled || App.service-youtube-enabled: Rectangle { height: 16px; }
+                if App.service-soundcloud-enabled || App.service-youtube-enabled: Text {
                     text: T.t("Вход в Яндекс можно пропустить — выбранный сервис откроется сразу.");
                     wrap: word-wrap;
                     font-size: Theme.font-size-label-s;
@@ -808,8 +840,8 @@ export component LoginScreen inherits Rectangle {
                     font-size: Theme.font-size-label-s;
                     color: root.secondary;
                 }
-                if !App.restoring-login: Rectangle { height: 20px; }
-                if !App.restoring-login: PillButton {
+                if !App.restoring-login && (App.service-soundcloud-enabled || App.service-youtube-enabled): Rectangle { height: 20px; }
+                if !App.restoring-login && (App.service-soundcloud-enabled || App.service-youtube-enabled): PillButton {
                     text: T.t("Пропустить вход в Яндекс");
                     clicked => { App.login-skip(); }
                 }

@@ -19,7 +19,7 @@ import { TrackMenu, SoundSettings } from "popups.slint";
 import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, WaveFilterGroup, WaveFilterOption, WaveRoomItem, ChartRow, LyricLine, MenuEntry } from "state.slint";
 import { LandingPage, ChartPage, ConcertCityDialog } from "landing.slint";
 import { HistoryPage } from "history.slint";
-import { ScNavbar, YtNavbar, ScHomePage, ScSearchPage, ScArtistPage, ScPlaylistPage, ScFavoritesPage, ScHistoryPage, ScPlaylistsPage, ScLoginPage, ScSettingsPage } from "sc.slint";
+import { ScNavbar, YtNavbar, ScHomePage, ScSearchPage, ScArtistPage, ScPlaylistPage, ScFavoritesPage, ScHistoryPage, ScPlaylistsPage, ScLoginPage, ScSettingsPage, YtSettingsPage } from "sc.slint";
 
 export { Theme, Icons, App, T, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, WaveFilterGroup, WaveFilterOption, WaveRoomItem, ChartRow, LyricLine, MenuEntry }
 
@@ -152,7 +152,8 @@ export component AppWindow inherits Window {
         if App.page == Page.sc-history: Fade { rise: 8px; ScHistoryPage { } }
         if App.page == Page.sc-playlists: Fade { rise: 8px; ScPlaylistsPage { } }
         if App.page == Page.sc-login: Fade { rise: 8px; ScLoginPage { } }
-        if App.page == Page.sc-settings: Fade { rise: 8px; ScSettingsPage { } }
+        if App.page == Page.sc-settings && App.service != 2: Fade { rise: 8px; ScSettingsPage { } }
+        if App.page == Page.sc-settings && App.service == 2: Fade { rise: 8px; YtSettingsPage { } }
         if App.page != Page.list && App.page != Page.collection && App.page != Page.wave && App.page != Page.search && App.page != Page.artist && App.page != Page.artists && App.page != Page.settings && App.page != Page.grid && App.page != Page.trends && App.page != Page.concerts && App.page != Page.nonmusic && App.page != Page.chart && App.page != Page.history && App.page != Page.sc-home && App.page != Page.sc-search && App.page != Page.sc-artist && App.page != Page.sc-playlist && App.page != Page.sc-favorites && App.page != Page.sc-history && App.page != Page.sc-playlists && App.page != Page.sc-login && App.page != Page.sc-settings: Text {
             text: T.t("Раздел в разработке");
             color: Theme.controls-color-primary-text-enabled;

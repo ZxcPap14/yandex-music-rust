@@ -46,6 +46,15 @@ LicenseFile=..\..\LICENSE
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Types]
+Name: "full"; Description: "Все сервисы (полная установка)"
+Name: "custom"; Description: "Выборочная установка"; Flags: iscustom
+
+[Components]
+Name: "service_yandex"; Description: "Яндекс Музыка"; Types: full
+Name: "service_soundcloud"; Description: "SoundCloud"; Types: full
+Name: "service_youtube"; Description: "YouTube Music"; Types: full
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -62,3 +71,41 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{a
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: files; Name: "{app}\services.txt"
+
+[Code]
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = wpSelectComponents then
+  begin
+    if (not WizardIsComponentSelected('service_yandex')) and (not WizardIsComponentSelected('service_soundcloud')) and (not WizardIsComponentSelected('service_youtube')) then
+    begin
+      MsgBox('Выберите хотя бы один музыкальный сервис.', mbError, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Lines: TArrayOfString;
+  Yandex, SoundCloud, Youtube: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    Yandex := '0';
+    SoundCloud := '0';
+    Youtube := '0';
+    if WizardIsComponentSelected('service_yandex') then Yandex := '1';
+    if WizardIsComponentSelected('service_soundcloud') then SoundCloud := '1';
+    if WizardIsComponentSelected('service_youtube') then Youtube := '1';
+    SetArrayLength(Lines, 3);
+    Lines[0] := 'yandex=' + Yandex;
+    Lines[1] := 'soundcloud=' + SoundCloud;
+    Lines[2] := 'youtube=' + Youtube;
+    SaveStringsToFile(ExpandConstant('{app}\services.txt'), Lines, False);
+  end;
+end;

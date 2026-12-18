@@ -81,6 +81,9 @@ impl Ctx {
 
     pub(super) fn service(self: &Rc<Self>, svc: i32) {
         let svc = svc.clamp(0, 2);
+        if !self.st.borrow().cfg.service_enabled(svc) {
+            return;
+        }
         let ui = self.ui();
         let app = ui.global::<App>();
         if app.get_service() == svc {
@@ -973,10 +976,101 @@ impl Ctx {
         crate::sc::history_clear();
         self.sc_load_history();
     }
+
+    pub(super) fn set_service_enabled(self: &Rc<Self>, svc: i32, on: bool) {
+        if !(0..=2).contains(&svc) {
+            return;
+        }
+        let count_enabled = {
+            let st = self.st.borrow();
+            [st.cfg.service_yandex, st.cfg.service_soundcloud, st.cfg.service_youtube].iter().filter(|x| **x).count()
+        };
+        {
+            let mut st = self.st.borrow_mut();
+            if !on && st.cfg.service_enabled(svc) && count_enabled <= 1 {
+                drop(st);
+                self.toast("Должен остаться хотя бы один сервис");
+                return;
+            }
+            match svc {
+                0 => st.cfg.service_yandex = on,
+                1 => st.cfg.service_soundcloud = on,
+                _ => st.cfg.service_youtube = on,
+            }
+            st.cfg.services_initialized = true;
+            st.cfg.save();
+            let _ = crate::config::log(format!(
+                "Настройки: сервис {svc} {}",
+                if on { "включён" } else { "отключён" }
+            ));
+        }
+        let cfg = self.st.borrow().cfg.clone();
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_service_yandex_enabled(cfg.service_yandex);
+        app.set_service_soundcloud_enabled(cfg.service_soundcloud);
+        app.set_service_youtube_enabled(cfg.service_youtube);
+        let current = app.get_service();
+        if !cfg.service_enabled(current) {
+            let target = (0..=2).find(|&s| s != current && cfg.service_enabled(s)).unwrap_or(current);
+            if target == 0 && self.st.borrow().uid.is_empty() {
+                app.set_service(0);
+                crate::sc::set_last_service(0);
+                self.show_login_chooser();
+            } else {
+                self.service(target);
+            }
+        }
+    }
+
+    pub(super) fn yt_set_connection(self: &Rc<Self>, mode: String) {
+        let mode = match mode.as_str() {
+            "direct" | "proxy" => mode,
+            _ => "auto".to_string(),
+        };
+        let proxy = {
+            let mut st = self.st.borrow_mut();
+            st.cfg.yt_connection_mode = mode.clone();
+            st.cfg.save();
+            st.cfg.yt_proxy_url.clone()
+        };
+        crate::yt::set_connection(&mode, &proxy);
+        self.ui().global::<App>().set_yt_connection_mode(mode.clone().into());
+        let _ = crate::config::log(format!("YouTube Music: подключение — {mode}"));
+        self.toast(match mode.as_str() {
+            "direct" => "YouTube Music: только напрямую",
+            "proxy" => "YouTube Music: через прокси",
+            _ => "YouTube Music: автоматически",
+        });
+    }
+
+    pub(super) fn yt_set_proxy_url(self: &Rc<Self>, url: String) {
+        let url = url.trim();
+        let url = if url.is_empty() {
+            crate::yt::LOCAL_PROXY.to_string()
+        } else if url.contains("://") {
+            url.to_string()
+        } else {
+            format!("http://{url}")
+        };
+        let mode = {
+            let mut st = self.st.borrow_mut();
+            st.cfg.yt_proxy_url = url.clone();
+            st.cfg.save();
+            st.cfg.yt_connection_mode.clone()
+        };
+        crate::yt::set_connection(&mode, &url);
+        self.ui().global::<App>().set_yt_proxy_url(url.clone().into());
+        let _ = crate::config::log(format!("YouTube Music: адрес прокси — {url}"));
+        self.toast("Адрес прокси сохранён");
+    }
 }
 
 pub(super) fn register(app: &App) {
     app.on_service_select(|svc| with_ctx(|c| c.service(svc)));
+    app.on_set_service_enabled(|svc, on| with_ctx(|c| c.set_service_enabled(svc, on)));
+    app.on_yt_set_connection(|mode| with_ctx(|c| c.yt_set_connection(mode.to_string())));
+    app.on_yt_set_proxy_url(|url| with_ctx(|c| c.yt_set_proxy_url(url.to_string())));
     app.on_sc_open_home(|| with_ctx(|c| {
         if c.ui().global::<App>().get_service() == 2 {
             c.navigate(Page::ScPlaylists, None, true);
