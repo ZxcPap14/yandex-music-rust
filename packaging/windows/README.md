@@ -11,6 +11,15 @@ cargo test --release --locked --target x86_64-pc-windows-msvc
 
 Готовый файл находится в `target\x86_64-pc-windows-msvc\release\music-rust.exe`. Можно указать путь к компилятору ресурсов в переменной `RC`.
 
+Установщик собирается скриптом `packaging\windows\build-installer.ps1` (нужен Inno Setup 6.3+ или 7; путь к `ISCC.exe` можно передать параметром `-Iscc`):
+
+```powershell
+cargo build --release --locked --target x86_64-pc-windows-msvc
+powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1 -Exe target\x86_64-pc-windows-msvc\release\music-rust.exe
+```
+
+Результат — `target\installer\music-rust-windows-x64-setup.exe`. Установка идёт в `%LOCALAPPDATA%\Programs\music-rust` без прав администратора, кладёт рядом с exe библиотеки VC++ Runtime, создаёт ярлык в меню «Пуск» (и по желанию на рабочем столе) и деинсталлятор; настройки и кэш в `%APPDATA%\music-rust` и `%LOCALAPPDATA%\music-rust` не трогаются. Встроенное автообновление заменяет exe в этой же папке, так что установка обновляется без переустановки.
+
 На Windows быстрые действия открываются по **Ctrl+K**. При проблемах с драйвером можно запустить `music-rust.exe --software-rendering`.
 
 Фон «Моей волны» использует DirectX 12 и синхронизацию с частотой дисплея. Если аппаратный DirectX 12 недоступен или выбран `--software-rendering`, используется программная отрисовка со статичным фоном.
