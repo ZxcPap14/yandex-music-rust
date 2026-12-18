@@ -1,11 +1,11 @@
 [package]
 name = "music-rust"
-version = "1.3.6"
+version = "1.3.7-sc"
 edition = "2021"
 rust-version = "1.92"
 license = "GPL-3.0-only"
 description = "Яндекс Музыка Rust — неофициальный клиент Яндекс Музыки"
-repository = "https://github.com/rnqg/yandex-music-rust"
+repository = "https://github.com/ZxcPap14/yandex-music-rust"
 
 [dependencies]
 tempfile = "3"

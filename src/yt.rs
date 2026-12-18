@@ -166,6 +166,9 @@ fn command(program: &std::path::Path, args: &[&str]) -> Result<std::process::Out
 
 /// yt-dlp: в режиме «прокси» — только через прокси; в «авто» — напрямую, при неудаче через прокси.
 fn run_ytdlp(args: &[&str]) -> Result<std::process::Output, String> {
+    if !crate::tools::installed() {
+        return Err("YouTube Music: утилиты не установлены. Откройте «Настройки YouTube Music» и нажмите «Установить с GitHub».".into());
+    }
     let program = ytdlp();
     // Меньше внутренних ретраев yt-dlp: медленный первый путь не должен висеть десятки секунд.
     let base = ["--socket-timeout", "8", "--retries", "1", "--fragment-retries", "1"];

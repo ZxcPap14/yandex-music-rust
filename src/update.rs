@@ -1,6 +1,6 @@
 //! Обновления через релизы GitHub, как у оригинала: проверка раз в полчаса, тост
 //! «Доступна версия …» с кнопкой «Обновить». Приложение — один exe, поэтому кнопка
-//! скачивает `yamusic-rs.exe` нового релиза, сверяет SHA-256 с тем, что показывает GitHub,
+//! скачивает `music-rust.exe` нового релиза, сверяет SHA-256 с тем, что показывает GitHub,
 //! и подменяет собой запущенный файл: Windows не даёт перезаписать работающий exe, но даёт
 //! его переименовать. Старый файл (`*.old.exe`) удаляется при следующем запуске.
 //! Если папка недоступна для записи, кнопка открывает страницу релиза. На Linux — всегда её.
@@ -18,7 +18,8 @@ const ASSET: &str = concat!(env!("CARGO_PKG_NAME"), ".exe");
 /// Проверка включена в настройках («Проверять обновления»).
 pub static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
-pub const AVAILABLE: bool = !REPOSITORY.is_empty() && option_env!("MUSIC_RUST_PUBLIC_UPDATES").is_some();
+/// В форке обновления включены всегда: репозиторий в Cargo.toml указывает на форк.
+pub const AVAILABLE: bool = !REPOSITORY.is_empty();
 
 pub fn releases_url() -> String {
     format!("{REPOSITORY}/releases")
@@ -54,6 +55,10 @@ fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
 
 /// Последний релиз, если он новее запущенной версии.
 pub fn check() -> Result<Option<Release>, String> {
+    check_against(env!("CARGO_PKG_VERSION"))
+}
+
+fn check_against(version: &str) -> Result<Option<Release>, String> {
     if !AVAILABLE {
         return Ok(None);
     }
@@ -68,10 +73,10 @@ pub fn check() -> Result<Option<Release>, String> {
     }
     let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
     let tag = v.get("tag_name").and_then(|t| t.as_str()).ok_or("в релизе нет версии")?;
-    let (Some(latest), Some(current)) = (parse_version(tag), parse_version(env!("CARGO_PKG_VERSION"))) else {
+    let (Some(latest), Some(cur)) = (parse_version(tag), parse_version(version)) else {
         return Err(format!("непонятная версия {tag}"));
     };
-    if latest <= current {
+    if latest <= cur {
         return Ok(None);
     }
     #[cfg(target_os = "macos")]
@@ -175,6 +180,8 @@ mod tests {
         assert_eq!(parse_version("v0.2.0"), Some((0, 2, 0)));
         assert_eq!(parse_version("1.10"), Some((1, 10, 0)));
         assert!(parse_version("v0.10.0") > parse_version("0.9.9"));
+        assert_eq!(parse_version("v1.3.7-sc"), Some((1, 3, 7)));
+        assert_eq!(parse_version("1.3.7-sc"), Some((1, 3, 7)));
         assert_eq!(parse_version("latest"), None);
     }
 
@@ -182,5 +189,14 @@ mod tests {
     fn paths() {
         assert_eq!(old_path(Path::new(r"C:\a\music-rust.exe")), Path::new(r"C:\a\music-rust.old.exe"));
         assert_eq!(ASSET, "music-rust.exe");
+    }
+
+    #[test]
+    #[ignore = "network: GitHub releases"]
+    fn live_release_check_works() {
+        let older = check_against("1.3.6").expect("check").expect("release newer than 1.3.6");
+        assert!(older.exe.is_some(), "у релиза нет music-rust.exe с digest");
+        assert!(older.version.starts_with("1.3.7"));
+        assert!(check().expect("check").is_none());
     }
 }

@@ -2103,6 +2103,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     app.set_service_youtube_enabled(cfg.service_youtube);
     app.set_yt_connection_mode(cfg.yt_connection_mode.clone().into());
     app.set_yt_proxy_url(cfg.yt_proxy_url.clone().into());
+    app.set_yt_tools_installed(crate::tools::installed());
     app.set_logged_out(true);
     app.set_restoring_login(saved_login.is_some());
     app.set_login_chooser(false);

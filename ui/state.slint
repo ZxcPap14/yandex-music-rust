@@ -668,6 +668,9 @@ export global App {
     in-out property <string> yt-proxy-url: "http://127.0.0.1:12334";
     callback yt-set-connection(string);
     callback yt-set-proxy-url(string);
+    in-out property <bool> yt-tools-installed: false;
+    in-out property <bool> yt-tools-busy: false;
+    callback yt-install-tools();
     in property <int> sc-likes-count;
     in property <bool> sc-logged-in;
     in property <string> sc-user-name;

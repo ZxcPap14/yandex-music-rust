@@ -53,7 +53,7 @@ Name: "custom"; Description: "Выборочная установка"; Flags: i
 [Components]
 Name: "service_yandex"; Description: "Яндекс Музыка"; Types: full
 Name: "service_soundcloud"; Description: "SoundCloud"; Types: full
-Name: "service_youtube"; Description: "YouTube Music"; Types: full
+Name: "service_youtube"; Description: "YouTube Music (yt-dlp + ffmpeg)"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -62,8 +62,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#StageDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#StageDir}\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
-Source: "{#StageDir}\TOOLS.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\TOOLS.txt"; DestDir: "{app}"; Components: service_youtube; Flags: ignoreversion
+Source: "{#StageDir}\tools\yt-dlp.exe"; DestDir: "{app}\tools"; Components: service_youtube; Flags: ignoreversion
+Source: "{#StageDir}\tools\ffmpeg.exe"; DestDir: "{app}\tools"; Components: service_youtube; Flags: ignoreversion
+
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\tools"
+Type: files; Name: "{app}\TOOLS.txt"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"
@@ -74,6 +80,7 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 
 [UninstallDelete]
 Type: files; Name: "{app}\services.txt"
+Type: dirifempty; Name: "{app}\tools"
 
 [Code]
 function NextButtonClick(CurPageID: Integer): Boolean;

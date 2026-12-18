@@ -958,6 +958,7 @@ impl Ctx {
             format!("{} треков · {:.1} МБ", files, mb)
         };
         app.set_sc_cache_info(info.into());
+        app.set_yt_tools_installed(crate::tools::installed());
     }
 
     pub(super) fn sc_clear_cache(self: &Rc<Self>) {
@@ -1021,6 +1022,35 @@ impl Ctx {
                 self.service(target);
             }
         }
+        if svc == 2 && on && !crate::tools::installed() {
+            self.toast("YouTube Music: утилиты не установлены — откройте «Настройки YouTube Music» и нажмите «Установить с GitHub»");
+        }
+    }
+
+    pub(super) fn yt_install_tools(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_yt_tools_busy() {
+            return;
+        }
+        app.set_yt_tools_busy(true);
+        self.toast("Загружаю утилиты YouTube Music с GitHub (около 53 МБ)…");
+        crate::net::background(move || {
+            let res = crate::tools::install_from_github();
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                app.set_yt_tools_busy(false);
+                app.set_yt_tools_installed(crate::tools::installed());
+                match res {
+                    Ok(()) => c.toast("Утилиты YouTube Music установлены"),
+                    Err(e) => {
+                        let _ = crate::config::log(format!("YouTube Music: не удалось установить утилиты: {e}"));
+                        c.toast(format!("Не удалось установить утилиты: {e}"));
+                    }
+                }
+            }));
+        });
     }
 
     pub(super) fn yt_set_connection(self: &Rc<Self>, mode: String) {
@@ -1071,6 +1101,7 @@ pub(super) fn register(app: &App) {
     app.on_set_service_enabled(|svc, on| with_ctx(|c| c.set_service_enabled(svc, on)));
     app.on_yt_set_connection(|mode| with_ctx(|c| c.yt_set_connection(mode.to_string())));
     app.on_yt_set_proxy_url(|url| with_ctx(|c| c.yt_set_proxy_url(url.to_string())));
+    app.on_yt_install_tools(|| with_ctx(|c| c.yt_install_tools()));
     app.on_sc_open_home(|| with_ctx(|c| {
         if c.ui().global::<App>().get_service() == 2 {
             c.navigate(Page::ScPlaylists, None, true);

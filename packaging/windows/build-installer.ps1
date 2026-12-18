@@ -30,10 +30,33 @@ $stage = Join-Path $out "stage"
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
+function Expand-ZlibToFile([string]$Src, [string]$Dst) {
+    $data = [IO.File]::ReadAllBytes($Src)
+    if ($data.Length -lt 6 -or $data[0] -ne 0x78) { throw "Not a zlib file: $Src" }
+    $ms = New-Object IO.MemoryStream(,$data)
+    $ms.Position = 2
+    $ds = New-Object IO.Compression.DeflateStream($ms, [IO.Compression.CompressionMode]::Decompress)
+    try {
+        $out = [IO.File]::Create($Dst)
+        try { $ds.CopyTo($out) } finally { $out.Dispose() }
+    } finally {
+        $ds.Dispose()
+        $ms.Dispose()
+    }
+    $len = (Get-Item -LiteralPath $Dst).Length
+    if ($len -lt 1000000) { throw "Unpacked tool is too small: $Dst ($len)" }
+}
+
 Copy-Item -LiteralPath $Exe -Destination (Join-Path $stage "music-rust.exe")
 Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination (Join-Path $stage "LICENSE")
 Copy-Item -LiteralPath (Join-Path $root "NOTICE") -Destination (Join-Path $stage "NOTICE")
 Copy-Item -LiteralPath (Join-Path $root "assets\tools\README.md") -Destination (Join-Path $stage "TOOLS.txt")
+
+# YouTube Music tools are installed only with the YouTube component.
+$toolsStage = Join-Path $stage "tools"
+New-Item -ItemType Directory -Path $toolsStage -Force | Out-Null
+Expand-ZlibToFile (Join-Path $root "assets\tools\yt-dlp.exe.zlib") (Join-Path $toolsStage "yt-dlp.exe")
+Expand-ZlibToFile (Join-Path $root "assets\tools\ffmpeg.exe.zlib") (Join-Path $toolsStage "ffmpeg.exe")
 
 # VC++ runtime next to the exe (same app-local approach as the portable zip).
 if (-not $VcDllDir) {

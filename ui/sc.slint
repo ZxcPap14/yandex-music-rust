@@ -2394,7 +2394,7 @@ export component ScSettingsPage inherits Rectangle {
 
 export component YtSettingsPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 820px;
+    property <length> body-h: 950px;
     property <string> draft: App.yt-proxy-url;
     scroll := Flickable {
         width: parent.width;
@@ -2486,7 +2486,7 @@ export component YtSettingsPage inherits Rectangle {
                     y: 172px;
                     width: parent.width - 40px;
                     title: "Свой прокси";
-                    desc: "Только через указанный ниже прокси (HTTP или SOCKS)";
+                    desc: "Только через указанный ниже HTTP-прокси";
                     selected: App.yt-connection-mode == "proxy";
                     clicked => { App.yt-set-connection("proxy"); }
                 }
@@ -2529,10 +2529,58 @@ export component YtSettingsPage inherits Rectangle {
                 }
             }
 
-            // Сервисы.
+            // Утилиты YouTube Music.
             Rectangle {
                 x: 32px;
                 y: 510px;
+                width: parent.width - 64px;
+                height: 192px;
+                border-radius: 18px;
+                background: #141417;
+                border-width: 1px;
+                border-color: #ffffff12;
+
+                Text { x: 20px; y: 14px; text: "Утилиты YouTube Music"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                Text {
+                    x: 20px;
+                    y: 36px;
+                    width: parent.width - 270px;
+                    height: 50px;
+                    wrap: word-wrap;
+                    text: "yt-dlp и ffmpeg нужны для поиска, воспроизведения и видео. В установщике они ставятся вместе с компонентом YouTube Music, а если его пропустили — скачиваются с GitHub отсюда (около 53 МБ).";
+                    font-size: 11px;
+                    color: #8d8d95;
+                }
+                Text {
+                    x: 20px;
+                    y: 98px;
+                    text: App.yt-tools-installed ? "Утилиты установлены" : "Утилиты не установлены";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: App.yt-tools-installed ? #7ee787 : #ff8a80;
+                }
+                tools-btn := PillButton {
+                    x: parent.width - 20px - tools-btn.width;
+                    y: 86px;
+                    text: App.yt-tools-busy ? "Загрузка…" : (App.yt-tools-installed ? "Переустановить с GitHub" : "Установить с GitHub");
+                    primary: !App.yt-tools-installed;
+                    enabled: !App.yt-tools-busy;
+                    clicked => { App.yt-install-tools(); }
+                }
+                Text {
+                    x: 20px;
+                    y: 148px;
+                    width: parent.width - 40px;
+                    text: "Устанавливаются в %LOCALAPPDATA%\\music-rust\\tools и подхватываются без перезапуска.";
+                    font-size: 10.5px;
+                    color: #6f6f78;
+                }
+            }
+
+            // Сервисы.
+            Rectangle {
+                x: 32px;
+                y: 722px;
                 width: parent.width - 64px;
                 height: 180px;
                 border-radius: 18px;
