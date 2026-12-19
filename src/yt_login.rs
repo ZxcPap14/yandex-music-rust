@@ -318,10 +318,10 @@ impl Ws {
             if masked {
                 self.read_exact(&mut mask)?;
             }
-            let mut payload = vec![0u8; len];
-            if len > 16 * 1024 * 1024 {
+            if len > 16 * 1024 * 1024 || msg.len().saturating_add(len) > 24 * 1024 * 1024 {
                 return Err("CDP: слишком большое сообщение".into());
             }
+            let mut payload = vec![0u8; len];
             self.read_exact(&mut payload)?;
             if masked {
                 for (i, b) in payload.iter_mut().enumerate() {

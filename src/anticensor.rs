@@ -33,7 +33,7 @@ pub(crate) fn invalidate() {
 
 pub(crate) fn has_lyrics(track: &crate::api::Track) -> bool {
     // SoundCloud / YouTube Music: текст ищем в LRCLIB по названию и исполнителю.
-    if track.id.starts_with("sc:") || track.id.starts_with("yt:") {
+    if track.id.starts_with("sc:") || track.id.starts_with("yt:") || track.id.starts_with("vk:") {
         return !track.title.trim().is_empty() && !track.artists.trim().is_empty();
     }
     track.lyrics

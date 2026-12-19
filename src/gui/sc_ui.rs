@@ -895,7 +895,8 @@ impl Ctx {
                         c.toast("SoundCloud подключён");
                         c.navigate(Page::ScHome, None, true);
                     }
-                    Err(e) => app.set_sc_login_error(e.into()),
+                    Err(e) if !crate::sc::is_logged_in() => app.set_sc_login_error(e.into()),
+                    Err(_) => {}
                 }
             }));
         });
@@ -908,9 +909,7 @@ impl Ctx {
         }
         let ui = self.ui();
         let app = ui.global::<App>();
-        if app.get_sc_login_busy() {
-            return;
-        }
+        // Ручная ссылка работает и пока ждём буфер обмена: вход по ней отменяет ожидание.
         app.set_sc_login_busy(true);
         app.set_sc_login_error(SharedString::new());
         crate::net::background(move || {
@@ -926,7 +925,8 @@ impl Ctx {
                         c.toast("SoundCloud подключён");
                         c.navigate(Page::ScHome, None, true);
                     }
-                    Err(e) => app.set_sc_login_error(e.into()),
+                    Err(e) if !crate::sc::is_logged_in() => app.set_sc_login_error(e.into()),
+                    Err(_) => {}
                 }
             }));
         });

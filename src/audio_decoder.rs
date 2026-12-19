@@ -136,7 +136,11 @@ impl Iterator for Decoder {
         }
         if self.offset == self.samples.as_ref()?.samples().len() {
             if self.ended { return None; }
-            if self.fill(None).is_err() { self.ended = true; return None; }
+            if let Err(e) = self.fill(None) {
+                crate::config::log(format!("audio: ошибка чтения потока: {e}"));
+                self.ended = true;
+                return None;
+            }
         }
         let sample = self.samples.as_ref()?.samples()[self.offset];
         self.offset += 1;

@@ -945,7 +945,7 @@ impl Engine {
     /// и уходят вместе с ним, как у оригинала; «назад» он отправляет сразу.
     fn send_feedback(&mut self, kind: &'static str, track: Option<&Track>, played: Option<f64>, defer: bool) {
         // У треков SoundCloud нет станции в Яндексе: API отвечает 400 на `sc:`-id.
-        let is_sc = |t: &Track| t.id.starts_with("sc:");
+        let is_sc = |t: &Track| t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:");
         if track.is_some_and(is_sc) || self.current.as_ref().is_some_and(is_sc) {
             return;
         }
@@ -1480,7 +1480,7 @@ impl Engine {
             Cmd::LikeTrack(t) => self.toggle_like(t),
             Cmd::Dislike => {
                 // У треков SoundCloud/YouTube нет дизлайка в Яндексе — просто пропускаем.
-                let ours = self.current.as_ref().is_some_and(|t| t.id.starts_with("sc:") || t.id.starts_with("yt:"));
+                let ours = self.current.as_ref().is_some_and(|t| t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:"));
                 if !ours {
                     if let (Some(api), Some(t)) = (self.api.clone(), self.current.as_ref()) {
                         let id = t.full_id();
@@ -1679,7 +1679,7 @@ impl Engine {
     fn toggle_like(&mut self, t: Track) {
         // Лайки живут в Яндексе: id SoundCloud и YouTube Music там смысла не имеют
         // (их лайкает sc_ui::sc_toggle_like).
-        if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
+        if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") {
             return;
         }
         let Some(api) = self.api.clone() else { return };
@@ -2286,24 +2286,34 @@ impl Engine {
         let api = self.api.clone();
         thread::spawn(move || {
             let mut cue = 0.0;
-            let res = if let Some(pos) = resume {
+            // Внешние сервисы (sc:/yt:/vk:) качают поток сами и Яндекс-API не требуют;
+            // для них resume — обычная загрузка с последующим seek.
+            let external = t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:");
+            if resume.is_none() {
+                let res = load_track(api.as_ref(), &t, enabled, Duration::from_secs(2));
+                let _ = tx.send(Msg::Audio { gen, res, cue, resume });
+                return;
+            }
+            let pos = resume.unwrap_or(0.0);
+            let loaded = if external {
+                load_track(api.as_ref(), &t, enabled, Duration::from_secs(2))
+            } else {
                 match api.as_ref() {
-                    Some(api) => load_original(api, &t).and_then(|(buf, mut decoder)| {
-                        if pos > 0.0 {
-                            let end = decoder.total_duration().map_or(pos, |d| (d.as_secs_f32() - 0.05).max(0.0));
-                            cue = pos.min(end);
-                            if decoder.try_seek(Duration::from_secs_f32(cue)).is_err() {
-                                cue = 0.0;
-                                decoder = Decoder::new(buf.reader()).map_err(|e| e.to_string())?;
-                            }
-                        }
-                        Ok((buf, decoder))
-                    }),
+                    Some(api) => load_original(api, &t),
                     None => Err("Нужен вход в Яндекс Музыку".to_string()),
                 }
-            } else {
-                load_track(api.as_ref(), &t, enabled, Duration::from_secs(2))
             };
+            let res = loaded.and_then(|(buf, mut decoder)| {
+                if pos > 0.0 {
+                    let end = decoder.total_duration().map_or(pos, |d| (d.as_secs_f32() - 0.05).max(0.0));
+                    cue = pos.min(end);
+                    if decoder.try_seek(Duration::from_secs_f32(cue)).is_err() {
+                        cue = 0.0;
+                        decoder = Decoder::new(buf.reader()).map_err(|e| e.to_string())?;
+                    }
+                }
+                Ok((buf, decoder))
+            });
             let _ = tx.send(Msg::Audio { gen, res, cue, resume });
         });
     }

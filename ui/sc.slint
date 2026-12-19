@@ -2730,7 +2730,7 @@ export component ScLoginPage inherits Rectangle {
             y: 336px;
             text: "Войти по ссылке";
             primary: true;
-            enabled: App.sc-login-url != "" && !App.sc-login-busy;
+            enabled: App.sc-login-url != "";
             clicked => { App.sc-login-link(App.sc-login-url); }
         }
 

@@ -64,7 +64,11 @@ fn read_moov(f: &mut File) -> Res<Vec<u8>> {
             break;
         }
         if &h[4..8] == b"moov" {
-            let mut moov = vec![0u8; (size - head) as usize];
+            let body = usize::try_from(size - head).map_err(|_| "moov слишком большой".to_string())?;
+            if body > 64 * 1024 * 1024 {
+                return Err("moov слишком большой".into());
+            }
+            let mut moov = vec![0u8; body];
             f.read_exact(&mut moov).map_err(|e| e.to_string())?;
             return Ok(moov);
         }
@@ -125,7 +129,7 @@ fn layout(moov: &[u8]) -> Res<Layout> {
     for (c, &off) in offsets.iter().enumerate() {
         let per = runs.iter().take_while(|(first, _)| *first <= c + 1).last().map(|r| r.1).unwrap_or(0);
         let mut len = 0;
-        for _ in 0..per.min(count - sample) {
+        for _ in 0..per.min(count.saturating_sub(sample)) {
             len += size(sample)?;
             sample += 1;
         }

@@ -475,14 +475,27 @@ fn refresh_session() -> Res<String> {
     if s.refresh_token.is_empty() {
         return Err("SoundCloud: сессия истекла — войдите в аккаунт заново".into());
     }
+    let old_refresh = s.refresh_token.clone();
     let tok = token_request(&[
         ("grant_type", "refresh_token"),
         ("client_id", LOGIN_CLIENT_ID),
         ("refresh_token", &s.refresh_token),
     ])?;
     apply_token(&mut s, tok);
-    set_session(Some(s.clone()));
-    Ok(s.access_token)
+    let token = s.access_token.clone();
+    // Пока шёл запрос, пользователь мог выйти или войти заново: не воскрешаем старую сессию.
+    let kept = with_file(|f| {
+        if f.session.as_ref().is_some_and(|cur| cur.refresh_token == old_refresh) {
+            f.session = Some(s);
+            true
+        } else {
+            false
+        }
+    });
+    if !kept {
+        return Err("SoundCloud: вход изменился во время обновления - войдите заново".into());
+    }
+    Ok(token)
 }
 
 fn fresh_token() -> Res<Option<String>> {
@@ -507,6 +520,7 @@ fn read_clipboard() -> String {
     extern "system" {
         fn GlobalLock(h: isize) -> *const u16;
         fn GlobalUnlock(h: isize) -> i32;
+        fn GlobalSize(h: isize) -> usize;
     }
     unsafe {
         if IsClipboardFormatAvailable(13) == 0 || OpenClipboard(0) == 0 {
@@ -517,8 +531,9 @@ fn read_clipboard() -> String {
         if h != 0 {
             let p = GlobalLock(h);
             if !p.is_null() {
+                let max = GlobalSize(h) / 2;
                 let mut len = 0usize;
-                while *p.add(len) != 0 {
+                while len < max && *p.add(len) != 0 {
                     len += 1;
                 }
                 out = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
@@ -611,6 +626,8 @@ pub fn login_with_url(url: &str) -> Res<()> {
 /// из браузера (Ctrl+L, Ctrl+C), а мы ловим URL с `code=` из буфера и меняем его на токен.
 /// Блокирующий — вызывать из фонового потока; ждёт до 5 минут.
 pub fn login() -> Res<()> {
+    #[cfg(not(target_os = "windows"))]
+    return Err("SoundCloud: автоматический вход по буферу обмена есть только в Windows — скопируйте адрес из браузера и вставьте его на странице входа".into());
     let (verifier, challenge) = pkce_pair();
     let state = random_b64(16);
     *PENDING_LOGIN.lock().unwrap() = Some((verifier, state.clone()));
@@ -625,14 +642,22 @@ pub fn login() -> Res<()> {
     let mut seen = String::new();
     loop {
         if Instant::now() > deadline {
+            let mut pending = PENDING_LOGIN.lock().unwrap();
+            if pending.as_ref().is_some_and(|(_, s)| *s == state) {
+                *pending = None;
+            }
             return Err("SoundCloud: время ожидания входа истекло — можно вставить скопированную ссылку в поле на странице входа".into());
+        }
+        let ours = PENDING_LOGIN.lock().unwrap().as_ref().is_some_and(|(_, s)| *s == state);
+        if !ours {
+            // Ссылку уже приняли вручную или вход отменён.
+            return Err("SoundCloud: ожидание ссылки из браузера остановлено".into());
         }
         let clip = read_clipboard();
         if clip != seen && clip.contains("code=") && clip.contains("state=") {
             seen = clip.clone();
             if let Ok((st, _)) = parse_callback(&clip) {
-                let ours = PENDING_LOGIN.lock().unwrap().as_ref().is_some_and(|(_, s)| *s == st);
-                if ours {
+                if st == state {
                     return complete_login(&clip);
                 }
             }
@@ -642,6 +667,7 @@ pub fn login() -> Res<()> {
 }
 
 pub fn logout() {
+    *PENDING_LOGIN.lock().unwrap() = None;
     set_session(None);
     *likes_cache().lock().unwrap() = None;
     audio_cache().lock().unwrap().clear();
