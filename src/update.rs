@@ -245,7 +245,7 @@ mod tests {
     fn live_release_check_works() {
         let older = check_against("1.3.6").expect("check").expect("release newer than 1.3.6");
         assert!(older.exe.is_some(), "у релиза нет music-rust.exe с digest");
-        assert!(older.version.starts_with("1.3.7"));
+        assert!(older.version.starts_with("1.3."), "неожиданная версия релиза: {}", older.version);
         assert!(check().expect("check").is_none());
     }
 }

@@ -4557,11 +4557,27 @@ pub(crate) fn android_main(app: slint::android::AndroidApp) {
         let st = state.clone();
         let rx = Rc::new(rx);
         let tx2 = tx.clone();
+        // Периодическая автопроверка обновлений на Android: как на десктопе, раз в POLL (30 мин).
+        let mut last_auto = Instant::now();
         timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
             let Some(ui) = weak.upgrade() else { return };
             process_events(&ui, &st, &rx, &tx2);
             sync_player(&ui, &st, &tx2);
             update_sub_window(&ui, &st);
+            if last_auto.elapsed() >= crate::update::POLL {
+                last_auto = Instant::now();
+                let mut s = st.borrow_mut();
+                if s.cfg.check_updates
+                    && crate::update::AVAILABLE
+                    && !s.update_busy
+                    && s.update_state != 1
+                    && s.update_state != 3
+                    && s.update_state != 4
+                    && s.update_state != 5
+                {
+                    update_check_start(&ui, &mut s, &tx2);
+                }
+            }
             update_resources(&ui, &st);
         });
     }

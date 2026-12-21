@@ -217,6 +217,54 @@ fn fetch(api: &Api, uid: &str, key: &str, track: Option<&Track>) -> Res<Data> {
     }
 }
 
+/// Размер пачки «Мне нравится» на десктопе: первая порция приходит быстро, остальные догружаются в фоне.
+const LIKES_CHUNK: usize = 40;
+
+/// Пачка лайков: `ids` → треки в том же порядке (как `Api::liked_tracks`), с фолбэком антицензора.
+fn likes_chunk(api: &Api, ids: &[String]) -> Res<Vec<Track>> {
+    let mut found: HashMap<String, Track> = api.tracks(ids)?.into_iter().map(|t| (t.id.clone(), t)).collect();
+    let enabled = crate::anticensor::enabled();
+    Ok(ids
+        .iter()
+        .filter_map(|id| {
+            found
+                .remove(id)
+                .or_else(|| crate::anticensor::list_track(&serde_json::json!({ "id": id }), enabled))
+        })
+        .collect())
+}
+
+/// «Мне нравится» на десктопе: `liked_ids` → пачки `tracks` по [`LIKES_CHUNK`].
+/// После каждой пачки в слот кладётся новый `Data::List` и зовётся `notify`, поэтому строки
+/// появляются по мере загрузки (как на Android), а не после ожидания всех треков.
+fn fetch_likes_progressive(api: &Api, uid: &str, store: &Store, cache_key: &str, notify: &Notify) -> Res<Data> {
+    let ids = api.liked_ids(uid)?;
+    let covers: Vec<String> = api.likes_cover(uid).into_iter().collect();
+    let make = |tracks: Vec<Track>| {
+        Data::List(ListData {
+            kind: ListKind::Likes,
+            title: "Мне нравится".into(),
+            covers: covers.clone(),
+            tracks: tracks.into(),
+            familiar_albums: Vec::new(),
+            playlist: None,
+            album: None,
+            artist: None,
+        })
+    };
+    let mut tracks: Vec<Track> = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(LIKES_CHUNK) {
+        tracks.extend(likes_chunk(api, chunk)?);
+        // Промежуточная версия: слот остаётся loading, но уже отдаёт то, что успели загрузить.
+        let mut st = store.lock().unwrap();
+        let Some(slot) = st.get_mut(cache_key) else { break };
+        slot.data = Some(Ok(Arc::new(make(tracks.clone()))));
+        drop(st);
+        notify();
+    }
+    Ok(make(tracks))
+}
+
 impl Net {
     pub fn new(api: Api, uid: String, notify: Notify) -> Self {
         Net { api, uid, store: Default::default(), notify, toast: Default::default() }
@@ -294,7 +342,12 @@ impl Net {
     fn load(&self, key: &str, cache_key: String, track: Option<Track>) {
         let (api, uid, store, notify, key) = (self.api.clone(), self.uid.clone(), self.store.clone(), self.notify.clone(), key.to_string());
         background(move || loop {
-            let res = fetch(&api, &uid, &key, track.as_ref()).map(Arc::new);
+            let res = if key == "likes" {
+                fetch_likes_progressive(&api, &uid, &store, &cache_key, &notify)
+            } else {
+                fetch(&api, &uid, &key, track.as_ref())
+            }
+            .map(Arc::new);
             if let Err(e) = &res {
                 log(format!("{key}: {e}"));
             }

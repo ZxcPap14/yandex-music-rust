@@ -43,6 +43,17 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
 
 - `src/update.rs`: `releases/latest` → ассет `music-rust.exe` (+ `digest` sha256) → скачивание → замена exe →
   перезапуск с `--after-update`. `REPOSITORY` берётся из `Cargo.toml` (`repository`), обновления включены всегда.
+- Автопроверка: десктоп — `gui.rs::start_updates` (USB-поток: 10 с после старта, затем раз в `POLL`=30 мин, если `ENABLED`
+  и не идёт ручная проверка); Android — `gui_mobile.rs`, старт при `cfg.check_updates` + таймер 200 мс раз в `POLL`
+  (если не busy и состояние не 1/3/4/5). Ручная: десктоп `update-check` (`ui/account.slint` «Проверить обновления»),
+  Android `check-updates-now` (`SetRow` в Профиле); при `update-state == 3` тот же тап запускает `update-install`.
+  Android: `update_state` 0 idle/1 checking/2 latest/3 available/4 downloading/5 installing/6 error; `Event::UpdateChecked`/
+  `UpdateReady`; `update::download_apk` → `cache/updates/music-rust-update.apk` → `sys::install_apk` → `Updater.java`/`ApkProvider.java`.
+  Прогресс загрузки APK по событиям не идёт (0% до конца, потом 1.0). Живой тест `live_release_check_works` (ignored):
+  `cargo test --release --lib live_release_check_works -- --ignored --nocapture`.
+- Десктоп «Мне нравится» (`src/net.rs`): `fetch_likes_progressive` — `api.liked_ids(uid)` → пачки `LIKES_CHUNK=40` через
+  `api.tracks` → после каждой пачки обновляет слот `cache_key` и зовёт `notify()` (`gui.rs::refresh_list` подхватывает
+  промежуточный `Data::List` с новым `Arc`, перестраивает строки). Остальные ключи — старый `fetch`.
 - Версия форка: `Cargo.toml` `version = "X.Y.Z-sc"`, тег релиза `vX.Y.Z-sc`. Для апдейтера новая версия должна
   быть строго больше текущей по первым трём числам.
 - В релизе обязательны ассеты: `music-rust.exe`, `music-rust-windows-x64-setup.exe`,
