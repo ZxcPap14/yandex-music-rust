@@ -93,7 +93,11 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
 - Сборка на NUC идёт скриптом `D:\logs\android-build-run.ps1` (пишет `D:\logs\android-build.log` и `D:\logs\android-build.done` с `exit=… minutes=…`);
   сам `android\build.ps1` без Gradle: `aapt2` + `javac`/`d8` + `zipalign` + `apksigner`, debug-keystore `%ANDROID_USER_HOME%\debug.keystore`.
   `ANDROID_HOME`/`JAVA_HOME`/`RUSTUP_HOME`/`CARGO_HOME` задаются в `android\build.ps1`, если не заданы.
-- APK: `android\target\apk\music-rust-android-<abi>.apk`; `adb install -r` (`-Install` у `build.ps1`).
+  Подпись — debug-keystore `%USERPROFILE%\.android\debug.keystore` (pass `android`): она должна быть ОДНОЙ на всех машинах,
+  иначе `INSTALL_FAILED_UPDATE_INCOMPATIBLE` и не встанет обновление поверх; копия с главного ПК лежит на NUC
+  (`C:\Users\zxc1\.android\debug.keystore`, SHA-256 сертификата `fb08f5c7…`); переподписать готовый APK можно
+  `apksigner.bat sign --v1-signing-enabled true --ks <keystore> --ks-pass pass:android --out out.apk in.apk`.
+- APK: `%TEMP%\opencode\cargo-target\music-rust-android\apk\music-rust-android-<abi>.apk` (папка `apk` внутри `CARGO_TARGET_DIR`); `adb install -r` (`-Install` у `build.ps1`).
 - `build.rs` на Android компилирует `ui/mobile/app.slint` (десктоп — `ui/app.slint`); `src/lib.rs` объявляет все модули,
   `src/main.rs` — тонкий вход десктопа, `android/src/lib.rs` экспортирует `android_main`; `src/gui_mobile.rs` — мобильное окно;
   `src/sys/android.rs` — пути/Intent/буфер/высота статус-бара через JNI.
@@ -191,4 +195,4 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
 
 - Всё видимое глазами (UI, установщик) проверять скриншотами: `cd C:\Users\zxcPap14\opencode-shots; node shot.js snapwin --title "Яндекс Музыка Rust"`; окна Inno Setup — через `PrintWindow` по `MainWindowHandle`.
 - Лог приложения: `%APPDATA%\music-rust\log.txt`; конфиг: `%APPDATA%\music-rust\config.json`.
-- Документация: `README.md` (страница GitHub), `packaging/windows/README.md`, `assets/tools/README.md` (→ `TOOLS.txt`), `SOUNDCLOUD.md`.
+- Документация: `README.md` (страница GitHub), `packaging/windows/README.md`, `assets/tools/README.md` (→ `TOOLS.txt`), `SOUNDCLOUD.md`, `docs/android/ARCHITECTURE.md`, `docs/android/mobile-v2.md`.
