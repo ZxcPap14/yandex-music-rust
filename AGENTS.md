@@ -93,17 +93,32 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   (id сервисов 0 Яндекс / 1 SoundCloud / 2 YouTube Music / 3 ВКонтакте, акценты #ffdb4d / #ff5500 / #ff0000 / #0077ff),
   вкладки 0 Главная (Я: колесо волны; SC: wave-карточка + жанры; YT: сетка карточек; VK: «Моя музыка»), 1 Поиск (вкладки
   Треки/Исполнители/Альбомы/Плейлисты по сервису), 2 Коллекция, 3 Профиль (блок «Обновления» с версией и «Проверить обновления»).
-  Шторка выбора сервиса, страница исполнителя для всех сервисов, меню «…», свайп плеера вниз (фон `player-bg` гаснет по `drag-y`,
-  контент едет за пальцем), свайп обложки влево/вправо (next/prev), перетаскивание колеса пальцем (`wdrag` → `wheel-changed`), жесты мини-плеера.
-  z-порядок: страницы → нижние вкладки → под-экраны (плейлист/альбом) → артист → мини-плеер → плеер → текст/меню/шторка → тост;
-  мини-плеер виден всегда, скрыт только при открытом полноэкранном плеере (`player-open`). Фон главной — однотонный `T.bg` (анимации убраны).
-  Возврат в плеер: `State.return_player` (тап по исполнителю/названию в плеере закрывает плеер и открывает артиста/альбом; закрытие
-  под-экрана/артиста возвращает в плеер). Несколько исполнителей: `State.artist_pick` → шторка `artists-pick` («Исполнители») → `artists-pick-chosen`.
-  Альбом из названия трека: `track-title-clicked` → `SubRequest::YaAlbum` + `sub-focus` (строки по 76px с 412px → `sub-scroll`),
-  для не-Яндекса тост «Альбом недоступен». `Cmd::PlayList`/`Cmd::Jump` в `src/player.rs` снимают паузу (`paused = false`).
-  Текст песни: панель внутри плеера на месте обложки (`#ffffff14`, 12px, `clip`), синхронные строки 32px/700 по центру — активная белая,
-  будущие `#ffffff40`, прошлые растворяются; список `sync-panel` крутится пальцем (`flicked` → `lyrics-manual`, `Timer` 4 с паузит
-  авто-прокрутку к активной строке); обычный текст — `Flickable` 22px/700; ошибка «Текст не найден» серым `#ffffff8c`.
+  Шторка выбора сервиса, страница исполнителя для всех сервисов (сначала «Популярные треки ›» → под-страница всех треков,
+  затем «Альбомы»; тап по строке сразу играет трек, без перехода к артисту), контекстное меню «⋮» (у строк треков главной/поиска/под-экрана/
+  артиста и у плеера через `more-toggle` → `open_ctx_menu`: `ctx_*`-пропсы, «Волна по треку / Мне нравится / Добавить в плейлист (шторка
+  `ctx-playlists` → `Event::CtxPlaylists` → `CtxAddDone`) / К исполнителю / К альбому»).
+  Свайп плеера вниз закрывает его из обложки, верхней плашки, пустого места корпуса (`dragbg` TouchArea, порог 90px, флаг `active`) и из панели
+  текста; `Flickable` в плеере `interactive: false`, события идут в TouchArea. Текст песни открывается ТОЛЬКО тапом по нижней пилюле (верхняя
+  иконка убрана), тап по строке синхронного текста — seek (`lyric-line-clicked`); свайп по строкам — ручной скролл/сброс плеера вниз.
+  Обложка плеера: вертикальный свайп вниз = закрыть, горизонтальный = next/prev. Колесо: `pos = root.wheel-center - drag-cards`
+  (чистая привязка, без ручного `wc`), `wdrag` пишет `drag-cards`, на отпускании `round()` + `wheel-changed` — колесо всегда по центру.
+  Обложка на главной Яндекса: свайп влево/вправо = next/prev (`dx` от 60px), тап = открыть плеер (порог 60px: `input swipe` быстрее 300мс может не успеть).
+  z-порядок: страницы (`home-bg` — адаптивный фон с `animate background 900ms`) → нижние вкладки → под-экраны (плейлист/альбом) → артист →
+  мини-плеер → плеер → текст/контекст/шторка → тост; мини-плеер виден везде, кроме открытого плеера и корня главной Яндекса
+  (`tab==0 && service==0 && !sub-open && !artist-open`).
+  Возврат в плеер: `State.return_player` (тап по исполнителю/названию в плеере больше НЕ закрывает плеер: артист открывается поверх, возврат
+  возвращает в открытый плеер; из контекстного меню «К исполнителю/К альбому» — так же). Несколько исполнителей: `State.artist_pick` → шторка
+  `artists-pick` («Исполнители») → `artists-pick-chosen`. Альбом из названия трека: `track-title-clicked` → `SubRequest::YaAlbum` + `sub-focus`
+  (строки по 76px с 412px → `sub-scroll`), для не-Яндекса тост «Альбом недоступен». `Cmd::PlayList`/`Cmd::Jump` в `src/player.rs` снимают паузу.
+  «Мне нравится» и другие под-экраны Яндекса: ленивая загрузка — `SubRequest::Likes(0)` в отдельном потоке: `api.liked_ids(uid)` → пачки по
+  `SUB_CHUNK=40` через `api.tracks(&chunk)` → `Event::Sub`/`SubAppend`/`SubDone`; окно строк `SUB_WIN=30` (`sub_win_start`/`sub_count`,
+  `sub_rows_model`, `rebuild_sub_window`/`update_sub_window` по `get_sub_scroll()`); та же механика `SubRequest::ArtistTracks` для «Популярные треки».
+  Текст песни: панель внутри плеера на месте обложки, синхронные строки 32px/700 по центру, `sync-col` `spacing: 0`, строка `preferred+24px`
+  (TouchArea покрывает и промежутки): активная белая (`animate color 300ms`), будущие `#ffffff40`, прошлые растворяются; `sync-panel` `animate content-y
+320ms ease-in-out` (при `lyrics-manual` — 0ms), ручной скролл `lyrics-manual`, `Timer` 4 с возвращает авто-прокрутку; обычный текст — `Flickable`
+  22px/700; ошибка «Текст не найден» серым `#ffffff8c`. Кнопки с защитой от свайпа (cancel click при сдвиге >12px).
+  Заголовок волны (`wave_title`): если у `Source::Seed` непустой `header` — он («Моя волна по треку»), иначе «Моя волна»; пилюля режима —
+  `wave-lbl.preferred-width + 56px`, внутренний Text `horizontal-stretch: 1` (лейауты с `alignment: stretch`).
   Полноэкранный `player` имеет прозрачный фон + `backdrop` Rectangle с `opacity: 1 - clamp(player.drag-y / 360px, 0, 1)`.
   Диагностика (профиль → «Диагностика», `dim`): `res-mem`/`res-cpu` обновляются раз в 2 с, только пока открыт `tab == 3`
   (`update_resources` в `gui_mobile.rs`): PSS/RSS из `/proc/self/smaps_rollup` (фолбэк `statm`), CPU% — дельта utime+stime
@@ -130,7 +145,14 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   обновляются точечно (`sync_all_row_flags`); `sync_player` пишет в UI только изменившиеся значения (`Cache` + `set_bool/set_int/set_str`).
   Списки/коллекция кэшируются по сервису (`rows_loaded`+`rows_service`, `cards_loaded`+`cards_service`), повторный вход на вкладку не перезагружает.
   Сырые URI Яндекса (`avatars.mds.yandex.net/...%%`) прогонять через `api::pic(uri, size)`.
-  Цвет фона плеера — средний цвет обложки (48px, затемнённый) через `Event::BgColor`; считает один фоновый поток по слоту `bg_slot` (Condvar).
+  Цвет фона плеера и главной Яндекса — `Event::BgColor { url, color, home }`: один фоновый поток по слоту `bg_slot` (Condvar) берёт обложку 48px,
+  считает HSV-взвешенное среднее (вес `sat^2+1`), для серых обложек фолбэк hue 0.62/s 0.14; плеер `hsv(h, clamp(s,0.30,0.85), 0.23)`,
+  главная `hsv(h, clamp(s,0.35,0.9), 0.40)`; в Slint `home-bg`/`backdrop` `animate background` 900/800ms. Обложки грузятся пулом из 4 потоков
+  (кэш `CoverCache`, бюджет 48 МБ); `sync_player` толкает прогресс только при сдвиге ≥0.4% (иначе перерисовка 5 раз/с). Замеры на эмуляторе:
+  простой ~1.5% CPU / PSS ~90 МБ, воспроизведение на главной ~3–3.5% CPU / ~94 МБ (было 18–25%).
+  SoundCloud вход на Android: `sc::begin_login()` открывает `secure.soundcloud.com/authorize` в Chrome (`sys::open_url`), страница грузит JS с
+  `secure.sndcdn.com`; если в Chrome первый запуск/не принят диалог уведомлений или разовый сбой SSL (`net_error -101`) — видно белое окно;
+  сам URL/страница рабочие (проверено 2026-12-21), флоу: «открыть SoundCloud» → вход → «вставить из буфера» (`sc_url`).
   Колесо волны: `WheelAction::Play(seeds)` → `Cmd::Wave(Source::Wave | Source::Wheel{seeds,title})`, `Album(id)` → `start_sub_album` (страница альбома),
   `Settings` → вкладка настроек; не-«Моя волна» запускается с плашкой режима (`wave-mode` в `app.slint`, крестик → `play-wave()` = сброс на «Мою волну»);
   `SharedWave` на телефоне пока не поддержан (тост). Дизлайк и лайк не-яндекса — `sc::is_liked`/`set_like_async` (`vk::set_like`/`yt::set_like`/`sc::set_like`).
@@ -139,6 +161,10 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   `fit: cover` → `image-fit: ImageFit.cover`; `vertical-alignment: bottom` → `TextVerticalAlignment.bottom`;
   у `edited`/`accepted` у TextInput нет аргументов (`accepted => { ... root.text; }`); `visible:` нельзя на детях layout'ов
   (использовать `if cond : Elem {}`), но `y:` внутри HorizontalLayout работает; компоненты объявляются до использования.
+  Тактильность: `Btn`/`Chip`/`NavTab`/`CardTile` — `opacity: ta.pressed ? … : 1` + `animate opacity 80ms`, `Btn` отдаёт `out property <bool> pressed`;
+  `PillButton` — `ta-b.pressed` → фон `#ffffff26`; ActionRow/TrackLine — смена фона при нажатии. `Flickable interactive: false` пробрасывает
+  события в TouchArea под ним; `TouchArea` шлёт `pointer-event` Up уже после сброса `pressed`, а при быстрых `input swipe` (<300мс) свайп может
+  не набрать `dx` — проверять свайпы 500мс. В Slint 1.18 `horizontal-stretch` работает только при `alignment: stretch` у лейаута.
 - YouTube Music на Android: `yt::info` — InnerTube `player` клиентом `ANDROID_VR` (itag 140, прямые URL без расшифровки подписи);
   `yt-dlp`/ffmpeg/браузер на Android не используются (десктоп по-прежнему через `yt-dlp`).
 - Десктопные тесты: `cargo test --release --lib` (на NUC) — 148 passed, 15 ignored.

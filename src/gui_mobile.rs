@@ -49,6 +49,7 @@ enum CardTarget {
     Artist { service: i32, id: String, name: String },
 }
 
+#[derive(Clone)]
 struct CardEntry {
     title: String,
     subtitle: String,
@@ -73,7 +74,14 @@ enum SubRequest {
     Sc(String),
     Yt(String),
     Vk(String),
+    /// Все треки исполнителя по популярности (из «Популярные треки >»).
+    ArtistTracks { id: String, name: String, cover: String, round: bool },
 }
+
+/// Размер окна строк в под-экране: рендерим только видимый кусок больших списков.
+const SUB_WIN: usize = 30;
+/// Сколько id треков подгружать за раз в «Мне нравится».
+const SUB_CHUNK: usize = 40;
 
 /// title, subtitle, cover url, round, can_wave, tracks
 type SubLoaded = (String, String, String, bool, bool, crate::api::Res<Vec<Track>>);
@@ -113,6 +121,7 @@ struct ArtistData {
     can_wave: bool,
 }
 
+#[derive(Clone)]
 struct ArtistState {
     service: i32,
     id: String,
@@ -209,6 +218,7 @@ struct Cache {
     loading: Option<bool>,
     pos_text: String,
     dur_text: String,
+    progress: f32,
     repeat_mode: Option<i32>,
     shuffle: Option<bool>,
     sub_playing: Option<bool>,
@@ -270,6 +280,11 @@ struct State {
     sub_urls: Vec<String>,
     sub_gen: u64,
     sub_focus_track: Option<String>,
+    // Окно строк под-экрана: sub_rows_model держит только tracks[sub_win_start..].
+    sub_win_start: usize,
+    sub_count: usize,
+    // Возврат из «популярных треков» обратно на страницу исполнителя.
+    return_artist: bool,
     // Вернуться в открытый плеер после закрытия страниц, открытых из плеера (исполнитель/альбом).
     return_player: bool,
     // Поиск
@@ -291,6 +306,9 @@ struct State {
     artist_cover_url: String,
     artist_gen: u64,
     artist_pick: Vec<(i32, String, String)>,
+    // Контекстное меню трека (долгое нажатие на «…»): добавлять в плейлисты и т.д.
+    ctx_track: Option<Track>,
+    ctx_playlists: Vec<(String, String)>,
     // Текст песни
     lyrics_open: bool,
     lyrics_busy: bool,
@@ -338,6 +356,10 @@ enum Event {
     ScWave { gen: u64, res: crate::api::Res<Vec<Track>> },
     Coll { gen: u64, service: i32, res: crate::api::Res<CollData> },
     Sub { gen: u64, res: SubLoaded },
+    SubAppend { gen: u64, tracks: Vec<Track> },
+    SubDone { gen: u64 },
+    CtxPlaylists { res: crate::api::Res<Vec<(String, String)>> },
+    CtxAddDone { res: crate::api::Res<()> },
     Artist { gen: u64, res: crate::api::Res<ArtistData> },
     Search { gen: u64, tab: i32, round: bool, res: crate::api::Res<SearchData> },
     Lyrics { gen: u64, res: crate::api::Res<LyricsData> },
@@ -345,7 +367,7 @@ enum Event {
     UpdateReady { gen: u64, res: Result<String, String> },
     Cover { url: String, px: u32, buf: slint::SharedPixelBuffer<slint::Rgba8Pixel> },
     CoverFailed { url: String },
-    BgColor { url: String, color: slint::Color },
+    BgColor { url: String, color: slint::Color, home: slint::Color },
     LikeDone { err: Option<String> },
     VkOpen { gen: u64, url: String },
     VkCodeRequired { gen: u64 },
@@ -536,7 +558,10 @@ fn sync_all_row_flags(st: &State) {
     let cur = cur_id(st);
     sync_row_flags(st, &st.home_model, &st.home_tracks, &cur);
     if let Some(sub) = &st.sub {
-        sync_row_flags(st, &st.sub_rows_model, &sub.tracks, &cur);
+        let end = (st.sub_win_start + st.sub_rows_model.row_count()).min(sub.tracks.len());
+        if st.sub_win_start < end {
+            sync_row_flags(st, &st.sub_rows_model, &sub.tracks[st.sub_win_start..end], &cur);
+        }
     }
     if let Some(a) = &st.artist {
         sync_row_flags(st, &st.artist_model, &a.tracks, &cur);
@@ -607,19 +632,9 @@ fn is_wave_mode(src: &Source) -> bool {
 
 fn wave_title(src: &Source) -> String {
     match src {
-        Source::Wave | Source::List { .. } => "Моя волна".into(),
-        Source::Wheel { title, .. } | Source::SharedWave { title, .. } => {
-            if title.is_empty() { "Моя волна".into() } else { title.clone() }
-        }
-        Source::Seed { header, title, .. } => {
-            if title.is_empty() {
-                header.clone()
-            } else if header.is_empty() {
-                title.clone()
-            } else {
-                format!("{} · {}", header, title)
-            }
-        }
+        // На главной всегда «Моя волна», а для персональной волны по треку — её заголовок.
+        Source::Seed { header, .. } if !header.trim().is_empty() => header.clone(),
+        _ => "Моя волна".into(),
     }
 }
 
@@ -721,6 +736,10 @@ fn play_all(player: &Player, tracks: &[Track], kind: ListKind, id: &str, title: 
 fn close_sub_ui(ui: &AppWindow, st: &mut State) {
     st.sub_gen += 1;
     st.sub = None;
+    st.sub_win_start = 0;
+    st.sub_count = 0;
+    ui.set_sub_start(0);
+    ui.set_sub_count(0);
     st.sub_rows_model.set_vec(Vec::<MRow>::new());
     st.sub_urls.clear();
     ui.set_sub_open(false);
@@ -747,12 +766,8 @@ fn clear_artist_ui(ui: &AppWindow, st: &mut State) {
 }
 
 fn close_artist_ui(ui: &AppWindow, st: &mut State) {
+    // Плеер под страницей исполнителя не закрывается: просто убираем страницу.
     clear_artist_ui(ui, st);
-    // Возврат туда, откуда пришли: если исполнителя открыли из плеера — обратно в плеер.
-    if st.return_player && !ui.get_sub_open() && ui.get_player_open() == false {
-        st.return_player = false;
-        ui.set_player_open(true);
-    }
 }
 
 fn close_lyrics_ui(ui: &AppWindow, st: &mut State) {
@@ -1312,10 +1327,22 @@ fn fetch_sub(req: &SubRequest, token: Option<&str>, uid: &str) -> SubLoaded {
                 Err(e) => ("Плейлист".into(), String::new(), String::new(), false, false, Err(e)),
             }
         }
+        SubRequest::ArtistTracks { id, name, cover, round } => {
+            let res = match token {
+                Some(t) => Api::new(t).artist_tracks(id),
+                None => Err("Нет входа в Яндекс Музыку".into()),
+            };
+            ("Популярные треки".to_string(), name.clone(), cover.clone(), *round, false, res)
+        }
     }
 }
 
 fn start_sub(ui: &AppWindow, st: &mut State, tx: &Sender<Event>, req: SubRequest) {
+    // Плейлист/альбом открывается под плеером: если плеер был открыт, запоминаем возврат к нему.
+    if ui.get_player_open() {
+        st.return_player = true;
+        ui.set_player_open(false);
+    }
     // Плейлист/альбом, открытый поверх карточки исполнителя, закрывает её (без возврата в плеер).
     if ui.get_artist_open() {
         clear_artist_ui(ui, st);
@@ -1325,6 +1352,10 @@ fn start_sub(ui: &AppWindow, st: &mut State, tx: &Sender<Event>, req: SubRequest
     st.sub_gen += 1;
     let gen = st.sub_gen;
     st.sub = None;
+    st.sub_win_start = 0;
+    st.sub_count = 0;
+    ui.set_sub_start(0);
+    ui.set_sub_count(0);
     st.sub_rows_model.set_vec(Vec::<MRow>::new());
     st.sub_urls.clear();
     ui.set_sub_open(true);
@@ -1339,10 +1370,108 @@ fn start_sub(ui: &AppWindow, st: &mut State, tx: &Sender<Event>, req: SubRequest
     let tx = tx.clone();
     let token = st.cfg.token.clone();
     let uid = st.uid.clone();
+    if matches!(req, SubRequest::Likes(0)) {
+        // Яндекс «Мне нравится»: сначала id, потом треки сегментами — не ждём весь список.
+        let token = token.unwrap_or_default();
+        std::thread::spawn(move || {
+            let label = format!("Мне нравится · {}", service_title(0));
+            if token.is_empty() || uid.is_empty() {
+                let _ = tx.send(Event::Sub {
+                    gen,
+                    res: (LIKES_TITLE.to_string(), label, String::new(), true, true, Err("Нет входа в Яндекс Музыку".into())),
+                });
+                return;
+            }
+            let api = Api::new(&token);
+            let cover = api.likes_cover(&uid).map(|c| crate::api::pic(&c, 720)).unwrap_or_default();
+            let ids = match api.liked_ids(&uid) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = tx.send(Event::Sub {
+                        gen,
+                        res: (LIKES_TITLE.to_string(), label, cover, true, true, Err(e)),
+                    });
+                    return;
+                }
+            };
+            let mut first = true;
+            for chunk in ids.chunks(SUB_CHUNK) {
+                match api.tracks(chunk) {
+                    Ok(tracks) => {
+                        if first {
+                            first = false;
+                            let _ = tx.send(Event::Sub {
+                                gen,
+                                res: (LIKES_TITLE.to_string(), label.clone(), cover.clone(), true, true, Ok(tracks)),
+                            });
+                        } else {
+                            let _ = tx.send(Event::SubAppend { gen, tracks });
+                        }
+                    }
+                    Err(e) => {
+                        if first {
+                            let _ = tx.send(Event::Sub {
+                                gen,
+                                res: (LIKES_TITLE.to_string(), label.clone(), cover.clone(), true, true, Err(e)),
+                            });
+                            return;
+                        }
+                        break;
+                    }
+                }
+            }
+            if first {
+                let _ = tx.send(Event::Sub {
+                    gen,
+                    res: (LIKES_TITLE.to_string(), label, cover, true, true, Ok(Vec::new())),
+                });
+            }
+            let _ = tx.send(Event::SubDone { gen });
+        });
+        return;
+    }
     std::thread::spawn(move || {
         let out = fetch_sub(&req, token.as_deref(), &uid);
         let _ = tx.send(Event::Sub { gen, res: out });
     });
+}
+
+/// Пересобирает окно строк под-экрана: model держит только tracks[start..start+SUB_WIN].
+fn rebuild_sub_window(ui: &AppWindow, st: &mut State, start: usize) {
+    let Some(sub) = &st.sub else { return };
+    let len = sub.tracks.len();
+    let start = start.min(len);
+    let end = (start + SUB_WIN).min(len);
+    let cur = cur_id(st);
+    let (rows, urls) = build_rows(st, &sub.tracks[start..end], &cur);
+    st.sub_urls = urls;
+    st.sub_rows_model.set_vec(rows);
+    st.sub_win_start = start;
+    ui.set_sub_start(start as i32);
+}
+
+/// Подвигает окно строк под-экрана вслед за прокруткой (вызывается из таймера).
+fn update_sub_window(ui: &AppWindow, st: &Rc<RefCell<State>>) {
+    if !ui.get_sub_open() {
+        return;
+    }
+    let mut s = st.borrow_mut();
+    let Some(sub) = &s.sub else { return };
+    let len = sub.tracks.len();
+    if len <= SUB_WIN {
+        if s.sub_win_start != 0 {
+            rebuild_sub_window(ui, &mut s, 0);
+        }
+        return;
+    }
+    let scroll = ui.get_sub_scroll();
+    let first = (((-scroll) - 412.0) / 76.0).floor() as i64;
+    let first = first.clamp(0, (len - 1) as i64) as usize;
+    let start = first.saturating_sub(5).min(len - SUB_WIN);
+    let expected = (start + SUB_WIN).min(len) - start;
+    if s.sub_win_start != start || s.sub_rows_model.row_count() != expected {
+        rebuild_sub_window(ui, &mut s, start);
+    }
 }
 
 fn fetch_artist(service: i32, id: &str, name: &str, token: Option<&str>) -> crate::api::Res<ArtistData> {
@@ -1578,6 +1707,7 @@ fn switch_service(ui: &AppWindow, st: &mut State, tx: &Sender<Event>, svc: i32) 
     }
     crate::sc::set_last_service(svc);
     st.return_player = false;
+    st.return_artist = false;
     ui.set_artists_pick_open(false);
     st.service = svc;
     st.tab = 0;
@@ -2031,6 +2161,7 @@ fn sync_player(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Event>) {
             if url.is_empty() {
                 ui.set_cover(Image::default());
                 ui.set_player_bg(slint::Color::from_rgb_u8(31, 31, 31));
+                ui.set_home_bg(slint::Color::from_rgb_u8(16, 16, 20));
             } else {
                 let img = cover_for(&st, &url, 900);
                 ui.set_cover(img);
@@ -2044,6 +2175,8 @@ fn sync_player(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Event>) {
             sync_all_row_flags(&st);
             st.track_cover_url.clear();
             st.track_bg_url.clear();
+            ui.set_player_bg(slint::Color::from_rgb_u8(31, 31, 31));
+            ui.set_home_bg(slint::Color::from_rgb_u8(16, 16, 20));
         }
         ui.set_cover(Image::default());
         set_bool(&mut st.cache.has_track_wave, false, |v| ui.set_has_track_wave(v));
@@ -2094,7 +2227,12 @@ fn sync_player(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Event>) {
     } else {
         track.as_ref().map(|t| t.duration_ms as f32 / 1000.0).unwrap_or(0.0)
     };
-    ui.set_progress(if dur > 0.0 { (s.position / dur).clamp(0.0, 1.0) } else { 0.0 });
+    // Толкаем прогресс только при заметном сдвиге (>= 0.4% шкалы): иначе полная перерисовка 5 раз/с.
+    let p = if dur > 0.0 { (s.position / dur).clamp(0.0, 1.0) } else { 0.0 };
+    if (p - st.cache.progress).abs() >= 0.004 || (p == 1.0 && st.cache.progress < 1.0) {
+        ui.set_progress(p);
+        st.cache.progress = p;
+    }
     set_str(&mut st.cache.pos_text, fmt_time(s.position), |v| ui.set_pos_text(v));
     set_str(&mut st.cache.dur_text, fmt_time(dur), |v| ui.set_dur_text(v));
     let repeat_mode = match s.repeat {
@@ -2343,23 +2481,30 @@ fn process_events(ui: &AppWindow, state: &Rc<RefCell<State>>, rx: &std::sync::mp
                 ui.set_sub_can_wave(can_wave);
                 match outcome {
                     Ok(tracks) => {
-                        let cur = cur_id(&st);
-                        let (rows, urls) = build_rows(&st, &tracks, &cur);
-                        st.sub_urls = urls;
-                        st.sub_rows_model.set_vec(rows);
-                        let img = cover_for(&st, &cover_url, 720);
+                        let focus = st.sub_focus_track.take();
+                        let count = tracks.len();
                         ui.set_sub_title(title.clone().into());
                         ui.set_sub_subtitle(subtitle.into());
+                        st.sub = Some(SubList { title, cover_url: cover_url.clone(), tracks, can_wave });
+                        let img = cover_for(&st, &cover_url, 720);
                         ui.set_sub_cover(img);
-                        st.sub = Some(SubList { title, cover_url, tracks, can_wave });
-                        if let Some(fid) = st.sub_focus_track.take() {
+                        st.sub_count = count;
+                        ui.set_sub_count(count as i32);
+                        let mut start = 0usize;
+                        let mut scroll: Option<f32> = None;
+                        if let Some(fid) = focus {
                             if let Some(i) = st
                                 .sub
                                 .as_ref()
                                 .and_then(|s| s.tracks.iter().position(|t| t.id == fid))
                             {
-                                ui.set_sub_scroll(-((412 + i as i32 * 76 - 120).max(0)) as f32);
+                                start = i.saturating_sub(5);
+                                scroll = Some(-((412 + i as i32 * 76 - 120).max(0)) as f32);
                             }
+                        }
+                        rebuild_sub_window(ui, &mut st, start);
+                        if let Some(y) = scroll {
+                            ui.set_sub_scroll(y);
                         }
                         ui.set_sub_playing(sub_contains_current(&st));
                     }
@@ -2368,6 +2513,48 @@ fn process_events(ui: &AppWindow, state: &Rc<RefCell<State>>, rx: &std::sync::mp
                         ui.set_sub_title("Ошибка".into());
                         ui.set_sub_subtitle(format!("Не удалось загрузить: {e}").into());
                     }
+                }
+            }
+            Event::SubAppend { gen, tracks } => {
+                let mut st = state.borrow_mut();
+                if st.sub_gen != gen || tracks.is_empty() {
+                    continue;
+                }
+                if let Some(sub) = st.sub.as_mut() {
+                    sub.tracks.extend(tracks);
+                    st.sub_count = sub.tracks.len();
+                    ui.set_sub_count(st.sub_count as i32);
+                    ui.set_sub_playing(sub_contains_current(&st));
+                }
+            }
+            Event::SubDone { gen } => {
+                let st = state.borrow();
+                if st.sub_gen != gen {
+                    continue;
+                }
+                ui.set_sub_busy(false);
+            }
+            Event::CtxPlaylists { res } => {
+                let mut st = state.borrow_mut();
+                ui.set_ctx_pl_busy(false);
+                match res {
+                    Ok(list) => {
+                        st.ctx_playlists = list;
+                        let titles: Vec<String> = st.ctx_playlists.iter().map(|(t, _)| t.clone()).collect();
+                        ui.set_ctx_playlists(string_model(titles));
+                    }
+                    Err(e) => {
+                        st.ctx_playlists.clear();
+                        ui.set_ctx_playlists(string_model(Vec::<String>::new()));
+                        say(&mut st, format!("Не удалось получить плейлисты: {e}"));
+                    }
+                }
+            }
+            Event::CtxAddDone { res } => {
+                let mut st = state.borrow_mut();
+                match res {
+                    Ok(()) => say(&mut st, "Добавлено в плейлист"),
+                    Err(e) => say(&mut st, format!("Не удалось добавить: {e}")),
                 }
             }
             Event::Artist { gen, res } => {
@@ -2547,10 +2734,11 @@ fn process_events(ui: &AppWindow, state: &Rc<RefCell<State>>, rx: &std::sync::mp
                 f.retain(|_, at| at.elapsed() < Duration::from_secs(120));
                 f.insert(url, Instant::now());
             }
-            Event::BgColor { url, color } => {
+            Event::BgColor { url, color, home } => {
                 let st = state.borrow();
                 if st.track_bg_url == url {
                     ui.set_player_bg(color);
+                    ui.set_home_bg(home);
                 }
             }
             Event::LikeDone { err } => {
@@ -2657,6 +2845,37 @@ fn process_events(ui: &AppWindow, state: &Rc<RefCell<State>>, rx: &std::sync::mp
     }
 }
 
+/// Контекстное меню трека (долгое нажатие на «…»): «Волна по треку», лайк, добавить в плейлист, исполнитель, альбом.
+fn open_ctx_menu(ui: &AppWindow, st: &mut State, t: Track) {
+    let yandex = is_yandex_id(&t.id);
+    let liked = track_liked(st, &t.id);
+    let can_add = yandex && st.cfg.token.is_some() && !st.uid.is_empty();
+    let has_album = yandex && t.album_id.as_deref().map(|a| !a.trim().is_empty()).unwrap_or(false);
+    ui.set_more_open(false);
+    ui.set_artists_pick_open(false);
+    ui.set_ctx_pl_open(false);
+    ui.set_ctx_pl_busy(false);
+    ui.set_ctx_playlists(string_model(Vec::<String>::new()));
+    ui.set_ctx_title(title_of(&t).into());
+    ui.set_ctx_sub(t.artists.clone().into());
+    ui.set_ctx_liked(liked);
+    ui.set_ctx_can_wave(yandex);
+    ui.set_ctx_has_album(has_album);
+    ui.set_ctx_can_add(can_add);
+    ui.set_ctx_open(true);
+    st.ctx_playlists.clear();
+    st.ctx_track = Some(t);
+}
+
+fn close_ctx_menu(ui: &AppWindow, st: &mut State) {
+    st.ctx_track = None;
+    st.ctx_playlists.clear();
+    ui.set_ctx_open(false);
+    ui.set_ctx_pl_open(false);
+    ui.set_ctx_pl_busy(false);
+    ui.set_ctx_playlists(string_model(Vec::<String>::new()));
+}
+
 fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Event>) {
     let weak = ui.as_weak();
 
@@ -2730,6 +2949,7 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
             let mut s = st.borrow_mut();
             // Смена вкладки закрывает все всплывшие страницы, чтобы они не перекрывали новую.
             s.return_player = false;
+            s.return_artist = false;
             close_sub_ui(&ui, &mut s);
             close_artist_ui(&ui, &mut s);
             ui.set_more_open(false);
@@ -3135,6 +3355,222 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
         });
     }
     {
+        let weak = weak.clone();
+        let st = state.clone();
+        let tx = tx.clone();
+        ui.on_artist_all_tracks(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let Some(a) = s.artist.clone() else { return };
+            s.return_artist = true;
+            ui.set_artist_open(false);
+            let cover = s.artist_cover_url.clone();
+            let round = ui.get_artist_round();
+            start_sub(&ui, &mut s, &tx, SubRequest::ArtistTracks { id: a.id, name: a.name, cover, round });
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_lyric_line_clicked(move |idx: i32| {
+            let s = st.borrow();
+            let Some(l) = &s.lyrics else { return };
+            if let Some((from, _)) = l.synced.get(idx.max(0) as usize) {
+                s.player.send(Cmd::Seek(*from));
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        ui.on_home_row_menu(move |i: i32| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let t = s.home_tracks.get(i.max(0) as usize).cloned();
+            if let Some(t) = t {
+                open_ctx_menu(&ui, &mut s, t);
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        ui.on_search_row_menu(move |i: i32| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let t = s.search_tracks.get(i.max(0) as usize).cloned();
+            if let Some(t) = t {
+                open_ctx_menu(&ui, &mut s, t);
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        ui.on_sub_row_menu(move |j: i32| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let t = s.sub.as_ref().and_then(|sub| sub.tracks.get(j.max(0) as usize).cloned());
+            if let Some(t) = t {
+                open_ctx_menu(&ui, &mut s, t);
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        ui.on_artist_row_menu(move |j: i32| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let t = s.artist.as_ref().and_then(|a| a.tracks.get(j.max(0) as usize).cloned());
+            if let Some(t) = t {
+                open_ctx_menu(&ui, &mut s, t);
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        ui.on_ctx_close(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            close_ctx_menu(&ui, &mut s);
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        ui.on_ctx_wave(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let t = s.ctx_track.clone();
+            close_ctx_menu(&ui, &mut s);
+            if let Some(t) = t {
+                if is_yandex_id(&t.id) {
+                    s.player.send(Cmd::TrackWave(t));
+                }
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        let tx = tx.clone();
+        ui.on_ctx_like(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let t = {
+                let mut s = st.borrow_mut();
+                let t = s.ctx_track.clone();
+                close_ctx_menu(&ui, &mut s);
+                t
+            };
+            if let Some(t) = t {
+                toggle_like_track(&st, &tx, t);
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        let tx = tx.clone();
+        ui.on_ctx_add(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let (uid, token, has_track) = {
+                let s = st.borrow();
+                (s.uid.clone(), s.cfg.token.clone(), s.ctx_track.is_some())
+            };
+            if !has_track {
+                return;
+            }
+            ui.set_ctx_pl_open(true);
+            ui.set_ctx_pl_busy(true);
+            ui.set_ctx_playlists(string_model(Vec::<String>::new()));
+            let Some(token) = token.filter(|_| !uid.is_empty()) else {
+                ui.set_ctx_pl_busy(false);
+                return;
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let res = Api::new(&token)
+                    .playlists(&uid)
+                    .map(|v| v.into_iter().map(|p| (p.title, p.kind)).collect::<Vec<_>>());
+                let _ = tx.send(Event::CtxPlaylists { res });
+            });
+        });
+    }
+    {
+        let weak = weak.clone();
+        ui.on_ctx_add_close(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_ctx_pl_open(false);
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        let tx = tx.clone();
+        ui.on_ctx_pl_pick(move |i: i32| {
+            let Some(ui) = weak.upgrade() else { return };
+            let (kind, track, token, uid) = {
+                let s = st.borrow();
+                (
+                    s.ctx_playlists.get(i.max(0) as usize).map(|x| x.1.clone()),
+                    s.ctx_track.clone(),
+                    s.cfg.token.clone(),
+                    s.uid.clone(),
+                )
+            };
+            let (Some(kind), Some(track), Some(token)) = (kind, track, token) else { return };
+            if uid.is_empty() {
+                return;
+            }
+            {
+                let mut s = st.borrow_mut();
+                close_ctx_menu(&ui, &mut s);
+            }
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let res = Api::new(&token).add_to_playlist(&uid, &kind, &[track]);
+                let _ = tx.send(Event::CtxAddDone { res });
+            });
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        let tx = tx.clone();
+        ui.on_ctx_artist(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let t = {
+                let mut s = st.borrow_mut();
+                let t = s.ctx_track.clone();
+                close_ctx_menu(&ui, &mut s);
+                t
+            };
+            if let Some(t) = t {
+                let mut s = st.borrow_mut();
+                open_artist_by_track(&ui, &mut s, &tx, &t);
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        let tx = tx.clone();
+        ui.on_ctx_album(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let t = s.ctx_track.clone();
+            close_ctx_menu(&ui, &mut s);
+            if let Some(t) = t {
+                let aid = t.album_id.clone().filter(|a| !a.trim().is_empty() && is_yandex_id(&t.id));
+                if let Some(aid) = aid {
+                    s.sub_focus_track = Some(t.id.clone());
+                    open_card_target(&ui, &mut s, &tx, CardTarget::YaAlbum(aid));
+                }
+            }
+        });
+    }
+    {
         let st = state.clone();
         ui.on_toggle_repeat(move || {
             let s = st.borrow();
@@ -3172,11 +3608,7 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
             let mut s = st.borrow_mut();
             let track = s.player.state().track;
             if let Some(t) = track {
-                if ui.get_player_open() {
-                    // Закрываем плеер и запоминаем возврат к нему.
-                    s.return_player = true;
-                    ui.set_player_open(false);
-                }
+                // Плеер не скрываем: страница исполнителя открывается поверх него.
                 ui.set_more_open(false);
                 open_artist_by_track(&ui, &mut s, &tx, &t);
             }
@@ -3235,9 +3667,15 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
     }
     {
         let weak = weak.clone();
+        let st = state.clone();
         ui.on_more_toggle(move || {
             let Some(ui) = weak.upgrade() else { return };
-            ui.set_more_open(!ui.get_more_open());
+            let mut s = st.borrow_mut();
+            if let Some(t) = s.player.state().track {
+                open_ctx_menu(&ui, &mut s, t);
+            } else {
+                ui.set_more_open(!ui.get_more_open());
+            }
         });
     }
     {
@@ -3314,10 +3752,19 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
             let mut s = st.borrow_mut();
             close_sub_ui(&ui, &mut s);
             // Альбом открывали из плеера — возвращаемся в плеер (с открытым текстом).
-            if s.return_player {
+            // «Популярные треки» открывали со страницы исполнителя — возвращаемся к ней.
+            if s.return_artist && s.artist.is_some() {
+                s.return_artist = false;
+                ui.set_artist_open(true);
+                if s.return_player {
+                    s.return_player = false;
+                    ui.set_player_open(true);
+                }
+            } else if s.return_player {
                 s.return_player = false;
                 ui.set_player_open(true);
             }
+            s.return_artist = false;
         });
     }
     {
@@ -3866,15 +4313,58 @@ pub(crate) fn android_main(app: slint::android::AndroidApp) {
             if n == 0 {
                 continue;
             }
-            let (mut r, mut g, mut b) = (0u64, 0u64, 0u64);
+            // Доминирующий насыщенный цвет обложки: взвешиваем пиксели по насыщенности.
+            let (mut wr, mut wg, mut wb, mut w) = (0f64, 0f64, 0f64, 0f64);
             for p in rgb.pixels() {
-                r += p[0] as u64;
-                g += p[1] as u64;
-                b += p[2] as u64;
+                let mx = p[0].max(p[1]).max(p[2]) as f64;
+                let mn = p[0].min(p[1]).min(p[2]) as f64;
+                let sat = mx - mn;
+                let wgt = sat * sat + 1.0;
+                wr += p[0] as f64 * wgt;
+                wg += p[1] as f64 * wgt;
+                wb += p[2] as f64 * wgt;
+                w += wgt;
             }
-            let tone = |sum: u64| -> u8 { ((sum / n) as f32 * 0.5 + 10.0).clamp(0.0, 255.0) as u8 };
-            let color = slint::Color::from_rgb_u8(tone(r), tone(g), tone(b));
-            let _ = tx.send(Event::BgColor { url, color });
+            let (dr, dg, db) = ((wr / w) as f32 / 255.0, (wg / w) as f32 / 255.0, (wb / w) as f32 / 255.0);
+            let mx = dr.max(dg).max(db);
+            let mn = dr.min(dg).min(db);
+            let delta = mx - mn;
+            let mut h = if delta > 0.0 {
+                if mx == dr {
+                    ((dg - db) / delta).rem_euclid(6.0)
+                } else if mx == dg {
+                    (db - dr) / delta + 2.0
+                } else {
+                    (dr - dg) / delta + 4.0
+                }
+            } else {
+                0.0
+            } / 6.0;
+            let mut s = if mx > 0.0 { delta / mx } else { 0.0 };
+            if s < 0.06 {
+                // Почти чёрно-белая обложка: спокойный нейтральный оттенок вместо грязно-серого.
+                h = 0.62;
+                s = 0.14;
+            }
+            let hsv = |h: f32, s: f32, v: f32| -> slint::Color {
+                let c = v * s;
+                let x = c * (1.0 - ((h * 6.0).rem_euclid(2.0) - 1.0).abs());
+                let m = v - c;
+                let (r1, g1, b1) = match (h * 6.0).floor() as i32 {
+                    0 => (c, x, 0.0),
+                    1 => (x, c, 0.0),
+                    2 => (0.0, c, x),
+                    3 => (0.0, x, c),
+                    4 => (x, 0.0, c),
+                    _ => (c, 0.0, x),
+                };
+                let to = |f: f32| ((f + m).clamp(0.0, 1.0) * 255.0) as u8;
+                slint::Color::from_rgb_u8(to(r1), to(g1), to(b1))
+            };
+            // Плеер — тёмный насыщенный тон; фон главной — светлее и заметнее, оба под белый текст.
+            let color = hsv(h, s.clamp(0.30, 0.85), 0.23);
+            let home = hsv(h, s.clamp(0.35, 0.9), 0.40);
+            let _ = tx.send(Event::BgColor { url, color, home });
         });
     }
     let state = Rc::new(RefCell::new(State {
@@ -3923,7 +4413,10 @@ pub(crate) fn android_main(app: slint::android::AndroidApp) {
         sub_urls: Vec::new(),
         sub_gen: 0,
         sub_focus_track: None,
+        sub_win_start: 0,
+        sub_count: 0,
         return_player: false,
+        return_artist: false,
         search_tab: 0,
         search_last_query: String::new(),
         search_tracks: Vec::new(),
@@ -3941,6 +4434,8 @@ pub(crate) fn android_main(app: slint::android::AndroidApp) {
         artist_cover_url: String::new(),
         artist_gen: 0,
         artist_pick: Vec::new(),
+        ctx_track: None,
+        ctx_playlists: Vec::new(),
         lyrics_open: false,
         lyrics_busy: false,
         lyrics: None,
@@ -4062,10 +4557,11 @@ pub(crate) fn android_main(app: slint::android::AndroidApp) {
         let st = state.clone();
         let rx = Rc::new(rx);
         let tx2 = tx.clone();
-        timer.start(TimerMode::Repeated, Duration::from_millis(120), move || {
+        timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
             let Some(ui) = weak.upgrade() else { return };
             process_events(&ui, &st, &rx, &tx2);
             sync_player(&ui, &st, &tx2);
+            update_sub_window(&ui, &st);
             update_resources(&ui, &st);
         });
     }

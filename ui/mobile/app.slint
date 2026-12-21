@@ -30,6 +30,8 @@ component Chip inherits Rectangle {
     width: lbl.preferred-width + 36px;
     border-radius: 18px;
     background: root.selected ? root.accent : T.card;
+    opacity: ta.pressed ? 0.6 : 1;
+    animate opacity { duration: 80ms; }
     lbl := Text {
         x: 18px;
         y: (parent.height - self.height) / 2;
@@ -39,7 +41,7 @@ component Chip inherits Rectangle {
         color: root.selected ? #000000 : T.fg;
         vertical-alignment: center;
     }
-    TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea { clicked => { root.clicked(); } }
 }
 
 component Btn inherits Rectangle {
@@ -50,6 +52,7 @@ component Btn inherits Rectangle {
     in property <color> tint: #ffffff;
     in property <length> icon-size: 24px;
     in property <bool> filled: true;
+    out property <bool> pressed: ta.pressed;
     callback clicked();
     width: 48px;
     height: 48px;
@@ -71,7 +74,20 @@ component Btn inherits Rectangle {
     if root.kind == 14: IconMore { x: (parent.width - root.icon-size) / 2; y: (parent.height - root.icon-size) / 2; width: root.icon-size; height: root.icon-size; tint: root.tint; }
     if root.kind == 15: IconWave { x: (parent.width - root.icon-size) / 2; y: (parent.height - root.icon-size) / 2; width: root.icon-size; height: root.icon-size; tint: root.tint; }
     if root.kind == 16: IconPerson { x: (parent.width - root.icon-size) / 2; y: (parent.height - root.icon-size) / 2; width: root.icon-size; height: root.icon-size; tint: root.tint; }
-    TouchArea { clicked => { root.clicked(); } }
+    opacity: ta.pressed ? 0.55 : 1;
+    animate opacity { duration: 80ms; }
+    // Тап срабатывает только без сдвига, иначе свайп по строке нажимал бы кнопки.
+    ta := TouchArea {
+        property <length> sx: 0px;
+        property <length> sy: 0px;
+        property <bool> dragging: false;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { self.sx = self.mouse-x; self.sy = self.mouse-y; self.dragging = false; }
+            else if (e.kind == PointerEventKind.move) { if (abs(self.mouse-x - self.sx) > 12px || abs(self.mouse-y - self.sy) > 12px) { self.dragging = true; } }
+            else if (e.kind == PointerEventKind.up) { if (!self.dragging) { root.clicked(); } }
+            return EventResult.accept;
+        }
+    }
 }
 
 component SectionTitle inherits Rectangle {
@@ -97,7 +113,8 @@ component ActionRow inherits Rectangle {
     in property <color> tint: #ffffff;
     callback clicked();
     height: 52px;
-    background: transparent;
+    background: ta.pressed ? #ffffff12 : transparent;
+    animate background { duration: 80ms; }
     Text {
         x: 12px;
         y: 0;
@@ -110,7 +127,7 @@ component ActionRow inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea { clicked => { root.clicked(); } }
 }
 
 component TrackLine inherits Rectangle {
@@ -120,8 +137,10 @@ component TrackLine inherits Rectangle {
     callback clicked();
     callback like-clicked();
     callback artist-clicked();
+    callback more-clicked();
     height: 76px;
-    background: root.item.current ? T.card : transparent;
+    background: root.item.current ? T.card : (ta.pressed ? #ffffff10 : transparent);
+    animate background { duration: 80ms; }
     Cover {
         x: 16px; y: 12px; width: 52px; height: 52px; radius: 6px;
         source: root.item.cover;
@@ -133,7 +152,7 @@ component TrackLine inherits Rectangle {
     HorizontalLayout {
         x: 80px;
         y: root.item.subtitle == "" ? 27px : 16px;
-        width: parent.width - 144px;
+        width: parent.width - 192px;
         height: 22px;
         spacing: 6px;
         alignment: start;
@@ -150,7 +169,7 @@ component TrackLine inherits Rectangle {
     }
     if root.item.subtitle != "": Text {
         x: 80px; y: 41px;
-        width: parent.width - 144px; height: 20px;
+        width: parent.width - 192px; height: 20px;
         text: root.item.subtitle;
         font-size: 14px;
         color: #ffffff80;
@@ -158,19 +177,19 @@ component TrackLine inherits Rectangle {
         overflow: elide;
     }
     // Клик по строке (ниже по z-порядку, чем лайк и ссылка на артиста).
-    TouchArea {
-        width: parent.width - 64px;
+    ta := TouchArea {
+        width: parent.width - 112px;
         height: parent.height;
         clicked => { root.clicked(); }
     }
     // Ссылка на исполнителя: только область второй строки.
     if root.item.subtitle != "" && root.show-artist-link: TouchArea {
         x: 80px; y: 40px;
-        width: parent.width - 144px; height: 22px;
+        width: parent.width - 192px; height: 22px;
         clicked => { root.artist-clicked(); }
     }
     Rectangle {
-        x: parent.width - 64px; y: 14px;
+        x: parent.width - 112px; y: 14px;
         width: 48px; height: 48px;
         background: transparent;
         IconHeart {
@@ -179,6 +198,13 @@ component TrackLine inherits Rectangle {
             filled: root.item.liked;
         }
         TouchArea { clicked => { root.like-clicked(); } }
+    }
+    Rectangle {
+        x: parent.width - 64px; y: 14px;
+        width: 48px; height: 48px;
+        background: transparent;
+        IconMore { x: 12px; y: 12px; tint: #ffffff80; }
+        TouchArea { clicked => { root.more-clicked(); } }
     }
 }
 
@@ -208,7 +234,9 @@ component NavTab inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    TouchArea { clicked => { root.clicked(); } }
+    opacity: ta.pressed ? 0.65 : 1;
+    animate opacity { duration: 80ms; }
+    ta := TouchArea { clicked => { root.clicked(); } }
 }
 
 component Toggle inherits Rectangle {
@@ -323,20 +351,20 @@ component PillButton inherits Rectangle {
     width: 72px;
     height: 48px;
     border-radius: 24px;
-    background: #ffffff14;
+    background: ta-b.pressed ? #ffffff26 : #ffffff14;
+    animate background { duration: 80ms; }
     border-width: root.active ? 2px : 0px;
     border-color: root.accent;
-    Btn {
-        x: (parent.width - 40px) / 2;
-        y: 4px;
-        width: 40px;
-        height: 40px;
+    ta-b := Btn {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
         kind: root.kind;
         icon-size: 40px;
         tint: root.dim ? #ffffff40 : #ffffffcc;
         clicked => { root.clicked(); }
     }
-    TouchArea { clicked => { root.clicked(); } }
 }
 
 component CardTile inherits Rectangle {
@@ -347,6 +375,8 @@ component CardTile inherits Rectangle {
     property <bool> is-round: root.round || root.item.round;
     height: root.cover-size + 68px;
     background: transparent;
+    opacity: ta.pressed ? 0.7 : 1;
+    animate opacity { duration: 80ms; }
     Cover {
         x: 0; y: 0;
         width: root.cover-size; height: root.cover-size;
@@ -374,7 +404,7 @@ component CardTile inherits Rectangle {
         overflow: elide;
         horizontal-alignment: root.is-round ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
     }
-    TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea { clicked => { root.clicked(); } }
 }
 
 component WheelCard inherits Rectangle {
@@ -392,14 +422,6 @@ component WheelCard inherits Rectangle {
     width: 134px;
     height: 200px;
     background: transparent;
-    Rectangle {
-        x: 0;
-        y: 40px - self.height / 2;
-        width: 134px;
-        height: 160px;
-        border-radius: 67px;
-        background: @radial-gradient(circle, #8341ef55 0%, #eb469f22 55%, transparent 100%);
-    }
     Rectangle {
         x: (parent.width - parent.size) / 2;
         y: 40px - parent.size / 2;
@@ -492,7 +514,6 @@ component MiniPlayer inherits Rectangle {
     callback like();
     callback next();
     callback prev();
-    callback artist-clicked();
     height: 56px;
     border-radius: 16px;
     clip: true;
@@ -548,11 +569,6 @@ component MiniPlayer inherits Rectangle {
                 else if (abs(self.dx) < 10px && abs(self.dy) < 10px) { root.open(); }
             }
         }
-    }
-    TouchArea {
-        x: 56px; y: 28px;
-        width: parent.width - 148px; height: 24px;
-        clicked => { root.artist-clicked(); }
     }
     Btn {
         x: parent.width - 92px; y: 4px;
@@ -642,6 +658,8 @@ export component AppWindow inherits Window {
     in-out property <image> sub-cover;
     in-out property <bool> sub-round: false;
     in-out property <[MRow]> sub-rows: [];
+    in-out property <int> sub-count: 0;
+    in-out property <int> sub-start: 0;
     in-out property <bool> sub-busy: false;
     in-out property <bool> sub-playing: false;
     in-out property <bool> sub-can-wave: false;
@@ -713,6 +731,8 @@ export component AppWindow inherits Window {
     in-out property <bool> shuffle: false;
     in-out property <bool> player-open: false;
     in-out property <color> player-bg: #1f1f1f;
+    // Фон главной Яндекс Музыки: подстраивается под текущий трек.
+    in-out property <color> home-bg: #101014;
     in-out property <image> cover;
     in-out property <string> player-source: "Моя волна";
     in-out property <bool> has-track-wave: false;
@@ -729,6 +749,18 @@ export component AppWindow inherits Window {
     in-out property <string> lyrics-error: "";
     in-out property <string> error-text: "";
     in-out property <string> toast-text: "";
+
+    // --- Контекстное меню трека (три точки) ---
+    in-out property <bool> ctx-open: false;
+    in-out property <string> ctx-title: "";
+    in-out property <string> ctx-sub: "";
+    in-out property <bool> ctx-liked: false;
+    in-out property <bool> ctx-can-wave: false;
+    in-out property <bool> ctx-has-album: false;
+    in-out property <bool> ctx-can-add: false;
+    in-out property <bool> ctx-pl-open: false;
+    in-out property <bool> ctx-pl-busy: false;
+    in-out property <[string]> ctx-playlists: [];
 
     // --- События ---
     callback login-open();
@@ -775,6 +807,20 @@ export component AppWindow inherits Window {
     callback more-close();
     callback lyrics-toggle();
     callback lyrics-close();
+    callback lyric-line-clicked(int);
+    callback home-row-menu(int);
+    callback search-row-menu(int);
+    callback sub-row-menu(int);
+    callback artist-row-menu(int);
+    callback artist-all-tracks();
+    callback ctx-close();
+    callback ctx-wave();
+    callback ctx-like();
+    callback ctx-add();
+    callback ctx-artist();
+    callback ctx-album();
+    callback ctx-add-close();
+    callback ctx-pl-pick(int);
     callback row-clicked(int);
     callback row-like(int);
     callback row-artist(int);
@@ -978,7 +1024,8 @@ export component AppWindow inherits Window {
                 x: 0; y: 0;
                 width: parent.width; height: root.page-h;
                 clip: true;
-                background: transparent;
+                background: root.home-bg;
+                animate background { duration: 900ms; easing: ease-in-out; }
 
                 // Заголовок: чип сервиса + название волны / плашка режима.
                 HorizontalLayout {
@@ -987,7 +1034,7 @@ export component AppWindow inherits Window {
                     padding-left: 16px;
                     padding-right: 16px;
                     spacing: 10px;
-                    alignment: start;
+                    alignment: stretch;
 
                     SvcChip {
                         y: 6px;
@@ -1018,7 +1065,7 @@ export component AppWindow inherits Window {
                             x: 14px; y: 0;
                             width: parent.width - 20px; height: parent.height;
                             spacing: 4px;
-                            alignment: start;
+                            alignment: stretch;
                             Text {
                                 y: 0; height: parent.height;
                                 text: root.wave-title;
@@ -1109,7 +1156,22 @@ export component AppWindow inherits Window {
                                 width: root.wave-art; height: root.wave-art;
                                 background: transparent;
                                 Cover { x: 0; y: 0; width: parent.width; height: parent.height; radius: 9px; source: root.cover; }
-                                TouchArea { clicked => { root.open-player(); } }
+                                TouchArea {
+                                    property <length> start-x: 0px;
+                                    property <length> start-y: 0px;
+                                    property <length> dx: 0px;
+                                    property <length> dy: 0px;
+                                    pointer-event(e) => {
+                                        if (e.kind == PointerEventKind.down) { self.start-x = self.mouse-x; self.start-y = self.mouse-y; self.dx = 0px; self.dy = 0px; }
+                                        if (e.kind == PointerEventKind.move) { self.dx = self.mouse-x - self.start-x; self.dy = self.mouse-y - self.start-y; }
+                                        if (e.kind == PointerEventKind.up) {
+                                            if (abs(self.dx) > abs(self.dy) && self.dx < -60px) { root.next(); }
+                                            else if (abs(self.dx) > abs(self.dy) && self.dx > 60px) { root.prev(); }
+                                            else if (abs(self.dx) < 12px && abs(self.dy) < 12px) { root.open-player(); }
+                                            self.dx = 0px; self.dy = 0px;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1121,7 +1183,7 @@ export component AppWindow inherits Window {
                         padding-left: 24px;
                         padding-right: 24px;
                         spacing: 8px;
-                        alignment: center;
+                        alignment: stretch;
 
                         if root.wave-started: Rectangle {
                             width: 56px; height: 56px;
@@ -1147,8 +1209,10 @@ export component AppWindow inherits Window {
                                 x: 16px; y: 0;
                                 width: parent.width - 32px; height: 56px;
                                 spacing: 6px;
-                                alignment: center;
+                                alignment: stretch;
                                 Text {
+                                    height: 56px;
+                                    horizontal-stretch: 1;
                                     text: root.wave-plate-text;
                                     font-size: 17px;
                                     font-weight: 700;
@@ -1202,13 +1266,10 @@ export component AppWindow inherits Window {
                     width: parent.width;
                     height: max(0px, parent.height - root.wave-wheel-y);
                     background: transparent;
-                    property <float> pos: root.wheel-center;
-                    animate pos { duration: 180ms; easing: ease-out; }
-                    // Зеркало root.wheel-center: чтобы ловить смену извне (свайп по колесу / тап).
-                    property <int> wc: root.wheel-center;
-                    changed wc => {
-                        if (!wdrag.pressed) { self.pos = self.wc; }
-                    }
+                    // Позиция колеса всегда привязана к выбранной карточке; во время свайпа — минус сдвиг пальцем.
+                    property <float> drag-cards: 0;
+                    property <float> pos: root.wheel-center - self.drag-cards;
+                    animate pos { duration: wdrag.pressed ? 0ms : 180ms; easing: ease-out; }
                     if root.wheel.length > 0: Rectangle {
                         x: 0; y: 0;
                         width: parent.width; height: parent.height;
@@ -1217,7 +1278,7 @@ export component AppWindow inherits Window {
                             idx: mod(round(wheel-area.pos) + k - 2 + root.wheel.length * 10, root.wheel.length);
                             off: k - 2 + round(wheel-area.pos) - wheel-area.pos;
                             card: root.wheel[self.idx];
-                            visible: self.off > -2.5 && self.off < 2.5 && (root.wheel.length > 2 || self.off > -root.wheel.length || self.off < root.wheel.length);
+                            visible: self.off > -1.72 && self.off < 1.72 && (root.wheel.length > 2 || self.off > -root.wheel.length || self.off < root.wheel.length);
                             curve: root.wave-curve;
                             center-x: parent.width / 2;
                         }
@@ -1231,21 +1292,27 @@ export component AppWindow inherits Window {
                             if (e.kind == PointerEventKind.down) {
                                 self.start-x = self.mouse-x;
                                 self.dragged = false;
+                                wheel-area.drag-cards = 0;
                             }
                             if (e.kind == PointerEventKind.move) {
                                 if (abs(self.mouse-x - self.start-x) > 12px) { self.dragged = true; }
                                 if (self.dragged) {
-                                    wheel-area.pos = root.wheel-center - (self.mouse-x - self.start-x) / 1px / 131;
+                                    wheel-area.drag-cards = (self.mouse-x - self.start-x) / 1px / 131;
                                 }
+                            }
+                            if (e.kind == PointerEventKind.cancel) {
+                                self.dragged = false;
+                                wheel-area.drag-cards = 0;
                             }
                             if (e.kind == PointerEventKind.up) {
                                 if (self.dragged) {
-                                    let target = mod(round(wheel-area.pos) + root.wheel.length * 10, root.wheel.length);
+                                    let p = root.wheel-center - wheel-area.drag-cards;
+                                    let target = mod(round(p) + root.wheel.length * 10, root.wheel.length);
+                                    wheel-area.drag-cards = 0;
                                     if (target != root.wheel-center) {
                                         root.wheel-center = target;
                                         root.wheel-changed(root.wheel-center);
                                     }
-                                    wheel-area.pos = root.wheel-center;
                                 } else {
                                     let slot = round((self.mouse-x - wheel-area.width / 2) / 131px);
                                     if (slot == 0) {
@@ -1391,6 +1458,7 @@ export component AppWindow inherits Window {
                             clicked => { root.home-row-clicked(i); }
                             like-clicked => { root.home-row-like(i); }
                             artist-clicked => { root.home-row-artist(i); }
+                            more-clicked => { root.home-row-menu(i); }
                         }
                     }
                 }
@@ -1539,6 +1607,7 @@ export component AppWindow inherits Window {
                             clicked => { root.home-row-clicked(i); }
                             like-clicked => { root.home-row-like(i); }
                             artist-clicked => { root.home-row-artist(i); }
+                            more-clicked => { root.home-row-menu(i); }
                         }
 
                         if root.home-rows.length == 0: Rectangle {
@@ -1720,6 +1789,7 @@ export component AppWindow inherits Window {
                                     clicked => { root.blur-search(); root.search-row-clicked(i); }
                                     like-clicked => { root.search-row-like(i); }
                                     artist-clicked => { root.blur-search(); root.search-row-artist(i); }
+                                    more-clicked => { root.blur-search(); root.search-row-menu(i); }
                                 }
                             }
                         }
@@ -2388,7 +2458,7 @@ export component AppWindow inherits Window {
                 x: 0; y: root.top + 52px;
                 width: parent.width; height: parent.height - (root.top + 52px);
                 content-width: self.width;
-                content-height: 430px + root.sub-rows.length * 76px + root.player-pad + 16px;
+                content-height: 430px + root.sub-count * 76px + root.player-pad + 16px;
                 // Прокрутка к треку, из которого открыли альбом (Rust выставляет sub-scroll при загрузке).
                 content-y <=> root.sub-scroll;
 
@@ -2434,7 +2504,7 @@ export component AppWindow inherits Window {
                     }
                     if root.sub-can-wave: Rectangle {
                         height: 64px;
-                        width: wave-lbl.preferred-width + 40px;
+                        width: wave-lbl.preferred-width + 56px;
                         background: transparent;
                         Rectangle {
                             y: 10px;
@@ -2446,7 +2516,7 @@ export component AppWindow inherits Window {
                             IconWave { x: 14px; y: 13px; width: 18px; height: 18px; tint: root.accent; }
                             wave-lbl := Text {
                                 x: 38px; y: 0;
-                                width: parent.width - 46px; height: parent.height;
+                                width: parent.width - 56px; height: parent.height;
                                 text: "Волна";
                                 font-size: 16px;
                                 font-weight: 600;
@@ -2460,16 +2530,18 @@ export component AppWindow inherits Window {
 
                 for row[j] in root.sub-rows : TrackLine {
                     x: 0;
-                    y: 412px + j * 76px;
+                    y: 412px + (root.sub-start + j) * 76px;
                     width: parent.width;
                     item: row;
                     accent: root.accent;
-                    clicked => { root.sub-row-clicked(j); }
-                    like-clicked => { root.sub-row-like(j); }
-                    artist-clicked => { root.sub-row-artist(j); }
+                    show-artist-link: false;
+                    clicked => { root.sub-row-clicked(root.sub-start + j); }
+                    like-clicked => { root.sub-row-like(root.sub-start + j); }
+                    artist-clicked => { root.sub-row-artist(root.sub-start + j); }
+                    more-clicked => { root.sub-row-menu(root.sub-start + j); }
                 }
 
-                if root.sub-busy: Text {
+                if root.sub-busy && root.sub-count == 0: Text {
                     x: 0; y: 432px;
                     width: parent.width; height: 24px;
                     text: "Загружаем…";
@@ -2479,7 +2551,7 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                 }
 
-                if !root.sub-busy && root.sub-rows.length == 0: Text {
+                if !root.sub-busy && root.sub-count == 0: Text {
                     x: 0; y: 432px;
                     width: parent.width; height: 24px;
                     text: "Нет треков";
@@ -2491,197 +2563,9 @@ export component AppWindow inherits Window {
             }
         }
 
-        // ============ Страница исполнителя ============
-        if root.artist-open: Rectangle {
-            x: 0; y: 0;
-            width: root.width; height: parent.height - root.nav-height;
-            background: T.bg;
-
-            Rectangle {
-                x: 0; y: root.top;
-                width: parent.width; height: 52px;
-                background: T.bg;
-                Rectangle {
-                    x: 4px; y: 2px;
-                    width: 48px; height: 48px;
-                    background: transparent;
-                    Btn { kind: 6; tint: T.fg; clicked => { root.close-artist(); } }
-                }
-                Text {
-                    x: 56px; y: 0;
-                    width: parent.width - 56px; height: 52px;
-                    text: "Исполнитель";
-                    font-size: 20px;
-                    font-weight: 800;
-                    color: T.fg;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-
-            Flickable {
-                x: 0; y: root.top + 52px;
-                width: parent.width; height: parent.height - (root.top + 52px);
-                content-width: self.width;
-                content-height: artist-col.preferred-height + (root.artist-cards.length > 0 ? 8px + ((root.artist-cards.length + 1) / 2) * root.grid-pitch : 0px) + 46px + root.artist-rows.length * 76px + root.player-pad + 16px;
-
-                // Заголовок: обложка, имя, подпись, кнопки, «Загрузка…», заголовок альбомов.
-                artist-col := VerticalLayout {
-                    x: 0; y: 0;
-                    width: parent.width;
-                    spacing: 0px;
-                    alignment: start;
-
-                    Rectangle {
-                        height: 204px;
-                        background: transparent;
-                        HorizontalLayout {
-                            x: 16px; y: 12px;
-                            width: parent.width - 32px; height: 180px;
-                            alignment: center;
-                            Cover {
-                                width: 180px; height: 180px;
-                                radius: root.artist-round ? 90px : 12px;
-                                source: root.artist-cover;
-                            }
-                        }
-                    }
-                    Rectangle {
-                        height: 36px;
-                        background: transparent;
-                        Text {
-                            x: 16px; y: 0;
-                            width: parent.width - 32px; height: 34px;
-                            text: root.artist-name;
-                            font-size: 26px;
-                            font-weight: 800;
-                            color: T.fg;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    Rectangle {
-                        height: 26px;
-                        background: transparent;
-                        Text {
-                            x: 16px; y: 0;
-                            width: parent.width - 32px; height: 22px;
-                            text: root.artist-sub;
-                            font-size: 14px;
-                            color: #ffffff80;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    Rectangle {
-                        height: 76px;
-                        background: transparent;
-                        HorizontalLayout {
-                            x: 0; y: 14px;
-                            width: parent.width; height: 48px;
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 12px;
-                            alignment: center;
-                            if root.artist-can-play: Rectangle {
-                                width: 150px; height: 48px;
-                                border-radius: 24px;
-                                background: ap-ta.pressed ? root.accent-dark : root.accent;
-                                Text {
-                                    x: 0; y: 0;
-                                    width: parent.width; height: parent.height;
-                                    text: "Слушать";
-                                    font-size: 16px;
-                                    font-weight: 700;
-                                    color: root.accent-fg;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                ap-ta := TouchArea { clicked => { root.artist-play(); } }
-                            }
-                            if root.artist-can-wave: Rectangle {
-                                width: 132px; height: 48px;
-                                border-radius: 24px;
-                                background: #ffffff1a;
-                                border-width: 1px;
-                                border-color: #ffffff40;
-                                IconWave { x: 16px; y: 13px; width: 22px; height: 22px; tint: #ffffff; }
-                                Text {
-                                    x: 46px; y: 0;
-                                    width: parent.width - 58px; height: parent.height;
-                                    text: "Волна";
-                                    font-size: 16px;
-                                    font-weight: 600;
-                                    color: #ffffff;
-                                    vertical-alignment: center;
-                                }
-                                TouchArea { clicked => { root.artist-wave(); } }
-                            }
-                        }
-                    }
-                    if root.artist-busy: Rectangle {
-                        height: 32px;
-                        background: transparent;
-                        Text {
-                            x: 16px; y: 0;
-                            width: parent.width - 32px; height: 28px;
-                            text: "Загрузка…";
-                            font-size: 15px;
-                            color: #ffffff80;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                    }
-                    if root.artist-cards.length > 0 && root.artist-cards-title != "": SectionTitle {
-                        label: root.artist-cards-title;
-                    }
-                }
-
-                // Сетка карточек (альбомы / плейлисты).
-                for c[i] in root.artist-cards : CardTile {
-                    x: 16px + mod(i, 2) * (root.grid-cell + 12px);
-                    y: artist-col.preferred-height + 8px + Math.floor(i / 2) * root.grid-pitch;
-                    width: root.grid-cell;
-                    cover-size: root.grid-cell;
-                    item: c;
-                    clicked => { root.artist-card-clicked(i); }
-                }
-
-                // «Популярные треки» + список.
-                Rectangle {
-                    x: 0;
-                    y: artist-col.preferred-height + (root.artist-cards.length > 0 ? 8px + ((root.artist-cards.length + 1) / 2) * root.grid-pitch : 0px);
-                    width: parent.width; height: 46px;
-                    background: transparent;
-                    Text {
-                        x: 16px; y: 14px;
-                        width: parent.width - 32px; height: 26px;
-                        text: "Популярные треки";
-                        font-size: 20px;
-                        font-weight: 800;
-                        color: T.fg;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-
-                for r[i] in root.artist-rows : TrackLine {
-                    x: 0;
-                    y: artist-col.preferred-height + (root.artist-cards.length > 0 ? 8px + ((root.artist-cards.length + 1) / 2) * root.grid-pitch : 0px) + 46px + i * 76px;
-                    width: parent.width;
-                    item: r;
-                    accent: root.accent;
-                    clicked => { root.artist-row-clicked(i); }
-                    like-clicked => { root.artist-row-like(i); }
-                    artist-clicked => { root.artist-row-artist(i); }
-                }
-            }
-        }
-
         // ============ Мини-плеер (поверх всех страниц, под полным плеером; скрыт, только когда открыт полный плеер) ============
-        if root.has-track && !root.player-open: MiniPlayer {
+        // Мини-плеер виден везде, кроме главной Яндекс Музыки и открытого полного плеера.
+        if root.has-track && !root.player-open && !(root.tab == 0 && root.service == 0 && !root.sub-open && !root.artist-open): MiniPlayer {
             x: (root.width - self.width) / 2;
             y: root.height - root.nav-height - self.height;
             width: min(root.width - 24px, 680px);
@@ -2697,7 +2581,6 @@ export component AppWindow inherits Window {
             like => { root.like(); }
             next => { root.next(); }
             prev => { root.prev(); }
-            artist-clicked => { root.track-artist-clicked(); }
         }
 
         // ============ Полноэкранный плеер ============
@@ -2729,6 +2612,7 @@ export component AppWindow inherits Window {
                 x: 0; y: 0;
                 width: parent.width; height: parent.height;
                 background: root.player-bg;
+                animate background { duration: 800ms; easing: ease-in-out; }
                 opacity: 1 - clamp(player.drag-y / 360px, 0, 1);
             }
 
@@ -2739,13 +2623,37 @@ export component AppWindow inherits Window {
                 background: transparent;
                 animate y { duration: 160ms; easing: ease-out; }
 
+                // Фон-ловушка: свайп вниз из любого свободного места плеера тянет панель вниз.
+                dragbg := TouchArea {
+                    x: 0; y: 0;
+                    width: parent.width; height: parent.height;
+                    property <length> start-y: 0px;
+                    property <bool> active: false;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            self.start-y = self.mouse-y;
+                            self.active = true;
+                        }
+                        if (e.kind == PointerEventKind.move && self.active) {
+                            let dy = self.mouse-y - self.start-y + player.drag-y;
+                            if (dy > 0px) { player.drag-y = dy; }
+                        }
+                        if (e.kind == PointerEventKind.up && self.active) {
+                            self.active = false;
+                            if (player.drag-y > 90px) { root.close-player(); } else { player.drag-y = 0px; }
+                            self.start-y = 0px;
+                        }
+                    }
+                }
+
+                // Свайп вниз в любом месте плеера (кроме самих кнопок) закрывает его.
                 Flickable {
                     x: 0; y: 0;
                     width: parent.width; height: parent.height;
                     content-width: self.width;
                     content-height: player.ctrl-y + 430px + root.bottom;
-                    // В режиме текста вертикальный жест отдан прокрутке текста.
-                    interactive: !root.lyrics-open;
+                    // Ручная прокрутка отключена: свайп вниз ловит dragbg, содержимое едет за пальцем.
+                    interactive: false;
 
                     // Обложка (свайп влево/вправо — next/prev; вниз — закрыть).
                     Rectangle {
@@ -2778,7 +2686,7 @@ export component AppWindow inherits Window {
                                 }
                                 if (e.kind == PointerEventKind.move) {
                                     self.dx = self.mouse-x - self.start-x;
-                                    self.dy = self.mouse-y - self.start-y;
+                                    self.dy = self.mouse-y - self.start-y + player.drag-y;
                                     if (abs(self.dy) > abs(self.dx) && self.dy > 0px) {
                                         player.drag-y = self.dy;
                                     }
@@ -2847,12 +2755,6 @@ export component AppWindow inherits Window {
                             clicked => { root.track-artist-clicked(); }
                         }
 
-                        Btn {
-                            x: parent.width - 152px; y: 26px;
-                            kind: 13;
-                            tint: root.lyrics-open ? root.accent : #ffffffe6;
-                            clicked => { root.lyrics-toggle(); }
-                        }
                         Btn {
                             x: parent.width - 104px; y: 26px;
                             kind: 14;
@@ -3018,69 +2920,174 @@ export component AppWindow inherits Window {
                         horizontal-alignment: center;
                         wrap: word-wrap;
                     }
-                    // Обычный текст (без синхронизации): прокручиваемый список по центру.
-                    if !root.lyrics-busy && root.lyrics-error == "" && root.lyrics-current < 0: Flickable {
+                    // Обычный текст (без синхронизации): тянем пальцем, у начала свайп вниз закрывает плеер.
+                    if !root.lyrics-busy && root.lyrics-error == "" && root.lyrics-current < 0: Rectangle {
                         x: 0; y: 0;
                         width: parent.width; height: parent.height;
-                        content-width: self.width;
-                        content-height: plain-col.preferred-height + 64px;
-                        plain-col := VerticalLayout {
+                        background: transparent;
+                        clip: true;
+                        plain-flick := Flickable {
                             x: 0; y: 0;
-                            width: parent.width;
-                            padding-left: 24px;
-                            padding-right: 24px;
-                            padding-top: 32px;
-                            padding-bottom: 32px;
-                            spacing: 16px;
-                            alignment: start;
-                            for l[i] in root.lyrics-lines : Text {
-                                text: l;
-                                font-size: 22px;
-                                font-weight: 700;
-                                color: #ffffff;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
+                            width: parent.width; height: parent.height;
+                            interactive: false;
+                            content-width: self.width;
+                            content-height: plain-col.preferred-height + 64px;
+                            plain-col := VerticalLayout {
+                                x: 0; y: 0;
+                                width: parent.width;
+                                padding-left: 24px;
+                                padding-right: 24px;
+                                padding-top: 32px;
+                                padding-bottom: 32px;
+                                spacing: 16px;
+                                alignment: start;
+                                for l[i] in root.lyrics-lines : Text {
+                                    text: l;
+                                    font-size: 22px;
+                                    font-weight: 700;
+                                    color: #ffffff;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                                if root.lyrics-source != "": Text {
+                                    text: root.lyrics-source;
+                                    font-size: 12px;
+                                    color: #ffffff66;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
                             }
-                            if root.lyrics-source != "": Text {
-                                text: root.lyrics-source;
-                                font-size: 12px;
-                                color: #ffffff66;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
+                        }
+                        TouchArea {
+                            x: 0; y: 0;
+                            width: parent.width; height: parent.height;
+                            property <length> sy: 0px;
+                            property <length> base: 0px;
+                            property <bool> dragging: false;
+                            pointer-event(e) => {
+                                let gy = self.absolute-position.y + self.mouse-y;
+                                if (e.kind == PointerEventKind.down) { self.sy = gy; self.base = plain-flick.content-y; self.dragging = false; }
+                                if (e.kind == PointerEventKind.move) {
+                                    let dy = gy - self.sy;
+                                    if (abs(dy) > 8px) { self.dragging = true; }
+                                    if (self.dragging) {
+                                        if (dy > 0px && self.base >= -0.5px) {
+                                            player.drag-y = max(0px, dy);
+                                        } else {
+                                            player.drag-y = 0px;
+                                            plain-flick.content-y = clamp(self.base + dy, min(0px, plain-flick.height - plain-flick.content-height), 0px);
+                                        }
+                                    }
+                                }
+                                if (e.kind == PointerEventKind.up) {
+                                    if (player.drag-y > 90px) { root.close-player(); } else { player.drag-y = 0px; }
+                                }
                             }
                         }
                     }
-                    // Синхронные строки: строки 32px/700 по центру; активная строка на 40px от верха,
-                    // прошлые растворяются, будущие #ffffff40; список прокручивается пальцем
-                    // и сам переезжает к активной строке.
-                    if !root.lyrics-busy && root.lyrics-error == "" && root.lyrics-current >= 0: sync-panel := Flickable {
+                    // Синхронный текст: строки 32px/700 по центру; активная строка плавно встаёт на 40px от верха,
+                    // будущие #ffffff40, прошлые растворяются. Тап по строке — переход к этому моменту трека.
+                    if !root.lyrics-busy && root.lyrics-error == "" && root.lyrics-current >= 0: Rectangle {
                         x: 0; y: 0;
                         width: parent.width; height: parent.height;
-                        content-width: self.width;
-                        content-height: sync-col.preferred-height + 40px;
-                        flicked => { root.lyrics-manual = true; }
-                        sync-col := VerticalLayout {
-                            x: 24px;
-                            width: parent.width - 48px;
-                            padding-top: 40px;
-                            padding-bottom: max(0px, sync-panel.height - 120px);
-                            spacing: 24px;
-                            alignment: start;
-                            for l[i] in root.lyrics-lines : Text {
-                                property <bool> active: i == root.lyrics-current;
-                                init => {
-                                    if (self.active) { sync-panel.content-y = 40px - self.y; }
+                        background: transparent;
+                        clip: true;
+                        // Свайп/протяжка за поля панели (между строками и сверху): ручной скролл + сброс плеера вниз.
+                        TouchArea {
+                            x: 0; y: 0;
+                            width: parent.width; height: parent.height;
+                            property <length> sy: 0px;
+                            property <length> base: 0px;
+                            property <bool> dragging: false;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down) { self.sy = self.mouse-y; self.base = sync-panel.content-y; self.dragging = false; }
+                                if (e.kind == PointerEventKind.move) {
+                                    let dy = self.mouse-y - self.sy;
+                                    if (abs(dy) > 8px) { self.dragging = true; }
+                                    if (self.dragging) {
+                                        root.lyrics-manual = true;
+                                        if (dy > 0px && self.base >= -0.5px) {
+                                            player.drag-y = max(0px, dy);
+                                        } else {
+                                            player.drag-y = 0px;
+                                            sync-panel.content-y = clamp(self.base + dy, min(0px, sync-panel.height - sync-panel.content-height), 0px);
+                                        }
+                                    }
                                 }
-                                changed active => {
-                                    if (self.active && !root.lyrics-manual) { sync-panel.content-y = 40px - self.y; }
+                                if (e.kind == PointerEventKind.up && self.dragging) {
+                                    self.dragging = false;
+                                    if (player.drag-y > 90px) { root.close-player(); } else { player.drag-y = 0px; }
                                 }
-                                text: l;
-                                font-size: 32px;
-                                font-weight: 700;
-                                color: self.active ? #ffffff : (i < root.lyrics-current ? #ffffff00 : #ffffff40);
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                                animate color { duration: 300ms; }
+                            }
+                        }
+                        sync-panel := Flickable {
+                            x: 0; y: 0;
+                            width: parent.width; height: parent.height;
+                            interactive: false;
+                            content-width: self.width;
+                            content-height: sync-col.preferred-height + 40px;
+                            animate content-y { duration: root.lyrics-manual ? 0ms : 320ms; easing: ease-in-out; }
+                            sync-col := VerticalLayout {
+                                x: 24px;
+                                width: parent.width - 48px;
+                                padding-top: 40px;
+                                padding-bottom: max(0px, sync-panel.height - 120px);
+                                // Отступ между строками внутри TouchArea (spacing 0), чтобы свайп с промежутка ловился.
+                                spacing: 0px;
+                                alignment: start;
+                                for l[i] in root.lyrics-lines : Rectangle {
+                                    property <bool> active: i == root.lyrics-current;
+                                    init => {
+                                        if (self.active) { sync-panel.content-y = 40px - self.y; }
+                                    }
+                                    changed active => {
+                                        if (self.active && !root.lyrics-manual) { sync-panel.content-y = 40px - self.y; }
+                                    }
+                                    height: lt.preferred-height + 24px;
+                                    background: transparent;
+                                    lt := Text {
+                                        x: 0; y: 0;
+                                        width: parent.width;
+                                        text: l;
+                                        font-size: 32px;
+                                        font-weight: 700;
+                                        color: parent.active ? #ffffff : (i < root.lyrics-current ? #ffffff00 : #ffffff40);
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                        animate color { duration: 300ms; }
+                                    }
+                                    TouchArea {
+                                        x: 0; y: 0;
+                                        width: parent.width; height: parent.height;
+                                        property <length> sy: 0px;
+                                        property <length> base: 0px;
+                                        property <bool> dragging: false;
+                                        pointer-event(e) => {
+                                            let gy = self.absolute-position.y + self.mouse-y;
+                                            if (e.kind == PointerEventKind.down) { self.sy = gy; self.base = sync-panel.content-y; self.dragging = false; }
+                                            if (e.kind == PointerEventKind.move) {
+                                                let dy = gy - self.sy;
+                                                if (abs(dy) > 8px) { self.dragging = true; }
+                                                if (self.dragging) {
+                                                    root.lyrics-manual = true;
+                                                    if (dy > 0px && self.base >= -0.5px) {
+                                                        player.drag-y = max(0px, dy);
+                                                    } else {
+                                                        player.drag-y = 0px;
+                                                        sync-panel.content-y = clamp(self.base + dy, min(0px, sync-panel.height - sync-panel.content-height), 0px);
+                                                    }
+                                                }
+                                            }
+                                            if (e.kind == PointerEventKind.up) {
+                                                if (self.dragging) {
+                                                    if (player.drag-y > 90px) { root.close-player(); } else { player.drag-y = 0px; }
+                                                } else {
+                                                    root.lyric-line-clicked(i);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -3119,7 +3126,7 @@ export component AppWindow inherits Window {
                                 self.start-y = self.mouse-y;
                             }
                             if (e.kind == PointerEventKind.move) {
-                                let dy = self.mouse-y - self.start-y;
+                                let dy = self.mouse-y - self.start-y + player.drag-y;
                                 let dx = self.mouse-x - self.start-x;
                                 if (abs(dy) > abs(dx) && dy > 0px) { player.drag-y = dy; }
                             }
@@ -3175,6 +3182,208 @@ export component AppWindow inherits Window {
                 }
             }
         }
+        // ============ Страница исполнителя ============
+        if root.artist-open: Rectangle {
+            x: 0; y: 0;
+            width: root.width; height: parent.height;
+            background: T.bg;
+
+            Rectangle {
+                x: 0; y: root.top;
+                width: parent.width; height: 52px;
+                background: T.bg;
+                Rectangle {
+                    x: 4px; y: 2px;
+                    width: 48px; height: 48px;
+                    background: transparent;
+                    Btn { kind: 6; tint: T.fg; clicked => { root.close-artist(); } }
+                }
+                Text {
+                    x: 56px; y: 0;
+                    width: parent.width - 56px; height: 52px;
+                    text: "Исполнитель";
+                    font-size: 20px;
+                    font-weight: 800;
+                    color: T.fg;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            Flickable {
+                x: 0; y: root.top + 52px;
+                width: parent.width; height: parent.height - (root.top + 52px);
+                content-width: self.width;
+                content-height: artist-col.preferred-height + 46px + root.artist-rows.length * 76px + (root.artist-cards.length > 0 ? (root.artist-cards-title != "" ? 46px : 0px) + 8px + ((root.artist-cards.length + 1) / 2) * root.grid-pitch : 0px) + root.player-pad + 16px;
+
+                // Шапка: обложка, имя, подпись, кнопки, «Загрузка…».
+                artist-col := VerticalLayout {
+                    x: 0; y: 0;
+                    width: parent.width;
+                    spacing: 0px;
+                    alignment: start;
+
+                    Rectangle {
+                        height: 204px;
+                        background: transparent;
+                        HorizontalLayout {
+                            x: 16px; y: 12px;
+                            width: parent.width - 32px; height: 180px;
+                            alignment: center;
+                            Cover {
+                                width: 180px; height: 180px;
+                                radius: root.artist-round ? 90px : 12px;
+                                source: root.artist-cover;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 36px;
+                        background: transparent;
+                        Text {
+                            x: 16px; y: 0;
+                            width: parent.width - 32px; height: 34px;
+                            text: root.artist-name;
+                            font-size: 26px;
+                            font-weight: 800;
+                            color: T.fg;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    Rectangle {
+                        height: 26px;
+                        background: transparent;
+                        Text {
+                            x: 16px; y: 0;
+                            width: parent.width - 32px; height: 22px;
+                            text: root.artist-sub;
+                            font-size: 14px;
+                            color: #ffffff80;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    Rectangle {
+                        height: 76px;
+                        background: transparent;
+                        HorizontalLayout {
+                            x: 0; y: 14px;
+                            width: parent.width; height: 48px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+                            alignment: center;
+                            if root.artist-can-play: Rectangle {
+                                width: 150px; height: 48px;
+                                border-radius: 24px;
+                                background: ap-ta.pressed ? root.accent-dark : root.accent;
+                                Text {
+                                    x: 0; y: 0;
+                                    width: parent.width; height: parent.height;
+                                    text: "Слушать";
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    color: root.accent-fg;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                ap-ta := TouchArea { clicked => { root.artist-play(); } }
+                            }
+                            if root.artist-can-wave: Rectangle {
+                                width: 132px; height: 48px;
+                                border-radius: 24px;
+                                background: aw-ta.pressed ? #ffffff2e : #ffffff1a;
+                                border-width: 1px;
+                                border-color: #ffffff40;
+                                IconWave { x: 16px; y: 13px; width: 22px; height: 22px; tint: #ffffff; }
+                                Text {
+                                    x: 46px; y: 0;
+                                    width: parent.width - 58px; height: parent.height;
+                                    text: "Волна";
+                                    font-size: 16px;
+                                    font-weight: 600;
+                                    color: #ffffff;
+                                    vertical-alignment: center;
+                                }
+                                aw-ta := TouchArea { clicked => { root.artist-wave(); } }
+                            }
+                        }
+                    }
+                    if root.artist-busy: Rectangle {
+                        height: 32px;
+                        background: transparent;
+                        Text {
+                            x: 16px; y: 0;
+                            width: parent.width - 32px; height: 28px;
+                            text: "Загрузка…";
+                            font-size: 15px;
+                            color: #ffffff80;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // «Популярные треки ›» — первыми; тап открывает все треки по популярности.
+                Rectangle {
+                    x: 0; y: artist-col.preferred-height;
+                    width: parent.width; height: 46px;
+                    background: all-ta.pressed ? #ffffff10 : transparent;
+                    Text {
+                        x: 16px; y: 14px;
+                        width: parent.width - 52px; height: 26px;
+                        text: "Популярные треки";
+                        font-size: 20px;
+                        font-weight: 800;
+                        color: T.fg;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: parent.width - 40px; y: 8px;
+                        width: 24px; height: 30px;
+                        text: "›";
+                        font-size: 28px;
+                        color: #ffffff80;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    all-ta := TouchArea { clicked => { root.artist-all-tracks(); } }
+                }
+
+                for r[i] in root.artist-rows : TrackLine {
+                    x: 0;
+                    y: artist-col.preferred-height + 46px + i * 76px;
+                    width: parent.width;
+                    item: r;
+                    accent: root.accent;
+                    clicked => { root.artist-row-clicked(i); }
+                    like-clicked => { root.artist-row-like(i); }
+                    artist-clicked => { root.artist-row-artist(i); }
+                    more-clicked => { root.artist-row-menu(i); }
+                }
+
+                if root.artist-cards.length > 0 && root.artist-cards-title != "": SectionTitle {
+                    x: 0;
+                    y: artist-col.preferred-height + 46px + root.artist-rows.length * 76px;
+                    width: parent.width;
+                    label: root.artist-cards-title;
+                }
+
+                for c[i] in root.artist-cards : CardTile {
+                    x: 16px + mod(i, 2) * (root.grid-cell + 12px);
+                    y: artist-col.preferred-height + 46px + root.artist-rows.length * 76px + (root.artist-cards-title != "" ? 46px : 0px) + 8px + Math.floor(i / 2) * root.grid-pitch;
+                    width: root.grid-cell;
+                    cover-size: root.grid-cell;
+                    item: c;
+                    clicked => { root.artist-card-clicked(i); }
+                }
+            }
+        }
+
 
         // ============ Шторка выбора сервиса ============
         if root.sheet-open: Rectangle {
@@ -3401,6 +3610,143 @@ export component AppWindow inherits Window {
             }
         }
 
+        // ============ Контекстное меню трека (три точки) ============
+        if root.ctx-open: Rectangle {
+            x: 0; y: 0;
+            width: root.width; height: root.height;
+            background: transparent;
+
+            Rectangle {
+                x: 0; y: 0;
+                width: parent.width; height: parent.height;
+                background: #000000a6;
+                TouchArea { clicked => { root.ctx-close(); } }
+            }
+            Rectangle {
+                x: 0; y: parent.height - self.height;
+                width: parent.width;
+                height: ctx-col.preferred-height + 28px + root.bottom;
+                border-radius: 20px;
+                background: #1a1a1a;
+                ctx-col := VerticalLayout {
+                    x: 12px; y: 14px;
+                    width: parent.width - 24px;
+                    spacing: 2px;
+                    alignment: start;
+                    Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: 34px;
+                        text: root.ctx-title;
+                        font-size: 17px;
+                        font-weight: 700;
+                        color: #ffffff;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.ctx-sub != "": Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: 22px;
+                        text: root.ctx-sub;
+                        font-size: 13px;
+                        color: #ffffff80;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.ctx-can-wave: ActionRow {
+                        label: "Волна по треку";
+                        clicked => { root.ctx-wave(); }
+                    }
+                    ActionRow {
+                        label: root.ctx-liked ? "Убрать из любимых" : "Мне нравится";
+                        clicked => { root.ctx-like(); }
+                    }
+                    if root.ctx-can-add: ActionRow {
+                        label: "Добавить в плейлист";
+                        clicked => { root.ctx-add(); }
+                    }
+                    ActionRow {
+                        label: "К исполнителю";
+                        clicked => { root.ctx-artist(); }
+                    }
+                    if root.ctx-has-album: ActionRow {
+                        label: "К альбому";
+                        clicked => { root.ctx-album(); }
+                    }
+                    ActionRow {
+                        label: "Закрыть";
+                        tint: #ffffff80;
+                        clicked => { root.ctx-close(); }
+                    }
+                }
+            }
+        }
+
+        // ============ Выбор плейлиста для добавления трека ============
+        if root.ctx-pl-open: Rectangle {
+            x: 0; y: 0;
+            width: root.width; height: root.height;
+            background: transparent;
+
+            Rectangle {
+                x: 0; y: 0;
+                width: parent.width; height: parent.height;
+                background: #000000a6;
+                TouchArea { clicked => { root.ctx-add-close(); } }
+            }
+            Rectangle {
+                x: 0; y: parent.height - self.height;
+                width: parent.width;
+                height: pl-col.preferred-height + 28px + root.bottom;
+                border-radius: 20px;
+                background: #1a1a1a;
+                pl-col := VerticalLayout {
+                    x: 12px; y: 14px;
+                    width: parent.width - 24px;
+                    spacing: 2px;
+                    alignment: start;
+                    Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: 36px;
+                        text: "Добавить в плейлист";
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: #ffffff80;
+                        vertical-alignment: center;
+                    }
+                    if root.ctx-pl-busy: Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: 44px;
+                        text: "Загружаем плейлисты…";
+                        font-size: 15px;
+                        color: #ffffff80;
+                        vertical-alignment: center;
+                    }
+                    for p[i] in root.ctx-playlists : ActionRow {
+                        label: p;
+                        clicked => { root.ctx-pl-pick(i); }
+                    }
+                    if !root.ctx-pl-busy && root.ctx-playlists.length == 0: Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: 44px;
+                        text: "Плейлистов нет";
+                        font-size: 15px;
+                        color: #ffffff80;
+                        vertical-alignment: center;
+                    }
+                    ActionRow {
+                        label: "Назад";
+                        tint: #ffffff80;
+                        clicked => { root.ctx-add-close(); }
+                    }
+                }
+            }
+        }
+
         // ============ Тост ============
         if root.toast-text != "" || root.error-text != "": Rectangle {
             x: (root.width - self.width) / 2;
@@ -3428,7 +3774,9 @@ export component AppWindow inherits Window {
         init => { self.focus(); }
         key-pressed(e) => {
             if (e.text == Key.Back) {
-                if (root.more-open) { root.more-close(); }
+                if (root.ctx-pl-open) { root.ctx-add-close(); }
+                else if (root.ctx-open) { root.ctx-close(); }
+                else if (root.more-open) { root.more-close(); }
                 else if (root.artists-pick-open) { root.artists-pick-close(); }
                 else if (root.lyrics-open) { root.lyrics-close(); }
                 else if (root.player-open) { root.close-player(); }
