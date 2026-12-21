@@ -33,13 +33,13 @@ impl Ctx {
         self.yt_refresh_account();
         let ui = self.ui();
         let app = ui.global::<App>();
-        let logged = crate::sc::is_logged_in();
+        let logged = if app.get_service() == 3 { crate::vk::is_logged_in() } else { crate::sc::is_logged_in() };
         app.set_sc_logged_in(logged);
         let likes_all = crate::sc::local_likes();
-        let likes_n = if app.get_service() == 2 {
-            likes_all.iter().filter(|t| t.id.starts_with("yt:")).count()
-        } else {
-            likes_all.iter().filter(|t| !t.id.starts_with("yt:") && !t.id.starts_with("sc:yt:")).count()
+        let likes_n = match app.get_service() {
+            2 => likes_all.iter().filter(|t| t.id.starts_with("yt:")).count(),
+            3 => likes_all.iter().filter(|t| t.id.starts_with("vk:")).count(),
+            _ => likes_all.iter().filter(|t| !t.id.starts_with("yt:") && !t.id.starts_with("sc:yt:") && !t.id.starts_with("vk:")).count(),
         };
         app.set_sc_likes_count(likes_n as i32);
         if !logged {
@@ -48,6 +48,20 @@ impl Ctx {
             return;
         }
         if !app.get_sc_user_name().is_empty() {
+            return;
+        }
+        if app.get_service() == 3 {
+            let u = crate::vk::user();
+            app.set_sc_user_name(u.name.clone().into());
+            if !u.avatar.is_empty() {
+                let weak = self.ui.clone();
+                let size = self.size_for(40.0);
+                self.images.get(&crate::api::pic(&u.avatar, size), size, move |img| {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.global::<App>().set_sc_user_avatar(img.clone());
+                    }
+                });
+            }
             return;
         }
         let weak = self.ui.clone();
@@ -80,7 +94,7 @@ impl Ctx {
     }
 
     pub(super) fn service(self: &Rc<Self>, svc: i32) {
-        let svc = svc.clamp(0, 2);
+        let svc = svc.clamp(0, 3);
         if !self.st.borrow().cfg.service_enabled(svc) {
             return;
         }
@@ -97,6 +111,8 @@ impl Ctx {
         app.set_service(svc);
         crate::sc::set_last_service(svc);
         app.set_sc_account_open(false);
+        app.set_sc_user_name(SharedString::new());
+        app.set_sc_user_avatar(Image::default());
         self.sc_refresh_account();
         // Сбрасываем состояние поиска/списков при любом переключении сервиса, чтобы
         // отставший ответ прошлого сервиса не попал в новый.
@@ -118,8 +134,8 @@ impl Ctx {
             st.sc_list_all.clear();
             st.sc_query.clear();
         }
-        if svc == 2 {
-            // YouTube Music: главная — миксы, плейлисты и альбомы из music.youtube.com.
+        if svc == 2 || svc == 3 {
+            // YouTube Music / ВКонтакте: главная — плейлисты и «Моя музыка».
             self.navigate(Page::ScPlaylists, None, true);
         } else if svc == 1 {
             self.navigate(Page::ScHome, None, true);
@@ -279,6 +295,34 @@ impl Ctx {
             });
             return;
         }
+        if app.get_service() == 3 {
+            app.set_sc_playlists(ModelRc::default());
+            app.set_sc_artists(ModelRc::default());
+            self.st.borrow_mut().sc_playlists.clear();
+            self.st.borrow_mut().sc_artists.clear();
+            crate::net::background(move || {
+                let tracks = crate::vk::search(&text);
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                    if c.st.borrow().sc_gen != gen {
+                        return;
+                    }
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    app.set_sc_loading(false);
+                    match tracks {
+                        Ok(list) => {
+                            c.st.borrow_mut().sc_tracks = list.clone();
+                            app.set_sc_tracks(c.track_model(&list));
+                            if list.is_empty() {
+                                app.set_sc_empty("Ничего не нашлось — попробуйте другой запрос".into());
+                            }
+                        }
+                        Err(e) => app.set_sc_error(e.into()),
+                    }
+                }));
+            });
+            return;
+        }
         crate::net::background(move || {
             let tracks = crate::sc::search(&text);
             let playlists = crate::sc::search_playlists(&text).unwrap_or_default();
@@ -379,6 +423,54 @@ impl Ctx {
         app.set_sc_kind_label("Плейлист".into());
         app.set_sc_cover(Image::default());
         app.set_sc_list_tracks(ModelRc::default());
+        // ВКонтакте: «Моя музыка» (`vk:my`) и плейлисты (`vkpl:…`).
+        if id == "vk:my" || id.starts_with("vkpl:") {
+            let mine = id == "vk:my";
+            crate::net::background(move || {
+                let res = if mine {
+                    crate::vk::my_music().map(|tracks| {
+                        let n = tracks.len() as u64;
+                        let u = crate::vk::user();
+                        crate::sc::ScPlaylist {
+                            id: "vk:my".into(),
+                            title: "Моя музыка".into(),
+                            author: u.name,
+                            author_id: u.id,
+                            track_count: n,
+                            duration_ms: 0,
+                            cover: String::new(),
+                            tracks,
+                        }
+                    })
+                } else {
+                    crate::vk::playlist(&id)
+                };
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                    if c.st.borrow().sc_gen != gen {
+                        return;
+                    }
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    app.set_sc_loading(false);
+                    match res {
+                        Ok(p) => {
+                            app.set_sc_title(p.title.clone().into());
+                            app.set_sc_kind_label(if mine { "ВКонтакте" } else { "Плейлист" }.into());
+                            let meta = if mine {
+                                format!("{} · {} треков", p.author, p.track_count)
+                            } else {
+                                format!("{} треков", p.track_count.max(p.tracks.len() as u64))
+                            };
+                            app.set_sc_meta(meta.into());
+                            c.sc_show_list(p.tracks.clone());
+                            c.sc_set_cover(&p.cover, 164.0);
+                        }
+                        Err(e) => app.set_sc_error(e.into()),
+                    }
+                }));
+            });
+            return;
+        }
         // YouTube Music: подборка/микс (`ytbrowse:VL…`) или канал исполнителя (`ytartist:UC…`).
         let yt = id.strip_prefix("ytbrowse:").map(|b| (b.to_string(), "YouTube Music"))
             .or_else(|| id.strip_prefix("ytartist:").map(|b| (b.to_string(), "Исполнитель")));
@@ -495,6 +587,54 @@ impl Ctx {
     pub(super) fn sc_load_favorites(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
+        if app.get_service() == 3 {
+            let gen = {
+                let mut st = self.st.borrow_mut();
+                st.sc_gen += 1;
+                st.sc_list_tracks.clear();
+                st.sc_list_all.clear();
+                st.sc_retry = Some((3, String::new()));
+                st.sc_gen
+            };
+            if !crate::vk::is_logged_in() {
+                let tracks: Vec<Track> = crate::sc::local_likes().into_iter().filter(|t| t.id.starts_with("vk:")).collect();
+                app.set_sc_loading(false);
+                app.set_sc_error(SharedString::new());
+                app.set_sc_empty(SharedString::new());
+                app.set_sc_meta(format!("{} треков", tracks.len()).into());
+                app.set_sc_likes_count(tracks.len() as i32);
+                self.sc_show_list(tracks);
+                return;
+            }
+            app.set_sc_loading(true);
+            app.set_sc_error(SharedString::new());
+            app.set_sc_empty(SharedString::new());
+            app.set_sc_list_tracks(ModelRc::default());
+            crate::net::background(move || {
+                let res = crate::vk::liked_tracks();
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                    if c.st.borrow().sc_gen != gen {
+                        return;
+                    }
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    app.set_sc_loading(false);
+                    match res {
+                        Ok(tracks) => {
+                            crate::sc::sync_vk_likes(&tracks);
+                            app.set_sc_meta(format!("{} треков", tracks.len()).into());
+                            app.set_sc_likes_count(tracks.len() as i32);
+                            c.sc_show_list(tracks);
+                        }
+                        Err(e) => {
+                            let _ = crate::config::log(format!("ВКонтакте: «Моя музыка» не загрузилась: {e}"));
+                            app.set_sc_error(e.into());
+                        }
+                    }
+                }));
+            });
+            return;
+        }
         if app.get_service() == 2 {
             if crate::yt::logged_in() {
                 let gen = {
@@ -594,10 +734,10 @@ impl Ctx {
         app.set_sc_list_query(SharedString::new());
         {
             let mut list = crate::sc::history_list();
-            if app.get_service() == 2 {
-                list.retain(|t| t.id.starts_with("yt:"));
-            } else {
-                list.retain(|t| !t.id.starts_with("yt:"));
+            match app.get_service() {
+                2 => list.retain(|t| t.id.starts_with("yt:")),
+                3 => list.retain(|t| t.id.starts_with("vk:")),
+                _ => list.retain(|t| !t.id.starts_with("yt:") && !t.id.starts_with("vk:")),
             }
             let mut st = self.st.borrow_mut();
             st.sc_gen += 1;
@@ -642,6 +782,32 @@ impl Ctx {
                                 secs.iter().map(|s| format!("{} ({})", s.title, s.cards.len())).collect::<Vec<_>>().join(", ")
                             ));
                             app.set_sc_sections(c.yt_sections_model(&secs));
+                        }
+                        Err(e) => app.set_sc_error(e.into()),
+                    }
+                }));
+            });
+            return;
+        }
+        if app.get_service() == 3 {
+            if !crate::vk::is_logged_in() {
+                app.set_sc_loading(false);
+                app.set_sc_empty("Войдите во ВКонтакте, чтобы увидеть свою музыку".into());
+                return;
+            }
+            crate::net::background(move || {
+                let res = crate::vk::playlists();
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                    if c.st.borrow().sc_gen != gen {
+                        return;
+                    }
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    app.set_sc_loading(false);
+                    match res {
+                        Ok(pls) => {
+                            c.st.borrow_mut().sc_playlists = pls.clone();
+                            app.set_sc_playlists(c.sc_playlist_model(&pls));
                         }
                         Err(e) => app.set_sc_error(e.into()),
                     }
@@ -724,7 +890,13 @@ impl Ctx {
             self.player.send(Cmd::PlayPause);
             return;
         }
-        let (src_id, src_title) = if t.id.starts_with("yt:") { ("yt", "YouTube Music") } else { ("sc", "SoundCloud") };
+        let (src_id, src_title) = if t.id.starts_with("yt:") {
+            ("yt", "YouTube Music")
+        } else if t.id.starts_with("vk:") {
+            ("vk", "VK Музыка")
+        } else {
+            ("sc", "SoundCloud")
+        };
         self.player.send(Cmd::PlayList {
             source: Source::List { kind: ListKind::Tracks, id: src_id.into(), title: src_title.into() },
             tracks: tracks.into(),
@@ -737,7 +909,8 @@ impl Ctx {
 
     pub(super) fn sc_toggle_like(self: &Rc<Self>, t: Track) {
         let is_yt = t.id.starts_with("yt:");
-        if !t.id.starts_with("sc:") && !is_yt {
+        let is_vk = t.id.starts_with("vk:");
+        if !t.id.starts_with("sc:") && !is_yt && !is_vk {
             return;
         }
         let liked = !crate::sc::is_liked(&t.id);
@@ -749,6 +922,15 @@ impl Ctx {
                 // YouTube Music: не сохраняем локально, если сервер отклонил лайк
                 // (иначе «Мне нравится» расходится с аккаунтом и локальные лайки теряются).
                 match crate::yt::set_like(&t.id, liked) {
+                    Ok(()) => {
+                        crate::sc::set_local_like(&t, liked);
+                        (true, Ok(()))
+                    }
+                    Err(e) => (false, Err(e)),
+                }
+            } else if is_vk {
+                // ВКонтакте: «Мне нравится» = «Моя музыка» (audio.add / audio.delete).
+                match crate::vk::set_like(&t, liked) {
                     Ok(()) => {
                         crate::sc::set_local_like(&t, liked);
                         (true, Ok(()))
@@ -770,7 +952,11 @@ impl Ctx {
                             Ok(()) => String::new(),
                         };
                         c.toast(msg);
-                        c.yt_refresh_account();
+                        if is_vk {
+                            c.sc_refresh_account();
+                        } else {
+                            c.yt_refresh_account();
+                        }
                         return;
                     }
                     for model in [app.get_sc_tracks(), app.get_sc_list_tracks()] {
@@ -797,7 +983,13 @@ impl Ctx {
                         }
                         Ok(()) => {
                             let msg = if liked {
-                                format!("Трек «{}» добавлен в «Мне нравится»", t.title)
+                                if is_vk {
+                                    format!("Трек «{}» добавлен в «Мою музыку»", t.title)
+                                } else {
+                                    format!("Трек «{}» добавлен в «Мне нравится»", t.title)
+                                }
+                            } else if is_vk {
+                                format!("Трек «{}» убран из «Моей музыки»", t.title)
                             } else {
                                 format!("Трек «{}» убран из «Мне нравится»", t.title)
                             };
@@ -809,6 +1001,8 @@ impl Ctx {
                     // с задержкой и мог бы вернуть старую строку с прежним сердечком.
                     if app.get_page() == Page::ScFavorites && !is_yt {
                         c.sc_load_favorites();
+                    } else if app.get_page() == Page::ScPlaylists && is_vk {
+                        c.sc_load_playlists();
                     }
                 });
             });
@@ -881,6 +1075,10 @@ impl Ctx {
         if app.get_sc_login_busy() {
             return;
         }
+        if app.get_service() == 3 {
+            self.sc_login_vk();
+            return;
+        }
         app.set_sc_login_busy(true);
         app.set_sc_login_error(SharedString::new());
         crate::net::background(move || {
@@ -902,7 +1100,147 @@ impl Ctx {
         });
     }
 
+    /// Вход ВКонтакте по QR-коду VK ID (как в Meridius): begin_login → опрос каждые 3 с →
+    /// при защите входа ждём 6-значный код из приложения → web_token.
+    fn sc_login_vk(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_sc_login_busy(true);
+        app.set_sc_login_error(SharedString::new());
+        app.set_sc_login_code_required(false);
+        app.set_sc_login_code(SharedString::new());
+        app.set_sc_login_status(SharedString::from("Готовим QR-код…"));
+        crate::net::background(move || {
+            let (gen, url) = match crate::vk::begin_login() {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                        let ui = c.ui();
+                        let app = ui.global::<App>();
+                        app.set_sc_login_busy(false);
+                        app.set_sc_login_status(SharedString::new());
+                        app.set_sc_login_error(e.into());
+                    }));
+                    return;
+                }
+            };
+            let qr = vk_qr_image(&url);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                let ui = c.ui();
+                let app = ui.global::<App>();
+                if let Some(buf) = qr {
+                    app.set_sc_login_qr(slint::Image::from_rgba8(buf));
+                }
+                app.set_sc_login_status(SharedString::from("Отсканируйте QR-код приложением ВКонтакте"));
+            }));
+            let mut code_shown = false;
+            loop {
+                if !crate::vk::is_pending(gen) {
+                    let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                        let ui = c.ui();
+                        let app = ui.global::<App>();
+                        app.set_sc_login_busy(false);
+                        app.set_sc_login_code_required(false);
+                        app.set_sc_login_status(SharedString::new());
+                    }));
+                    return;
+                }
+                match crate::vk::poll_login(gen) {
+                    Ok(crate::vk::LoginPoll::Waiting) => {
+                        std::thread::sleep(Duration::from_millis(3000));
+                    }
+                    Ok(crate::vk::LoginPoll::CodeRequired) => {
+                        if !code_shown {
+                            code_shown = true;
+                            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                                let ui = c.ui();
+                                let app = ui.global::<App>();
+                                app.set_sc_login_code_required(true);
+                                app.set_sc_login_status(SharedString::from(
+                                    "Введите код подтверждения из приложения ВКонтакте",
+                                ));
+                            }));
+                        }
+                        match crate::vk::wait_code(gen, Duration::from_secs(120)) {
+                            Some(code) => {
+                                code_shown = false;
+                                match crate::vk::validate_code(gen, &code) {
+                                    Ok(()) => {
+                                        let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                                            let ui = c.ui();
+                                            let app = ui.global::<App>();
+                                            app.set_sc_login_code_required(false);
+                                            app.set_sc_login_code(SharedString::new());
+                                            app.set_sc_login_status(SharedString::from("Код принят, подтверждаем вход…"));
+                                        }));
+                                    }
+                                    Err(e) => {
+                                        let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                                            let ui = c.ui();
+                                            let app = ui.global::<App>();
+                                            app.set_sc_login_code(SharedString::new());
+                                            app.set_sc_login_error(e.into());
+                                        }));
+                                    }
+                                }
+                            }
+                            None => {
+                                if crate::vk::is_pending(gen) {
+                                    crate::vk::cancel_login();
+                                }
+                            }
+                        }
+                    }
+                    Ok(crate::vk::LoginPoll::Done) => {
+                        let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                            let ui = c.ui();
+                            let app = ui.global::<App>();
+                            app.set_sc_login_busy(false);
+                            app.set_sc_login_code_required(false);
+                            app.set_sc_login_status(SharedString::new());
+                            c.sc_refresh_account();
+                            c.toast("ВКонтакте подключён");
+                            c.navigate(Page::ScPlaylists, None, true);
+                        }));
+                        return;
+                    }
+                    Err(e) => {
+                        let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                            let ui = c.ui();
+                            let app = ui.global::<App>();
+                            app.set_sc_login_busy(false);
+                            app.set_sc_login_code_required(false);
+                            app.set_sc_login_status(SharedString::new());
+                            app.set_sc_login_error(e.into());
+                        }));
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    pub(super) fn sc_submit_login_code(self: &Rc<Self>, code: &str) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_service() != 3 {
+            return;
+        }
+        let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+        if code.is_empty() {
+            app.set_sc_login_error(SharedString::from("Введите код подтверждения"));
+            return;
+        }
+        app.set_sc_login_error(SharedString::new());
+        if !crate::vk::submit_code_current(&code) {
+            app.set_sc_login_error(SharedString::from("Вход уже не ожидается — нажмите «Войти» заново"));
+        }
+    }
+
     pub(super) fn sc_login_with_url(self: &Rc<Self>, url: &str) {
+        if self.ui().global::<App>().get_service() == 3 {
+            return;
+        }
         let url = url.trim().to_string();
         if url.is_empty() {
             return;
@@ -933,9 +1271,14 @@ impl Ctx {
     }
 
     pub(super) fn sc_logout(self: &Rc<Self>) {
-        crate::sc::logout();
+        let is_vk = self.ui().global::<App>().get_service() == 3;
+        if is_vk {
+            crate::vk::logout();
+        } else {
+            crate::sc::logout();
+        }
         self.sc_refresh_account();
-        self.toast("Вы вышли из SoundCloud");
+        self.toast(if is_vk { "Вы вышли из ВКонтакте" } else { "Вы вышли из SoundCloud" });
         if self.ui().global::<App>().get_page() == Page::ScFavorites {
             self.sc_load_favorites();
         } else if self.ui().global::<App>().get_page() == Page::ScPlaylists {
@@ -979,12 +1322,12 @@ impl Ctx {
     }
 
     pub(super) fn set_service_enabled(self: &Rc<Self>, svc: i32, on: bool) {
-        if !(0..=2).contains(&svc) {
+        if !(0..=3).contains(&svc) {
             return;
         }
         let count_enabled = {
             let st = self.st.borrow();
-            [st.cfg.service_yandex, st.cfg.service_soundcloud, st.cfg.service_youtube].iter().filter(|x| **x).count()
+            [st.cfg.service_yandex, st.cfg.service_soundcloud, st.cfg.service_youtube, st.cfg.service_vk].iter().filter(|x| **x).count()
         };
         {
             let mut st = self.st.borrow_mut();
@@ -996,7 +1339,8 @@ impl Ctx {
             match svc {
                 0 => st.cfg.service_yandex = on,
                 1 => st.cfg.service_soundcloud = on,
-                _ => st.cfg.service_youtube = on,
+                2 => st.cfg.service_youtube = on,
+                _ => st.cfg.service_vk = on,
             }
             st.cfg.services_initialized = true;
             st.cfg.save();
@@ -1011,9 +1355,10 @@ impl Ctx {
         app.set_service_yandex_enabled(cfg.service_yandex);
         app.set_service_soundcloud_enabled(cfg.service_soundcloud);
         app.set_service_youtube_enabled(cfg.service_youtube);
+        app.set_service_vk_enabled(cfg.service_vk);
         let current = app.get_service();
         if !cfg.service_enabled(current) {
-            let target = (0..=2).find(|&s| s != current && cfg.service_enabled(s)).unwrap_or(current);
+            let target = (0..=3).find(|&s| s != current && cfg.service_enabled(s)).unwrap_or(current);
             if target == 0 && self.st.borrow().uid.is_empty() {
                 app.set_service(0);
                 crate::sc::set_last_service(0);
@@ -1096,6 +1441,36 @@ impl Ctx {
     }
 }
 
+/// QR-код ссылки входа VK ID → пиксели для Slint (поле 2 модуля). Сам `slint::Image`
+/// создаётся в потоке UI, поэтому отдаём буфер пикселей.
+fn vk_qr_image(url: &str) -> Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>> {
+    let qr = qrcode::QrCode::with_error_correction_level(url.as_bytes(), qrcode::EcLevel::M).ok()?;
+    let n = qr.width();
+    let quiet = 2usize;
+    let total = n + quiet * 2;
+    let scale = (180 + total - 1) / total;
+    let size = (total * scale) as u32;
+    let colors = qr.to_colors();
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(size, size);
+    let slice = buf.make_mut_slice();
+    slice.fill(slint::Rgba8Pixel { r: 255, g: 255, b: 255, a: 255 });
+    let dark = slint::Rgba8Pixel { r: 0, g: 0, b: 0, a: 255 };
+    for y in 0..n {
+        for x in 0..n {
+            if colors[y * n + x] == qrcode::Color::Dark {
+                for dy in 0..scale {
+                    let py = (quiet + y) * scale + dy;
+                    for dx in 0..scale {
+                        let px = (quiet + x) * scale + dx;
+                        slice[py * size as usize + px] = dark;
+                    }
+                }
+            }
+        }
+    }
+    Some(buf)
+}
+
 pub(super) fn register(app: &App) {
     app.on_service_select(|svc| with_ctx(|c| c.service(svc)));
     app.on_set_service_enabled(|svc, on| with_ctx(|c| c.set_service_enabled(svc, on)));
@@ -1103,7 +1478,7 @@ pub(super) fn register(app: &App) {
     app.on_yt_set_proxy_url(|url| with_ctx(|c| c.yt_set_proxy_url(url.to_string())));
     app.on_yt_install_tools(|| with_ctx(|c| c.yt_install_tools()));
     app.on_sc_open_home(|| with_ctx(|c| {
-        if c.ui().global::<App>().get_service() == 2 {
+        if matches!(c.ui().global::<App>().get_service(), 2 | 3) {
             c.navigate(Page::ScPlaylists, None, true);
         } else {
             c.navigate(Page::ScHome, None, true);
@@ -1151,6 +1526,7 @@ pub(super) fn register(app: &App) {
     app.on_sc_open_track(|block, i| with_ctx(|c| c.sc_play(block, i)));
     app.on_sc_login(|| with_ctx(|c| c.sc_login()));
     app.on_sc_login_link(|url| with_ctx(|c| c.sc_login_with_url(url.as_str())));
+    app.on_sc_login_code_submit(|code| with_ctx(|c| c.sc_submit_login_code(code.as_str())));
     app.on_sc_logout(|| with_ctx(|c| c.sc_logout()));
     app.on_yt_login(|browser| with_ctx(|c| c.yt_login(browser.to_string())));
     app.on_yt_logout(|| with_ctx(|c| c.yt_logout()));

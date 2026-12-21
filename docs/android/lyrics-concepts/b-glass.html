@@ -1,0 +1,44 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:822px;height:1828px;overflow:hidden;background:#0b0b0e;color:#fff;font-family:'Segoe UI',Roboto,Arial,sans-serif;position:relative}
+.bg{position:absolute;inset:-80px;background:
+ radial-gradient(500px 500px at 25% 25%, rgba(255,219,77,.55), transparent 65%),
+ radial-gradient(600px 600px at 80% 70%, rgba(255,90,60,.45), transparent 65%),
+ radial-gradient(500px 500px at 45% 95%, rgba(90,60,255,.4), transparent 65%);filter:blur(30px);transform:scale(1.15)}
+.veil{position:absolute;inset:0;background:rgba(8,8,12,.55)}
+.lbl{position:absolute;left:0;right:0;top:20px;text-align:center;font-size:20px;font-weight:700;letter-spacing:3px;color:rgba(255,255,255,.4);text-transform:uppercase}
+.top{position:absolute;top:96px;left:48px;right:48px;text-align:center}
+.art{width:320px;height:320px;margin:0 auto;border-radius:28px;background:linear-gradient(135deg,#ffdb4d,#ff7a2f 60%,#7a3cff);box-shadow:0 24px 70px rgba(0,0,0,.55)}
+.tt{font-size:36px;font-weight:800;margin-top:34px}
+.ta{font-size:26px;color:rgba(255,255,255,.55);margin-top:8px}
+.card{position:absolute;left:44px;right:44px;top:640px;bottom:250px;border-radius:44px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(30px);padding:56px 48px;overflow:hidden}
+.card::after{content:"";position:absolute;left:0;right:0;bottom:0;height:220px;background:linear-gradient(180deg,transparent,rgba(10,10,14,.9))}
+.l{font-weight:800;letter-spacing:-.5px;line-height:1.22;margin:0 0 40px;font-size:42px;color:rgba(255,255,255,.28)}
+.act{color:#ffdb4d;font-size:50px;position:relative;padding-left:28px}
+.act::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:10px;border-radius:5px;background:#ffdb4d;box-shadow:0 0 26px rgba(255,219,77,.8)}
+.kara{height:8px;border-radius:4px;background:rgba(255,255,255,.16);margin:-22px 0 40px 28px;width:70%}
+.kara i{display:block;height:100%;width:56%;border-radius:4px;background:#ffdb4d}
+.lbl2{position:absolute;left:44px;top:1500px;font-size:20px;letter-spacing:2px;color:rgba(255,255,255,.35);text-transform:uppercase}
+.acts{position:absolute;left:44px;right:44px;bottom:60px;display:flex;justify-content:space-between;align-items:center}
+.ico{width:76px;height:76px;fill:rgba(255,255,255,.85)}
+.play{width:140px;height:140px;border-radius:50%;background:#ffdb4d;display:flex;align-items:center;justify-content:center;box-shadow:0 14px 50px rgba(255,219,77,.4)}
+.play svg{width:58px;height:58px;fill:#111}
+</style></head><body>
+<div class="bg"></div><div class="veil"></div>
+<div class="lbl">B · стеклянная карточка</div>
+<div class="top"><div class="art"></div><div class="tt">Название трека</div><div class="ta">Исполнитель</div></div>
+<div class="card">
+  <div class="l">Тёплый свет и тишина</div>
+  <div class="l act">И каждый день как будто заново</div>
+  <div class="kara"><i></i></div>
+  <div class="l">Мы собираем города из слов</div>
+  <div class="l">И небо падает к ногам</div>
+  <div class="l">Я помню, как всё начиналось</div>
+</div>
+<div class="lbl2">B · карточка, акцент = цвет обложки</div>
+<div class="acts">
+  <svg class="ico" viewBox="0 0 24 24"><path d="M6 5v14l8-7zM16 5v14l6-7z"/></svg>
+  <div class="play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>
+  <svg class="ico" viewBox="0 0 24 24"><path d="M18 5v14l-8-7zM8 5v14L2 12z"/></svg>
+</div>
+</body></html>

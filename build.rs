@@ -18,8 +18,13 @@ fn main() {
         println!("cargo:rustc-link-search=native={directory}");
         println!("cargo:rustc-link-lib=static=clang_rt.osx");
     }
+    let root = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        "ui/mobile/app.slint"
+    } else {
+        "ui/app.slint"
+    };
     slint_build::compile_with_config(
-        "ui/app.slint",
+        root,
         slint_build::CompilerConfiguration::new().with_style("fluent".into()),
     )
     .unwrap();

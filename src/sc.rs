@@ -390,14 +390,19 @@ fn parse_query(query: &str) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
-fn open_browser(url: &str) {
+pub(crate) fn open_browser(url: &str) {
     #[cfg(target_os = "windows")]
     let spawned = std::process::Command::new("rundll32")
         .args(["url.dll,FileProtocolHandler", url])
         .spawn();
     #[cfg(target_os = "macos")]
     let spawned = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    let spawned: Result<(), std::io::Error> = {
+        crate::sys::open_url(url);
+        Ok(())
+    };
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     let spawned = std::process::Command::new("xdg-open").arg(url).spawn();
     if let Err(e) = spawned {
         let _ = crate::config::log(format!("SoundCloud: браузер не открылся ({e}), ссылка: {url}"));
@@ -508,7 +513,7 @@ fn fresh_token() -> Res<Option<String>> {
 
 /// Текст из буфера обмена (Windows; в остальных ОС пусто).
 #[cfg(target_os = "windows")]
-fn read_clipboard() -> String {
+pub(crate) fn read_clipboard() -> String {
     #[link(name = "user32")]
     extern "system" {
         fn OpenClipboard(h: isize) -> i32;
@@ -545,8 +550,13 @@ fn read_clipboard() -> String {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-fn read_clipboard() -> String {
+#[cfg(target_os = "android")]
+pub(crate) fn read_clipboard() -> String {
+    crate::sys::read_clipboard()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
+pub(crate) fn read_clipboard() -> String {
     String::new()
 }
 
@@ -620,6 +630,18 @@ pub fn login_with_url(url: &str) -> Res<()> {
     complete_login(url)
 }
 
+/// Начать вход через браузер: запомнить PKCE-пару и вернуть ссылку авторизации.
+/// Дальше пользователь открывает ссылку сам, а `login_with_url` принимает callback-адрес.
+pub fn begin_login() -> Res<String> {
+    let (verifier, challenge) = pkce_pair();
+    let state = random_b64(16);
+    *PENDING_LOGIN.lock().unwrap() = Some((verifier, state.clone()));
+    Ok(format!(
+        "{AUTHORIZE}?client_id={LOGIN_CLIENT_ID}&redirect_uri={}&response_type=code&code_challenge={challenge}&code_challenge_method=S256&state={state}",
+        pct_encode(REDIRECT_URI)
+    ))
+}
+
 /// Вход через системный браузер: PKCE, redirect — `https://soundcloud.com/signin/callback`
 /// (у этого client_id зарегистрирован только такой адрес, loopback он отклоняет).
 /// Страница callback код не принимает, поэтому после входа пользователь копирует адрес
@@ -628,13 +650,8 @@ pub fn login_with_url(url: &str) -> Res<()> {
 pub fn login() -> Res<()> {
     #[cfg(not(target_os = "windows"))]
     return Err("SoundCloud: автоматический вход по буферу обмена есть только в Windows — скопируйте адрес из браузера и вставьте его на странице входа".into());
-    let (verifier, challenge) = pkce_pair();
-    let state = random_b64(16);
-    *PENDING_LOGIN.lock().unwrap() = Some((verifier, state.clone()));
-    let url = format!(
-        "{AUTHORIZE}?client_id={LOGIN_CLIENT_ID}&redirect_uri={}&response_type=code&code_challenge={challenge}&code_challenge_method=S256&state={state}",
-        pct_encode(REDIRECT_URI)
-    );
+    let url = begin_login()?;
+    let state = PENDING_LOGIN.lock().unwrap().as_ref().map(|(_, s)| s.clone()).unwrap_or_default();
     let _ = crate::config::log("SoundCloud: открываю браузер для входа");
     open_browser(&url);
 
@@ -1014,8 +1031,23 @@ fn liked_ids() -> Vec<String> {
         .unwrap()
         .liked
         .iter()
-        .map(|s| if s.id.starts_with("yt:") { format!("sc:{}", s.id) } else { s.id.clone() })
+        .map(|s| if s.id.starts_with("yt:") || s.id.starts_with("vk:") { format!("sc:{}", s.id) } else { s.id.clone() })
         .collect()
+}
+
+pub fn sync_vk_likes(tracks: &[Track]) {
+    with_file(|f| {
+        let rest: Vec<ScSavedTrack> = f
+            .liked
+            .iter()
+            .filter(|x| !x.id.starts_with("vk:") && !x.id.starts_with("sc:vk:"))
+            .cloned()
+            .collect();
+        let mut merged: Vec<ScSavedTrack> = tracks.iter().map(ScSavedTrack::from_track).collect();
+        merged.extend(rest);
+        f.liked = merged;
+    });
+    sync_likes_cache();
 }
 
 fn sync_likes_cache() {
@@ -1074,7 +1106,7 @@ pub fn liked_tracks() -> Res<Vec<Track>> {
                     sync_likes_cache();
                     return Ok(local_likes()
                         .into_iter()
-                        .filter(|t| !t.id.starts_with("yt:") && !t.id.starts_with("sc:yt:"))
+                        .filter(|t| !t.id.starts_with("yt:") && !t.id.starts_with("sc:yt:") && !t.id.starts_with("vk:"))
                         .collect());
                 }
                 Err(e) => crate::config::log(format!("SoundCloud: лайки из аккаунта не загрузились ({e}), беру локальные")),
@@ -1082,7 +1114,10 @@ pub fn liked_tracks() -> Res<Vec<Track>> {
         }
     }
     sync_likes_cache();
-    Ok(local_likes())
+    Ok(local_likes()
+        .into_iter()
+        .filter(|t| !t.id.starts_with("yt:") && !t.id.starts_with("sc:yt:") && !t.id.starts_with("vk:"))
+        .collect())
 }
 
 pub fn is_liked(track_id: &str) -> bool {

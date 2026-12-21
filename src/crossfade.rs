@@ -5,6 +5,10 @@ mod arrangement;
 mod bridge;
 mod harmony;
 mod meter;
+#[cfg(not(target_os = "android"))]
+pub(crate) mod models;
+#[cfg(target_os = "android")]
+#[path = "crossfade/models_android.rs"]
 pub(crate) mod models;
 mod rhythm;
 mod spectral;

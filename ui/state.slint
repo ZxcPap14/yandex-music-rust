@@ -211,6 +211,10 @@ export global App {
     // Установщик скачивается.
     in property <bool> update-busy;
     callback update-install();
+    // Ручная проверка из настроек: идёт запрос к GitHub и её последний результат.
+    in property <bool> update-checking;
+    in property <string> update-status;
+    callback update-check();
     // «Что изменилось»: сравнение запущенной и новой версии на GitHub.
     callback update-changes();
     // «Проверять обновления» в настройках.
@@ -658,11 +662,12 @@ export global App {
     callback toggle-mini();
     callback close();
 
-    // Режим SoundCloud: второй сервис в том же окне (service: 0 — Яндекс, 1 — SoundCloud, 2 — YouTube Music).
+    // Режим SoundCloud: второй сервис в том же окне (service: 0 — Яндекс, 1 — SoundCloud, 2 — YouTube Music, 3 — ВКонтакте).
     in-out property <int> service: 0;
     in-out property <bool> service-yandex-enabled: true;
     in-out property <bool> service-soundcloud-enabled: true;
     in-out property <bool> service-youtube-enabled: true;
+    in-out property <bool> service-vk-enabled: true;
     callback set-service-enabled(int, bool);
     in-out property <string> yt-connection-mode: "auto";
     in-out property <string> yt-proxy-url: "http://127.0.0.1:12334";
@@ -693,6 +698,11 @@ export global App {
     in property <bool> sc-login-busy;
     in property <string> sc-login-error;
     in-out property <string> sc-login-url;
+    // Вход ВКонтакте через QR-код VK ID.
+    in property <image> sc-login-qr;
+    in property <bool> sc-login-code-required;
+    in property <string> sc-login-status;
+    in-out property <string> sc-login-code;
     in-out property <string> sc-list-query;
     in property <string> sc-cache-info;
     in property <bool> sc-has-cache;
@@ -733,6 +743,7 @@ export global App {
     callback sc-open-track(int, int);
     callback sc-login();
     callback sc-login-link(string);
+    callback sc-login-code-submit(string);
     callback sc-logout();
     callback sc-clear-history();
     callback sc-retry();

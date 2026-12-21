@@ -1,0 +1,73 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:822px;height:1828px;overflow:hidden;background:#1f1f1f;color:#fff;font-family:'Segoe UI',Roboto,Arial,sans-serif;position:relative}
+.lbl{position:absolute;left:0;right:0;top:14px;text-align:center;font-size:18px;font-weight:700;letter-spacing:3px;color:rgba(255,255,255,.35);text-transform:uppercase;z-index:5}
+/* верхняя плашка плеера: 96dp */
+.topbar{position:absolute;left:0;top:0;width:100%;height:192px}
+.topbar .chev{position:absolute;left:0;top:88px;width:104px;height:104px;display:flex;align-items:center;justify-content:center}
+.topbar .chev svg{width:44px;height:44px;fill:none;stroke:#fff;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.topbar .src{position:absolute;left:104px;top:126px;width:614px;text-align:center;font-size:28px;font-weight:500;color:rgba(255,255,255,.9)}
+/* панель текста на месте обложки: 355x355dp @ (28,124) */
+.panel{position:absolute;left:56px;top:248px;width:710px;height:710px;border-radius:24px;background:rgba(255,255,255,.08);overflow:hidden}
+.panel .lines{position:absolute;left:48px;top:80px;width:614px;display:flex;flex-direction:column;gap:48px;text-align:center}
+.panel .l{font-weight:700;font-size:64px;line-height:1.15;letter-spacing:-.5px}
+.panel .act{color:#fff}
+.panel .fut{color:rgba(255,255,255,.25)}
+.panel .fs{position:absolute;right:16px;top:16px;width:72px;height:72px;display:flex;align-items:center;justify-content:center;opacity:.6}
+.panel .fs svg{width:36px;height:36px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round}
+/* инфо-блок: x 0..822, y 958 */
+.info{position:absolute;left:0;top:958px;width:822px;height:600px}
+.mini{position:absolute;left:56px;top:48px;width:104px;height:104px;border-radius:52px;background:linear-gradient(135deg,#ffdb4d,#ff7a2f 60%,#7a3cff)}
+.tt{position:absolute;left:184px;top:50px;width:340px;font-size:42px;font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ta{position:absolute;left:184px;top:102px;width:340px;font-size:34px;color:rgba(255,255,255,.5);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.btnr{position:absolute;top:54px;width:88px;height:88px;display:flex;align-items:center;justify-content:center}
+.btnr svg{width:48px;height:48px;fill:none;stroke:#ffdb4d;stroke-width:2.6;stroke-linecap:round}
+.btnr.b2 svg{stroke:rgba(255,255,255,.9)}
+.seek{position:absolute;left:56px;top:1134px;width:710px;height:80px}
+.seek .tr{position:absolute;left:0;top:31px;width:100%;height:3px;border-radius:2px;background:rgba(255,255,255,.2)}
+.seek .fl{position:absolute;left:0;top:31px;width:38%;height:3px;border-radius:2px;background:#ffdb4d}
+.seek .kn{position:absolute;left:38%;top:23px;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:#fff}
+.tm{position:absolute;top:1178px;font-size:28px;color:rgba(255,255,255,.5)}
+.tm.l{left:56px}.tm.r{right:56px}
+.ctl{position:absolute;top:1259px;width:88px;height:88px;display:flex;align-items:center;justify-content:center}
+.ctl svg{width:56px;height:56px;fill:rgba(255,255,255,.85)}
+.ctl.dis{left:34px}.ctl.prv{left:630px}.ctl.nxt{left:507px}.ctl.like{left:695px}
+.play{position:absolute;left:347px;top:1243px;width:128px;height:128px;border-radius:64px;background:#ffdb4d;display:flex;align-items:center;justify-content:center}
+.play svg{width:56px;height:56px;fill:#111}
+.pill{position:absolute;top:1451px;width:72px;height:72px;border-radius:36px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center}
+.pill svg{width:38px;height:38px;fill:none;stroke:rgba(255,255,255,.85);stroke-width:2.4;stroke-linecap:round}
+.pill.a svg{stroke:#ffdb4d}
+.pill.p1{left:56px}.pill.p2{left:375px}.pill.p3{left:694px}
+.cap{position:absolute;left:32px;right:32px;bottom:24px;text-align:center;font-size:20px;color:rgba(255,255,255,.45)}
+</style></head><body>
+<div class="lbl">A · в нашем плеере — текст на месте обложки</div>
+<div class="topbar">
+  <div class="chev"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></div>
+  <div class="src">Моя волна</div>
+</div>
+<div class="panel">
+  <div class="fs"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></div>
+  <div class="lines">
+    <div class="l act">И каждый день как будто заново</div>
+    <div class="l fut">Мы собираем города из слов</div>
+    <div class="l fut">И небо падает к ногам</div>
+  </div>
+</div>
+<div class="info">
+  <div class="mini"></div>
+  <div class="tt">Название трека</div>
+  <div class="ta">Исполнитель</div>
+  <div class="btnr" style="left:518px"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></div>
+  <div class="btnr b2" style="left:614px"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></svg></div>
+</div>
+<div class="seek"><div class="tr"></div><div class="fl"></div><div class="kn"></div></div>
+<div class="tm l">1:42</div><div class="tm r">3:50</div>
+<div class="ctl dis"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" stroke="rgba(255,255,255,.8)" stroke-width="2.6" stroke-linecap="round"/></svg></div>
+<div class="ctl prv"><svg viewBox="0 0 24 24"><path d="M6 5v14l8-7zM16 5v14l6-7z"/></svg></div>
+<div class="play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>
+<div class="ctl nxt"><svg viewBox="0 0 24 24"><path d="M18 5v14l-8-7zM8 5v14L2 12z"/></svg></div>
+<div class="ctl like"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.5-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.5-9 9-9 9z"/></svg></div>
+<div class="pill p1"><svg viewBox="0 0 24 24"><path d="M17 4v10a3 3 0 1 1-2-2.8V6l-6 2v8a3 3 0 1 1-2-2.8V5z"/></svg></div>
+<div class="pill p2 a"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></div>
+<div class="pill p3"><svg viewBox="0 0 24 24"><path d="M16 3l5 5-5 5M21 8H3M8 21l-5-5 5-5M3 16h18"/></svg></div>
+</body></html>

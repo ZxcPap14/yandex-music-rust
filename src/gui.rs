@@ -403,13 +403,13 @@ impl Ctx {
             }
             if cfg!(target_os = "macos") { self.load_wave_words(&t, &s.source); }
         }
-        app.set_liked(if t.id.starts_with("sc:") || t.id.starts_with("yt:") { crate::sc::is_liked(&t.id) } else { self.player.is_liked(&t.id) });
+        app.set_liked(if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") { crate::sc::is_liked(&t.id) } else { self.player.is_liked(&t.id) });
         let changed = self.st.borrow().track_id.as_deref() != Some(t.id.as_str());
         if app.get_track_id().as_str() != t.id {
             app.set_track_id(t.id.clone().into());
         }
         if changed {
-            if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
+            if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") {
                 crate::sc::history_add(&t);
             }
             self.st.borrow_mut().track_id = Some(t.id.clone());
@@ -701,6 +701,9 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         let from = app.get_page();
+        if page != Page::ScLogin {
+            crate::vk::cancel_login();
+        }
         if let Some(net) = self.st.borrow().net.clone() {
             if let Some(k) = key.as_deref() { net.retry_failed(k); }
             match page {
@@ -1107,7 +1110,7 @@ impl Ctx {
             artists: t.artists.clone().into(),
             duration: if dur_ms == 0 { String::new() } else { mm_ss(dur_ms) }.into(),
             cover: Image::default(),
-            liked: if t.id.starts_with("sc:") || t.id.starts_with("yt:") { crate::sc::is_liked(&t.id) } else { player.is_liked(&t.id) },
+            liked: if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") { crate::sc::is_liked(&t.id) } else { player.is_liked(&t.id) },
             explicit: t.explicit,
             available: true,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
@@ -1819,8 +1822,41 @@ thread_local! {
     static UPDATE: RefCell<Option<crate::update::Release>> = const { RefCell::new(None) };
 }
 
+/// Ручная проверка обновлений уже идёт (одна за раз).
+static UPDATE_CHECKING: AtomicBool = AtomicBool::new(false);
+
 /// Проверка обновлений в фоне (первая — через 10 с после запуска) и кнопка «Обновить» в тосте.
 fn start_updates(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    ui.global::<App>().on_update_check(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if UPDATE_CHECKING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        ui.global::<App>().set_update_checking(true);
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let res = crate::update::check();
+            let sent = slint::invoke_from_event_loop(move || {
+                UPDATE_CHECKING.store(false, Ordering::Release);
+                let Some(ui) = weak.upgrade() else { return };
+                let app = ui.global::<App>();
+                app.set_update_checking(false);
+                match res {
+                    Ok(None) => app.set_update_status(format!("Установлена последняя версия ({})", env!("CARGO_PKG_VERSION")).into()),
+                    Ok(Some(r)) => {
+                        app.set_update_status(format!("Доступна версия {}", r.version).into());
+                        app.set_update_version(r.version.clone().into());
+                        UPDATE.with(|u| *u.borrow_mut() = Some(r));
+                    }
+                    Err(e) => app.set_update_status(format!("Не удалось проверить: {e}").into()),
+                }
+            });
+            if sent.is_err() {
+                UPDATE_CHECKING.store(false, Ordering::Release);
+            }
+        });
+    });
     if !crate::update::AVAILABLE {
         return;
     }
@@ -1828,7 +1864,7 @@ fn start_updates(ui: &AppWindow) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(10));
         loop {
-            if !crate::update::ENABLED.load(Ordering::Relaxed) {
+            if !crate::update::ENABLED.load(Ordering::Relaxed) || UPDATE_CHECKING.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_secs(60));
                 continue;
             }
@@ -2046,16 +2082,17 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
                 cfg.services_initialized = true;
                 cfg.save();
                 log(format!(
-                    "Установщик: сервисы Яндекс={} SoundCloud={} YouTube={}",
-                    cfg.service_yandex, cfg.service_soundcloud, cfg.service_youtube
+                    "Установщик: сервисы Яндекс={} SoundCloud={} YouTube={} ВКонтакте={}",
+                    cfg.service_yandex, cfg.service_soundcloud, cfg.service_youtube, cfg.service_vk
                 ));
             }
         }
     }
-    if !(cfg.service_yandex || cfg.service_soundcloud || cfg.service_youtube) {
+    if !(cfg.service_yandex || cfg.service_soundcloud || cfg.service_youtube || cfg.service_vk) {
         cfg.service_yandex = true;
         cfg.service_soundcloud = true;
         cfg.service_youtube = true;
+        cfg.service_vk = true;
         cfg.save();
     }
     crate::yt::set_connection(&cfg.yt_connection_mode, &cfg.yt_proxy_url);
@@ -2101,6 +2138,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     app.set_service_yandex_enabled(cfg.service_yandex);
     app.set_service_soundcloud_enabled(cfg.service_soundcloud);
     app.set_service_youtube_enabled(cfg.service_youtube);
+    app.set_service_vk_enabled(cfg.service_vk);
     app.set_yt_connection_mode(cfg.yt_connection_mode.clone().into());
     app.set_yt_proxy_url(cfg.yt_proxy_url.clone().into());
     app.set_yt_tools_installed(crate::tools::installed());
@@ -2399,11 +2437,13 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     let start_cfg = ctx.st.borrow().cfg.clone();
     let last_svc = crate::sc::last_service();
     let start_svc = if start_cfg.service_enabled(last_svc) {
-        last_svc.clamp(0, 2)
+        last_svc.clamp(0, 3)
     } else if start_cfg.service_soundcloud {
         1
     } else if start_cfg.service_youtube {
         2
+    } else if start_cfg.service_vk {
+        3
     } else {
         0
     };
@@ -2413,6 +2453,13 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
         with_ctx(|c| c.sc_refresh_account());
     } else if start_svc == 2 {
         app.set_service(2);
+        app.set_page(Page::ScPlaylists);
+        with_ctx(|c| {
+            c.sc_refresh_account();
+            c.sc_load_playlists();
+        });
+    } else if start_svc == 3 {
+        app.set_service(3);
         app.set_page(Page::ScPlaylists);
         with_ctx(|c| {
             c.sc_refresh_account();
@@ -2707,7 +2754,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
         app.set_logged_out(false);
     } else if let Some(cfg) = saved_login {
         Timer::single_shot(Duration::ZERO, move || restore_login(cfg));
-    } else if yandex_login_skipped && matches!(last_svc, 1 | 2) {
+    } else if yandex_login_skipped && matches!(last_svc, 1 | 2 | 3) {
         // Вход в Яндекс пропущен ранее — сразу открываем выбранный сервис без экрана входа.
         app.set_logged_out(false);
     } else {
@@ -3107,7 +3154,7 @@ impl Ctx {
     }
 
     fn login_choose(self: &Rc<Self>, svc: i32) {
-        if !(0..=2).contains(&svc) || !self.st.borrow().cfg.service_enabled(svc) {
+        if !(0..=3).contains(&svc) || !self.st.borrow().cfg.service_enabled(svc) {
             return;
         }
         let ui = self.ui();
@@ -3124,7 +3171,7 @@ impl Ctx {
                 }
                 self.login_start();
             }
-            1 | 2 => {
+            1 | 2 | 3 => {
                 app.set_login_chooser(false);
                 app.set_restoring_login(false);
                 app.set_login_retry(false);
@@ -3138,7 +3185,7 @@ impl Ctx {
                 app.set_logged_out(false);
                 if app.get_service() == svc {
                     self.sc_refresh_account();
-                    if svc == 2 {
+                    if svc == 2 || svc == 3 {
                         self.navigate(Page::ScPlaylists, None, true);
                         self.sc_load_playlists();
                     } else {
@@ -3170,7 +3217,7 @@ impl Ctx {
         if app.get_service() == 0 {
             let cfg = self.st.borrow().cfg.clone();
             let last = crate::sc::last_service();
-            let target = [last, 1, 2].into_iter().find(|&s| (1..=2).contains(&s) && cfg.service_enabled(s));
+            let target = [last, 1, 2, 3].into_iter().find(|&s| (1..=3).contains(&s) && cfg.service_enabled(s));
             if let Some(target) = target {
                 self.service(target);
             }
@@ -4459,7 +4506,7 @@ impl Ctx {
         }
         let Some(t) = self.player.state().track else { return };
         let key = format!("lyrics:{}", t.id);
-        if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
+        if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") {
             if self.st.borrow().lyrics_for.as_deref() == Some(key.as_str()) {
                 return;
             }
@@ -4845,8 +4892,8 @@ impl Ctx {
     }
 
     fn like(self: &Rc<Self>, t: Track) {
-        // SoundCloud и YouTube Music лайкаются своими API, не Яндексом.
-        if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
+        // SoundCloud, YouTube Music и ВКонтакте лайкаются своими API, не Яндексом.
+        if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") {
             self.sc_toggle_like(t);
             return;
         }
@@ -4862,6 +4909,10 @@ impl Ctx {
     fn open_sc_artist_ref(self: &Rc<Self>, track_id: &str, artist_id: &str) -> bool {
         let sc = track_id.starts_with("sc:");
         let yt = track_id.starts_with("yt:");
+        if track_id.starts_with("vk:") {
+            // Страниц исполнителей ВКонтакте в приложении нет.
+            return true;
+        }
         if !sc && !yt {
             return false;
         }
@@ -5136,6 +5187,9 @@ fn save_track(api: &Api, dir: &std::path::Path, t: &Track, flac: bool, audio: Op
     // shortcut: SoundCloud не скачивается — у него fMP4 без тегов; добавить, если попросят.
     if t.id.starts_with("sc:") {
         return Err("треки SoundCloud пока не скачиваются".into());
+    }
+    if t.id.starts_with("vk:") {
+        return Err("треки ВКонтакте пока не скачиваются".into());
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stem = track_file_stem(t);
@@ -5505,11 +5559,12 @@ fn register_extra(app: &App) {
             let Some(track) = c.st.borrow().results.get(i).cloned() else { return };
             if c.player.state().track.as_ref().is_some_and(|current| current.id == track.id) {
                 c.player.send(Cmd::PlayPause);
-            } else if track.id.starts_with("sc:") {
-                // У трека SoundCloud нет волны в Яндексе: играем выдачу списком, по кругу.
+            } else if track.id.starts_with("sc:") || track.id.starts_with("vk:") {
+                // У трека SoundCloud/VK нет волны в Яндексе: играем выдачу списком, по кругу.
                 let tracks = c.st.borrow().results.clone();
+                let (sid, stitle) = if track.id.starts_with("vk:") { ("vksearch", "VK Музыка") } else { ("scsearch", "SoundCloud") };
                 c.player.send(Cmd::PlayList {
-                    source: Source::List { kind: ListKind::Tracks, id: "scsearch".into(), title: "SoundCloud".into() },
+                    source: Source::List { kind: ListKind::Tracks, id: sid.into(), title: stitle.into() },
                     tracks: tracks.into(),
                     start: i,
                     selected: true,
@@ -5662,7 +5717,7 @@ fn register_extra(app: &App) {
     app.on_row_open_album(|block, i| {
         with_ctx(|c| {
             let Some(t) = c.row_track(&block, i.max(0) as usize) else { return };
-            if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
+            if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") {
                 return;
             }
             if let Some(a) = t.album_id {

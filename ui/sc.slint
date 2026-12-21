@@ -371,7 +371,7 @@ export component ScNavbar inherits Rectangle {
             x: 12px;
             y: 28px;
             width: parent.width - 24px;
-            text: App.sc-logged-in ? "Аккаунт подключён" : "Вход не выполнен — лайки локальные";
+            text: App.sc-logged-in ? "Аккаунт подключён" : "Вход не выполнен";
             overflow: elide;
             font-size: 10px;
             color: #8d8d95;
@@ -680,17 +680,245 @@ export component YtNavbar inherits Rectangle {
     }
 }
 
+// Левая панель режима ВКонтакте: логотип, поиск, библиотека, переключатель сервиса.
+export component VkNavbar inherits Rectangle {
+    width: 204px;
+
+    ServiceSwitcher {
+        x: 8px;
+        y: parent.height - 104px;
+        width: parent.width - 16px;
+    }
+
+    VerticalLayout {
+        x: 10px;
+        y: 14px;
+        width: parent.width - 20px;
+        height: parent.height - 28px;
+        spacing: 4px;
+
+        Rectangle {
+            height: 52px;
+            Rectangle {
+                x: 4px;
+                y: 10px;
+                width: 34px;
+                height: 34px;
+                border-radius: 10px;
+                background: #0077ff;
+                Text { text: "VK"; font-size: 15px; font-weight: 900; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                x: 46px;
+                y: 0;
+                height: 52px;
+                alignment: start;
+                spacing: 0px;
+                Text { text: "VK"; font-size: 20px; font-weight: 800; vertical-alignment: center; color: #f4f4f5; }
+                Text { text: " Музыка"; font-size: 20px; font-weight: 800; vertical-alignment: center; color: #2787f5; }
+            }
+        }
+
+        ScNavLink {
+            text: "Главная";
+            kind: "home";
+            accent: #2787f5;
+            selected: App.page == Page.sc-playlists || App.page == Page.sc-home;
+            clicked => { App.sc-open-home(); }
+        }
+        ScNavLink {
+            text: "Поиск";
+            kind: "search";
+            accent: #2787f5;
+            kbd: "Ctrl+K";
+            selected: App.page == Page.sc-search || App.page == Page.sc-artist || App.page == Page.sc-playlist;
+            clicked => { App.sc-open-search(); }
+        }
+        Rectangle { height: 8px; }
+        Divider { }
+        Rectangle { height: 4px; }
+
+        SecLabel { text: "БИБЛИОТЕКА"; }
+        ColItem {
+            title: "Моя музыка";
+            sub: App.sc-likes-count > 0 ? App.sc-likes-count + " треков" : "Лайки";
+            bg: @linear-gradient(135deg, #0077ff 0%, #2787f5 100%);
+            kind: "heart";
+            selected: App.page == Page.sc-favorites;
+            clicked => { App.sc-open-favorites(); }
+        }
+        ColItem {
+            title: "Недавно играли";
+            sub: "История";
+            bg: @linear-gradient(135deg, #1d4ed8 0%, #38bdf8 100%);
+            kind: "clock";
+            selected: App.page == Page.sc-history;
+            clicked => { App.sc-open-history(); }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Rectangle { height: 46px; }
+
+        Rectangle {
+            height: 46px;
+            border-radius: 12px;
+            background: ta-vk-prof.has-hover ? #ffffff0d : transparent;
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                width: 38px;
+                height: 38px;
+                border-radius: 19px;
+                background: @linear-gradient(135deg, #0077ff 0%, #1c3d8f 100%);
+                Text { text: "VK"; font-size: 13px; font-weight: 900; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+                if App.sc-user-avatar.width > 0 && App.sc-logged-in: Cover {
+                    width: 38px;
+                    height: 38px;
+                    round: true;
+                    source: App.sc-user-avatar;
+                }
+            }
+            Text {
+                x: 50px;
+                y: 4px;
+                width: parent.width - 54px;
+                text: App.sc-logged-in ? App.sc-user-name : "Войти";
+                overflow: elide;
+                font-size: 12.5px;
+                font-weight: 600;
+                color: #f4f4f5;
+            }
+            Rectangle {
+                x: 50px;
+                y: 22px;
+                width: vk-tag.preferred-width + 14px;
+                height: 16px;
+                border-radius: 8px;
+                background: App.sc-logged-in ? #0077ff24 : #ffffff14;
+                vk-tag := Text {
+                    x: 7px;
+                    y: 0;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: App.sc-logged-in ? "ВКонтакте" : "без аккаунта";
+                    font-size: 9px;
+                    font-weight: 700;
+                    color: App.sc-logged-in ? #9cc4ff : #9a9aa3;
+                }
+            }
+            ta-vk-prof := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.sc-account-toggle(); }
+            }
+        }
+    }
+
+    if App.sc-account-open: Rectangle {
+        x: 8px;
+        y: parent.height - 294px;
+        width: parent.width - 16px;
+        height: 232px;
+        border-radius: 14px;
+        background: #16161a;
+        border-width: 1px;
+        border-color: #ffffff1f;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000080;
+        Text {
+            x: 12px;
+            y: 10px;
+            width: parent.width - 24px;
+            text: App.sc-logged-in ? App.sc-user-name : "ВКонтакте";
+            overflow: elide;
+            font-size: 13px;
+            font-weight: 700;
+            color: #f4f4f5;
+        }
+        Text {
+            x: 12px;
+            y: 28px;
+            width: parent.width - 24px;
+            text: App.sc-logged-in ? "Аккаунт ВКонтакте подключён" : "Вход не выполнен";
+            overflow: elide;
+            font-size: 10px;
+            color: #8d8d95;
+        }
+        Rectangle { x: 6px; y: 48px; width: parent.width - 12px; height: 1px; background: #ffffff14; }
+        if !App.sc-logged-in: Rectangle {
+            x: 6px;
+            y: 54px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: #0077ff;
+            Text { text: "Войти во ВКонтакте"; font-size: 11.5px; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.navigate(Page.sc-login); } }
+        }
+        Rectangle {
+            x: 6px;
+            y: App.sc-logged-in ? 54px : 90px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-vk-fav.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Моя музыка"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            ta-vk-fav := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-favorites(); } }
+        }
+        Rectangle {
+            x: 6px;
+            y: App.sc-logged-in ? 90px : 126px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-vk-hist.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "История"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            ta-vk-hist := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-history(); } }
+        }
+        if App.sc-logged-in: Rectangle {
+            x: 6px;
+            y: 126px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-vk-out.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Выйти из аккаунта"; font-size: 12px; color: #ff8d7a; vertical-alignment: center; }
+            ta-vk-out := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-logout(); } }
+        }
+        Rectangle {
+            x: 6px;
+            y: 162px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-vk-set.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Настройки"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            ta-vk-set := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-settings(); } }
+        }
+        if !App.sc-logged-in: Rectangle {
+            x: 6px;
+            y: 198px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 9px;
+            background: ta-vk-out2.has-hover ? #ffffff10 : transparent;
+            Text { x: 10px; text: "Продолжить без входа"; font-size: 12px; color: #a7a7b0; vertical-alignment: center; }
+            ta-vk-out2 := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; } }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Общие элементы страниц
 // ---------------------------------------------------------------------------
 
 component ScSearchBox inherits Rectangle {
-    in property <string> ph: App.service == 2 ? "Песни, исполнители, клипы — ищем в YouTube Music" : "Исполнитель, трек или жанр — ищем прямо в SoundCloud";
+    in property <string> ph: App.service == 2 ? "Песни, исполнители, клипы — ищем в YouTube Music" : (App.service == 3 ? "Треки и исполнители — ищем во ВКонтакте" : "Исполнитель, трек или жанр — ищем прямо в SoundCloud");
     height: 50px;
     border-radius: 25px;
     background: #1a1a1e;
     border-width: 1px;
-    border-color: field.has-focus ? (App.service == 2 ? #ff0000aa : #ff5500aa) : #ffffff17;
+    border-color: field.has-focus ? (App.service == 2 ? #ff0000aa : (App.service == 3 ? #2787f5aa : #ff5500aa)) : #ffffff17;
     SearchGlyph { x: 16px; y: 15px; ink: #8d8d95; }
     if App.sc-query == "": Text {
         x: 48px;
@@ -783,7 +1011,7 @@ component PillButton inherits Rectangle {
     height: 38px;
     width: lbl.preferred-width + 34px;
     border-radius: 19px;
-    background: primary ? (enabled ? (ta.has-hover ? #ff6a1f : #ff5500) : #ff550066) : (ta.has-hover ? #ffffff14 : transparent);
+    background: primary ? (enabled ? (ta.has-hover ? (App.service == 3 ? #2787f5 : #ff6a1f) : (App.service == 3 ? #0077ff : #ff5500)) : (App.service == 3 ? #0077ff66 : #ff550066)) : (ta.has-hover ? #ffffff14 : transparent);
     border-width: primary ? 0px : 1px;
     border-color: #ffffff2e;
     lbl := Text {
@@ -1433,7 +1661,7 @@ export component ScSearchPage inherits Rectangle {
         x: body.pad;
         y: App.service == 2 ? 96px : 150px;
         width: parent.width - 2 * body.pad;
-        text: App.service == 2 ? "Загружаем YouTube Music…" : "Загружаем SoundCloud…";
+        text: App.service == 2 ? "Загружаем YouTube Music…" : App.service == 3 ? "Загружаем ВКонтакте…" : "Загружаем SoundCloud…";
     }
 
     if !App.sc-loading && App.sc-error != "": Rectangle {
@@ -1461,7 +1689,7 @@ export component ScSearchPage inherits Rectangle {
         x: body.pad;
         y: App.service == 2 ? 96px : 130px;
         width: parent.width - 2 * body.pad;
-        PageHeading { x: 0; y: 0; width: parent.width; title: "Треки"; sub: App.service == 2 ? "результаты YouTube Music" : "результаты SoundCloud"; }
+        PageHeading { x: 0; y: 0; width: parent.width; title: "Треки"; sub: App.service == 2 ? "результаты YouTube Music" : App.service == 3 ? "результаты ВКонтакте" : "результаты SoundCloud"; }
         ScTracks {
             y: 48px;
             width: parent.width;
@@ -1476,7 +1704,7 @@ export component ScSearchPage inherits Rectangle {
         x: body.pad;
         y: 130px;
         width: parent.width - 2 * body.pad;
-        PageHeading { x: 0; y: 0; width: parent.width; title: "Плейлисты"; sub: "по запросу в SoundCloud"; }
+        PageHeading { x: 0; y: 0; width: parent.width; title: "Плейлисты"; sub: App.service == 3 ? "по запросу во ВКонтакте" : "по запросу в SoundCloud"; }
         ScPlaylistGrid {
             y: 40px;
             width: parent.width;
@@ -1489,7 +1717,7 @@ export component ScSearchPage inherits Rectangle {
         x: body.pad;
         y: 130px;
         width: parent.width - 2 * body.pad;
-        PageHeading { x: 0; y: 0; width: parent.width; title: "Исполнители"; sub: "по запросу в SoundCloud"; }
+        PageHeading { x: 0; y: 0; width: parent.width; title: "Исполнители"; sub: App.service == 3 ? "по запросу во ВКонтакте" : "по запросу в SoundCloud"; }
         ScArtistGrid {
             y: 40px;
             width: parent.width;
@@ -1789,7 +2017,7 @@ export component ScFavoritesPage inherits Rectangle {
         height: 136px;
         border-radius: 22px;
         clip: true;
-        background: @linear-gradient(135deg, #ff8a00 0%, #ff5500 55%, #c026d3 100%);
+        background: App.service == 3 ? @linear-gradient(135deg, #2787f5 0%, #0077ff 55%, #1c3d8f 100%) : @linear-gradient(135deg, #ff8a00 0%, #ff5500 55%, #c026d3 100%);
         Rectangle {
             x: parent.width - 70px;
             y: -50px;
@@ -1804,16 +2032,16 @@ export component ScFavoritesPage inherits Rectangle {
     Text {
         x: 192px;
         y: 48px;
-        text: "Коллекция";
+        text: App.service == 3 ? "ВКОНТАКТЕ" : "Коллекция";
         font-size: 11px;
         font-weight: 700;
         letter-spacing: 1px;
-        color: #ffb188;
+        color: App.service == 3 ? #9cc4ff : #ffb188;
     }
     Text {
         x: 192px;
         y: 68px;
-        text: "Мне нравится";
+        text: App.service == 3 ? "Моя музыка" : "Мне нравится";
         font-size: 27px;
         font-weight: 800;
         color: #f4f4f5;
@@ -1918,7 +2146,7 @@ export component ScHistoryPage inherits Rectangle {
             height: root.body-h;
 
     Text { x: 32px; y: 30px; text: "История"; font-size: 27px; font-weight: 800; color: #f4f4f5; }
-    Text { x: 32px; y: 68px; text: "Треки, которые вы слушали в SoundCloud"; font-size: 12.5px; color: #8d8d95; }
+    Text { x: 32px; y: 68px; text: App.service == 3 ? "Треки, которые вы слушали во ВКонтакте" : "Треки, которые вы слушали в SoundCloud"; font-size: 12.5px; color: #8d8d95; }
 
     if App.sc-list-tracks.length > 0: PillButton {
         x: parent.width - 190px;
@@ -1979,22 +2207,22 @@ export component ScPlaylistsPage inherits Rectangle {
         height: 72px;
         border-radius: 16px;
         clip: true;
-        background: App.service == 2 ? @linear-gradient(135deg, #ff2d20 0%, #e60000 55%, #7f1d1d 100%) : @linear-gradient(135deg, #ff8a00 0%, #ff5500 55%, #c026d3 100%);
+        background: App.service == 2 ? @linear-gradient(135deg, #ff2d20 0%, #e60000 55%, #7f1d1d 100%) : App.service == 3 ? @linear-gradient(135deg, #2787f5 0%, #0077ff 55%, #1c3d8f 100%) : @linear-gradient(135deg, #ff8a00 0%, #ff5500 55%, #c026d3 100%);
         ListGlyph { x: 19px; y: 19px; gsize: 34px; ink: #ffffff; }
     }
     Text {
         x: 120px;
         y: 26px;
-        text: App.service == 2 ? "YOUTUBE MUSIC" : "КОЛЛЕКЦИЯ";
+        text: App.service == 2 ? "YOUTUBE MUSIC" : App.service == 3 ? "ВКОНТАКТЕ" : "КОЛЛЕКЦИЯ";
         font-size: 11px;
         font-weight: 700;
         letter-spacing: 1px;
-        color: App.service == 2 ? #ff6b62 : #ffb188;
+        color: App.service == 2 ? #ff6b62 : App.service == 3 ? #9cc4ff : #ffb188;
     }
     Text {
         x: 120px;
         y: 42px;
-        text: App.service == 2 ? "Миксы и подборки" : "Плейлисты";
+        text: App.service == 2 ? "Миксы и подборки" : App.service == 3 ? "Моя музыка" : "Плейлисты";
         font-size: 23px;
         font-weight: 800;
         color: #f4f4f5;
@@ -2003,7 +2231,7 @@ export component ScPlaylistsPage inherits Rectangle {
         x: 120px;
         y: 78px;
         width: parent.width - 156px;
-        text: App.service == 2 ? "YouTube Music — подборки по настроению, миксы, новинки и чарты" : "Ваши плейлисты SoundCloud — включая приватные";
+        text: App.service == 2 ? "YouTube Music — подборки по настроению, миксы, новинки и чарты" : App.service == 3 ? "Ваша музыка и плейлисты ВКонтакте" : "Ваши плейлисты SoundCloud — включая приватные";
         font-size: 12px;
         color: #8d8d95;
     }
@@ -2012,7 +2240,7 @@ export component ScPlaylistsPage inherits Rectangle {
         x: 32px;
         y: 120px;
         width: parent.width - 64px;
-        text: App.service == 2 ? "Загружаем подборки…" : "Загружаем плейлисты…";
+        text: App.service == 2 ? "Загружаем подборки…" : App.service == 3 ? "Загружаем ВКонтакте…" : "Загружаем плейлисты…";
     }
     if !App.sc-loading && App.sc-error != "": StatusText {
         x: 32px;
@@ -2356,7 +2584,7 @@ export component ScSettingsPage inherits Rectangle {
         x: 32px;
         y: 676px;
         width: parent.width - 64px;
-        height: 180px;
+        height: 222px;
         border-radius: 18px;
         background: #141417;
         border-width: 1px;
@@ -2386,6 +2614,14 @@ export component ScSettingsPage inherits Rectangle {
             desc: "Показывать сервис в приложении";
             on: App.service-youtube-enabled;
             clicked => { App.set-service-enabled(2, !App.service-youtube-enabled); }
+        }
+        ScToggleRow {
+            y: 164px;
+            width: parent.width;
+            title: "ВКонтакте";
+            desc: "Показывать сервис в приложении";
+            on: App.service-vk-enabled;
+            clicked => { App.set-service-enabled(3, !App.service-vk-enabled); }
         }
     }
         }
@@ -2582,7 +2818,7 @@ export component YtSettingsPage inherits Rectangle {
                 x: 32px;
                 y: 722px;
                 width: parent.width - 64px;
-                height: 180px;
+                height: 222px;
                 border-radius: 18px;
                 background: #141417;
                 border-width: 1px;
@@ -2613,6 +2849,212 @@ export component YtSettingsPage inherits Rectangle {
                     on: App.service-youtube-enabled;
                     clicked => { App.set-service-enabled(2, !App.service-youtube-enabled); }
                 }
+                ScToggleRow {
+                    y: 164px;
+                    width: parent.width;
+                    title: "ВКонтакте";
+                    desc: "Показывать сервис в приложении";
+                    on: App.service-vk-enabled;
+                    clicked => { App.set-service-enabled(3, !App.service-vk-enabled); }
+                }
+            }
+        }
+    }
+}
+
+export component VkSettingsPage inherits Rectangle {
+    background: #0b0b0d;
+    property <length> body-h: 620px;
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.height;
+        body := Rectangle {
+            width: scroll.width;
+            height: root.body-h;
+
+            // Шапка.
+            Rectangle {
+                x: 32px;
+                y: 30px;
+                width: 88px;
+                height: 88px;
+                border-radius: 20px;
+                clip: true;
+                background: @linear-gradient(135deg, #2787f5 0%, #1c3d8f 100%);
+                GearGlyph { x: 23px; y: 23px; gsize: 42px; ink: #ffffff; }
+            }
+            Text {
+                x: 142px;
+                y: 38px;
+                text: "ВКОНТАКТЕ";
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 1px;
+                color: #9cc4ff;
+            }
+            Text {
+                x: 142px;
+                y: 58px;
+                text: "Настройки";
+                font-size: 27px;
+                font-weight: 800;
+                color: #f4f4f5;
+            }
+            Text {
+                x: 142px;
+                y: 96px;
+                width: parent.width - 180px;
+                text: "Аккаунт ВКонтакте и сервисы";
+                font-size: 12.5px;
+                color: #8d8d95;
+            }
+
+            // Аккаунт.
+            Rectangle {
+                x: 32px;
+                y: 140px;
+                width: parent.width - 64px;
+                height: 116px;
+                border-radius: 18px;
+                background: #141417;
+                border-width: 1px;
+                border-color: #ffffff12;
+
+                Text { x: 20px; y: 14px; text: "Аккаунт"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                Rectangle {
+                    x: 20px;
+                    y: 44px;
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 19px;
+                    background: @linear-gradient(135deg, #0077ff 0%, #1c3d8f 100%);
+                    Text { text: "VK"; font-size: 13px; font-weight: 900; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+                    if App.sc-user-avatar.width > 0 && App.sc-logged-in: Cover {
+                        width: 38px;
+                        height: 38px;
+                        round: true;
+                        source: App.sc-user-avatar;
+                    }
+                }
+                Text {
+                    x: 68px;
+                    y: 42px;
+                    width: parent.width - 220px;
+                    overflow: elide;
+                    text: App.sc-logged-in ? App.sc-user-name : "Гость";
+                    font-size: 12.5px;
+                    font-weight: 700;
+                    color: #f4f4f5;
+                }
+                Text {
+                    x: 68px;
+                    y: 60px;
+                    width: parent.width - 220px;
+                    overflow: elide;
+                    text: App.sc-logged-in ? "Аккаунт ВКонтакте подключён" : "Без входа доступны поиск и прослушивание";
+                    font-size: 11px;
+                    color: #8d8d95;
+                }
+                Rectangle {
+                    x: parent.width - 116px;
+                    y: 39px;
+                    width: 96px;
+                    height: 38px;
+                    border-radius: 19px;
+                    background: !App.sc-logged-in ? (ta-vk-acc.has-hover ? #2787f5 : #0077ff) : (ta-vk-acc.has-hover ? #ffffff14 : transparent);
+                    border-width: App.sc-logged-in ? 1px : 0px;
+                    border-color: #ffffff2e;
+                    Text {
+                        text: App.sc-logged-in ? "Выйти" : "Войти";
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        color: #ffffff;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    ta-vk-acc := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if App.sc-logged-in { App.sc-logout(); } else { App.navigate(Page.sc-login); }
+                        }
+                    }
+                }
+                Text {
+                    x: 20px;
+                    y: 90px;
+                    width: parent.width - 40px;
+                    text: "Лайк во ВКонтакте добавляет трек в «Мою музыку» (audio.add / audio.delete).";
+                    font-size: 10.5px;
+                    color: #6f6f78;
+                }
+            }
+
+            // Сервисы.
+            Rectangle {
+                x: 32px;
+                y: 272px;
+                width: parent.width - 64px;
+                height: 222px;
+                border-radius: 18px;
+                background: #141417;
+                border-width: 1px;
+                border-color: #ffffff12;
+
+                Text { x: 20px; y: 14px; text: "Сервисы"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                ScToggleRow {
+                    y: 38px;
+                    width: parent.width;
+                    title: "Яндекс Музыка";
+                    desc: "Показывать сервис в приложении";
+                    on: App.service-yandex-enabled;
+                    clicked => { App.set-service-enabled(0, !App.service-yandex-enabled); }
+                }
+                ScToggleRow {
+                    y: 80px;
+                    width: parent.width;
+                    title: "SoundCloud";
+                    desc: "Показывать сервис в приложении";
+                    on: App.service-soundcloud-enabled;
+                    clicked => { App.set-service-enabled(1, !App.service-soundcloud-enabled); }
+                }
+                ScToggleRow {
+                    y: 122px;
+                    width: parent.width;
+                    title: "YouTube Music";
+                    desc: "Показывать сервис в приложении";
+                    on: App.service-youtube-enabled;
+                    clicked => { App.set-service-enabled(2, !App.service-youtube-enabled); }
+                }
+                ScToggleRow {
+                    y: 164px;
+                    width: parent.width;
+                    title: "ВКонтакте";
+                    desc: "Показывать сервис в приложении";
+                    on: App.service-vk-enabled;
+                    clicked => { App.set-service-enabled(3, !App.service-vk-enabled); }
+                }
+            }
+
+            // Подсказка.
+            Rectangle {
+                x: 32px;
+                y: 510px;
+                width: parent.width - 64px;
+                height: 72px;
+                border-radius: 18px;
+                background: #141417;
+                border-width: 1px;
+                border-color: #ffffff12;
+                Text {
+                    x: 20px;
+                    y: 14px;
+                    width: parent.width - 40px;
+                    wrap: word-wrap;
+                    text: "ВКонтакте играет напрямую: mp3 и HLS (AES-128). Если трек не запускается — проверьте вход: «Моя музыка» и поиск требуют токен.";
+                    font-size: 11.5px;
+                    color: #8d8d95;
+                }
             }
         }
     }
@@ -2624,7 +3066,7 @@ export component ScLoginPage inherits Rectangle {
 
     Rectangle {
         x: (parent.width - 620px) / 2;
-        y: 46px;
+        y: App.service == 3 ? 12px : 46px;
         width: root.cw;
         height: 580px;
         border-radius: 24px;
@@ -2634,18 +3076,34 @@ export component ScLoginPage inherits Rectangle {
         drop-shadow-blur: 30px;
         drop-shadow-color: #00000066;
 
-        CloudGlyph {
+        if App.service != 3: CloudGlyph {
             x: (parent.width - 58px) / 2;
             y: 26px;
             width: 58px;
             height: 44px;
+        }
+        if App.service == 3: Rectangle {
+            x: (parent.width - 58px) / 2;
+            y: 26px;
+            width: 58px;
+            height: 44px;
+            border-radius: 14px;
+            background: #0077ff;
+            Text {
+                text: "VK";
+                font-size: 22px;
+                font-weight: 900;
+                color: #ffffff;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
         }
         Text {
             x: 20px;
             y: 84px;
             width: parent.width - 40px;
             horizontal-alignment: center;
-            text: "Войдите в SoundCloud";
+            text: App.service == 3 ? "Войдите во ВКонтакте" : "Войдите в SoundCloud";
             font-size: 24px;
             font-weight: 800;
             color: #f4f4f5;
@@ -2656,24 +3114,27 @@ export component ScLoginPage inherits Rectangle {
             width: parent.width - 80px;
             horizontal-alignment: center;
             wrap: word-wrap;
-            text: "Откроется страница SoundCloud в браузере. Введите логин и пароль там. После входа браузер перейдёт на адрес soundcloud.com/signin/callback?code=… — скопируйте его из адресной строки (Ctrl+L, Ctrl+C), приложение само подхватит ссылку из буфера обмена.";
+            text: App.service == 3
+                ? "Нажмите «Войти» — появится QR-код. Отсканируйте его приложением ВКонтакте и подтвердите вход. Если включена защита входа, введите код из приложения."
+                : "Откроется страница SoundCloud в браузере. Введите логин и пароль там. После входа браузер перейдёт на адрес soundcloud.com/signin/callback?code=… — скопируйте его из адресной строки (Ctrl+L, Ctrl+C), приложение само подхватит ссылку из буфера обмена.";
             font-size: 12.5px;
             color: #b9b9c2;
         }
 
         Rectangle {
+            visible: App.service != 3 || !App.sc-login-busy;
             x: (parent.width - self.width) / 2;
             y: 206px;
             width: login-lbl.preferred-width + 52px;
             height: 44px;
             border-radius: 22px;
-            background: App.sc-login-busy ? #ff550088 : (ta-login.has-hover ? #ff6a1f : #ff5500);
+            background: App.sc-login-busy ? (App.service == 3 ? #0077ff88 : #ff550088) : (ta-login.has-hover ? (App.service == 3 ? #2787f5 : #ff6a1f) : (App.service == 3 ? #0077ff : #ff5500));
             login-lbl := Text {
                 x: 26px;
                 y: 0;
                 height: parent.height;
                 vertical-alignment: center;
-                text: App.sc-login-busy ? "Ждём ссылку из браузера в буфере…" : "Войти в SoundCloud";
+                text: App.sc-login-busy ? "Ждём ссылку из браузера в буфере…" : (App.service == 3 ? "Войти во ВКонтакте" : "Войти в SoundCloud");
                 font-size: 14px;
                 font-weight: 700;
                 color: #ffffff;
@@ -2685,8 +3146,96 @@ export component ScLoginPage inherits Rectangle {
             }
         }
 
+        // Вход ВКонтакте (VK ID): QR-код в приложении ВКонтакте.
+        if App.service == 3 && App.sc-login-busy && !App.sc-login-code-required: Rectangle {
+            x: (parent.width - 180px) / 2;
+            y: 170px;
+            width: 180px;
+            height: 180px;
+            border-radius: 12px;
+            clip: true;
+            background: #ffffff;
+            Image {
+                width: 180px;
+                height: 180px;
+                source: App.sc-login-qr;
+            }
+        }
+        if App.service == 3 && App.sc-login-busy && App.sc-login-code-required: Rectangle {
+            x: 30px;
+            y: 170px;
+            width: parent.width - 60px;
+            height: 180px;
+            border-radius: 16px;
+            background: #111114;
+            border-width: 1px;
+            border-color: #ffffff14;
+            Text {
+                x: 20px;
+                y: 18px;
+                width: parent.width - 40px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                text: "Введите код подтверждения из приложения ВКонтакте";
+                font-size: 13px;
+                font-weight: 600;
+                color: #f4f4f5;
+            }
+            Rectangle {
+                x: 40px;
+                y: 66px;
+                width: parent.width - 80px;
+                height: 46px;
+                border-radius: 12px;
+                background: #0b0b0d;
+                border-width: 1px;
+                border-color: code-field.has-focus ? #2787f5aa : #ffffff1f;
+                if App.sc-login-code == "": Text {
+                    x: 14px;
+                    y: 0;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: "6 цифр";
+                    font-size: 13px;
+                    color: #6a6a72;
+                }
+                code-field := Field {
+                    x: 14px;
+                    y: 0;
+                    width: parent.width - 28px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text <=> App.sc-login-code;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: #f4f4f5;
+                    accepted => { App.sc-login-code-submit(code-field.text); }
+                }
+            }
+            PillButton {
+                x: (parent.width - self.width) / 2;
+                y: 126px;
+                text: "Подтвердить код";
+                primary: true;
+                enabled: App.sc-login-code != "";
+                clicked => { App.sc-login-code-submit(App.sc-login-code); }
+            }
+        }
+        if App.service == 3 && App.sc-login-busy: Text {
+            x: 30px;
+            y: 360px;
+            width: parent.width - 60px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            text: App.sc-login-status;
+            font-size: 12px;
+            font-weight: 600;
+            color: #b9b9c2;
+        }
+
         // Ручной вход: вставить скопированную из браузера ссылку callback.
         Text {
+            visible: App.service != 3;
             x: 30px;
             y: 266px;
             text: "Или вставьте ссылку из браузера вручную:";
@@ -2694,6 +3243,7 @@ export component ScLoginPage inherits Rectangle {
             color: #8d8d95;
         }
         Rectangle {
+            visible: App.service != 3;
             x: 30px;
             y: 286px;
             width: parent.width - 60px;
@@ -2701,14 +3251,14 @@ export component ScLoginPage inherits Rectangle {
             border-radius: 12px;
             background: #111114;
             border-width: 1px;
-            border-color: url-field.has-focus ? #ff5500aa : #ffffff1f;
+            border-color: url-field.has-focus ? (App.service == 3 ? #2787f5aa : #ff5500aa) : #ffffff1f;
             if App.sc-login-url == "": Text {
                 x: 12px;
                 y: 0;
                 width: parent.width - 24px;
                 height: parent.height;
                 vertical-alignment: center;
-                text: "https://soundcloud.com/signin/callback?code=…";
+                text: App.service == 3 ? "https://oauth.vk.ru/blank.html#access_token=…" : "https://soundcloud.com/signin/callback?code=…";
                 font-size: 11.5px;
                 color: #6a6a72;
                 overflow: elide;
@@ -2726,6 +3276,7 @@ export component ScLoginPage inherits Rectangle {
             }
         }
         PillButton {
+            visible: App.service != 3;
             x: 30px;
             y: 336px;
             text: "Войти по ссылке";
@@ -2759,8 +3310,8 @@ export component ScLoginPage inherits Rectangle {
                 background: #111114;
                 border-width: 1px;
                 border-color: #ffffff14;
-                Text { x: 12px; y: 10px; text: "ШАГ 1"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #ff5500; }
-                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: "Нажмите «Войти» — откроется системный браузер"; font-size: 11px; color: #c9c9d1; }
+                Text { x: 12px; y: 10px; text: "ШАГ 1"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: App.service == 3 ? #2787f5 : #ff5500; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: App.service == 3 ? "Нажмите «Войти» — появится QR-код VK ID" : "Нажмите «Войти» — откроется системный браузер"; font-size: 11px; color: #c9c9d1; }
             }
             Rectangle {
                 height: 78px;
@@ -2768,8 +3319,8 @@ export component ScLoginPage inherits Rectangle {
                 background: #111114;
                 border-width: 1px;
                 border-color: #ffffff14;
-                Text { x: 12px; y: 10px; text: "ШАГ 2"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #ff5500; }
-                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: "Войдите в аккаунт SoundCloud как обычно"; font-size: 11px; color: #c9c9d1; }
+                Text { x: 12px; y: 10px; text: "ШАГ 2"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: App.service == 3 ? #2787f5 : #ff5500; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: App.service == 3 ? "Отсканируйте QR-код приложением ВКонтакте и подтвердите вход" : "Войдите в аккаунт SoundCloud как обычно"; font-size: 11px; color: #c9c9d1; }
             }
             Rectangle {
                 height: 78px;
@@ -2777,8 +3328,8 @@ export component ScLoginPage inherits Rectangle {
                 background: #111114;
                 border-width: 1px;
                 border-color: #ffffff14;
-                Text { x: 12px; y: 10px; text: "ШАГ 3"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: #ff5500; }
-                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: "Скопируйте адрес страницы callback (Ctrl+L, Ctrl+C) — приложение само заберёт код из буфера"; font-size: 11px; color: #c9c9d1; }
+                Text { x: 12px; y: 10px; text: "ШАГ 3"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: App.service == 3 ? #2787f5 : #ff5500; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: App.service == 3 ? "Если включена защита входа — введите код из приложения" : "Скопируйте адрес страницы callback (Ctrl+L, Ctrl+C) — приложение само заберёт код из буфера"; font-size: 11px; color: #c9c9d1; }
             }
         }
 
@@ -2788,7 +3339,9 @@ export component ScLoginPage inherits Rectangle {
             width: parent.width - 40px;
             horizontal-alignment: center;
             wrap: word-wrap;
-            text: "Без входа поиск и прослушивание доступны, лайки и история останутся на этом устройстве";
+            text: App.service == 3
+                ? "Вход через VK ID по QR-коду; «Моя музыка», поиск и плейлисты требуют входа ВКонтакте"
+                : "Без входа поиск и прослушивание доступны, лайки и история останутся на этом устройстве";
             font-size: 11px;
             color: #8d8d95;
         }

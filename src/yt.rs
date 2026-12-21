@@ -331,7 +331,8 @@ fn info_cache() -> &'static Mutex<HashMap<String, Info>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Прямые URL аудио (itag 140) и видео (avc1 mp4 <=480p) из `yt-dlp -J`.
+/// Прямые URL аудио (itag 140) и видео (avc1 mp4 <=480p). На десктопе — из `yt-dlp -J`,
+/// на Android — InnerTube `player` клиентом ANDROID_VR (yt-dlp/ffmpeg там нет).
 pub fn info(id: &str) -> Res<Info> {
     let id = bare_id(id);
     if let Some(v) = info_cache().lock().unwrap().get(id) {
@@ -339,6 +340,20 @@ pub fn info(id: &str) -> Res<Info> {
             return Ok(v.clone());
         }
     }
+    #[cfg(not(target_os = "android"))]
+    let info = info_ytdlp(id)?;
+    #[cfg(target_os = "android")]
+    let info = info_innertube(id)?;
+    let mut cache = info_cache().lock().unwrap();
+    if cache.len() > 24 {
+        cache.clear();
+    }
+    cache.insert(id.to_string(), info.clone());
+    Ok(info)
+}
+
+#[cfg(not(target_os = "android"))]
+fn info_ytdlp(id: &str) -> Res<Info> {
     let url = format!("https://music.youtube.com/watch?v={id}");
     let started = std::time::Instant::now();
     // -4: ссылки googlevideo привязываются к IPv4-адресу клиента (IPv6-маршрут нестабилен).
@@ -406,16 +421,138 @@ pub fn info(id: &str) -> Res<Info> {
         captions: caption_url(&v),
         at: std::time::Instant::now(),
     };
-    let mut cache = info_cache().lock().unwrap();
-    if cache.len() > 24 {
-        cache.clear();
-    }
-    cache.insert(id.to_string(), info.clone());
     Ok(info)
+}
+
+/// Android: InnerTube `player` клиентом ANDROID_VR — отдаёт прямые googlevideo-URL
+/// без signatureCipher; берём itag 140 (AAC в MP4 — его декодирует symphonia).
+#[cfg(target_os = "android")]
+fn info_innertube(id: &str) -> Res<Info> {
+    const UA: &str = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US; Quest 3 Build/SQ3A.220605.009.A1) gzip";
+    const VER: &str = "1.60.19";
+    let body = serde_json::json!({
+        "videoId": id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+        "context": { "client": {
+            "clientName": "ANDROID_VR",
+            "clientVersion": VER,
+            "androidSdkVersion": 32,
+            "osName": "Android",
+            "osVersion": "12",
+            "deviceMake": "Oculus",
+            "deviceModel": "Quest 3",
+            "hl": "ru",
+            "gl": "RU",
+            "userLanguage": "ru",
+            "userAgent": UA
+        }}
+    });
+    let send = |proxy: Option<&str>| -> Res<Value> {
+        let mut b = crate::http_tls::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .pool_max_idle_per_host(0);
+        if let Some(p) = proxy {
+            b = b.proxy(reqwest::Proxy::all(p).map_err(|e| format!("YouTube: прокси — {e}"))?);
+        }
+        let cli = b.build().map_err(|e| format!("YouTube: клиент — {e}"))?;
+        let r = cli
+            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .header("Content-Type", "application/json")
+            .header("User-Agent", UA)
+            .header("X-YouTube-Client-Name", "28")
+            .header("X-YouTube-Client-Version", VER)
+            .json(&body)
+            .send()
+            .map_err(|e| format!("YouTube: сеть — {}", e.without_url()))?;
+        if !r.status().is_success() {
+            return Err(format!("YouTube: HTTP {}", r.status().as_u16()));
+        }
+        r.json::<Value>().map_err(|e| format!("YouTube: ответ — {}", e.without_url()))
+    };
+    let started = std::time::Instant::now();
+    let proxy_url = proxy_url();
+    let (v, via) = if forced_proxy() {
+        let Some(p) = proxy_url.as_deref() else { return Err("YouTube: прокси не настроен".into()) };
+        (send(Some(p))?, "прокси")
+    } else {
+        match send(None) {
+            Ok(v) => (v, "напрямую"),
+            Err(_) => match proxy_url.as_deref() {
+                Some(p) => (send(Some(p))?, "прокси"),
+                None => return Err(send(None).err().unwrap_or_else(|| "YouTube: сеть".into())),
+            },
+        }
+    };
+    let _ = crate::config::log(format!("YouTube: {id} — InnerTube инфо {} мс ({via})", started.elapsed().as_millis()));
+    let status = v["playabilityStatus"]["status"].as_str().unwrap_or("");
+    if status != "OK" {
+        let reason = v["playabilityStatus"]["reason"].as_str().unwrap_or("трек недоступен");
+        return Err(format!("YouTube: {reason}"));
+    }
+    let formats = v["streamingData"]["adaptiveFormats"].as_array().cloned().unwrap_or_default();
+    let audio = formats
+        .iter()
+        .filter(|f| f["url"].as_str().is_some_and(|u| !u.is_empty()))
+        .filter(|f| f["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/mp4")))
+        .max_by_key(|f| {
+            let itag = f["itag"].as_u64().unwrap_or(0);
+            (if itag == 140 { 30_000u64 } else { 0 }) + f["bitrate"].as_u64().unwrap_or(0)
+        });
+    let Some(audio) = audio else {
+        return Err("YouTube: нет аудиоформата (видео недоступно или заблокировано)".into());
+    };
+    let mut videos: Vec<(u64, String, u64)> = formats
+        .iter()
+        .filter(|f| {
+            f["url"].as_str().is_some()
+                && f["mimeType"].as_str().is_some_and(|m| m.starts_with("video/mp4") && m.contains("avc1"))
+        })
+        .filter_map(|f| {
+            let h = f["height"].as_u64()?;
+            let u = f["url"].as_str()?;
+            let size = f["contentLength"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
+            Some((h, u.to_string(), size))
+        })
+        .collect();
+    videos.sort_by_key(|(h, _, _)| *h);
+    videos.dedup_by_key(|(h, _, _)| *h);
+    let details = &v["videoDetails"];
+    let raw_artist = details["author"].as_str().unwrap_or("YouTube");
+    let artist = raw_artist.strip_suffix(" - Topic").unwrap_or(raw_artist).trim().to_string();
+    let captions = v["captions"]["playerCaptionsTracklistRenderer"]["captionTracks"]
+        .as_array()
+        .and_then(|list| {
+            let pick = |want_ru: bool| {
+                list.iter().find(|c| {
+                    let lang = c["languageCode"].as_str().unwrap_or("").to_ascii_lowercase();
+                    if want_ru {
+                        lang == "ru" || lang.starts_with("ru-")
+                    } else {
+                        lang == "en" || lang.starts_with("en-")
+                    }
+                })
+            };
+            let track = pick(true).or_else(|| pick(false)).or_else(|| list.first())?;
+            let base = track["baseUrl"].as_str()?;
+            Some(if base.contains("fmt=") { base.to_string() } else { format!("{base}&fmt=json3") })
+        });
+    Ok(Info {
+        audio_url: audio["url"].as_str().unwrap_or_default().to_string(),
+        videos,
+        title: details["title"].as_str().unwrap_or_default().to_string(),
+        artist,
+        channel_id: details["channelId"].as_str().unwrap_or_default().to_string(),
+        duration_ms: details["lengthSeconds"].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0).max(0.0) as u64 * 1000,
+        captions,
+        at: std::time::Instant::now(),
+    })
 }
 
 /// URL субтитров из ответа yt-dlp: ручные, иначе автоматические (ASR), формат json3.
 /// Язык: русский, затем английский, затем первый доступный.
+#[cfg(not(target_os = "android"))]
 fn caption_url(v: &Value) -> Option<String> {
     let pick = |map: &Value| -> Option<String> {
         let obj = map.as_object()?;
@@ -1043,13 +1180,25 @@ pub fn auth_alive(auth: &YtAuth) -> Option<bool> {
 }
 
 /// Войти через выбранный браузер (отдельный профиль, куки через CDP).
+#[cfg(not(target_os = "android"))]
 pub fn login(browser: &str) -> Res<String> {
     crate::yt_login::login(browser)
 }
 
+#[cfg(target_os = "android")]
+pub fn login(_browser: &str) -> Res<String> {
+    Err("Вход YouTube Music на Android пока недоступен".into())
+}
+
 /// Названия установленных браузеров для выбора при входе.
+#[cfg(not(target_os = "android"))]
 pub fn browsers() -> Vec<String> {
     crate::yt_login::browsers().into_iter().map(|(n, _, _)| n).collect()
+}
+
+#[cfg(target_os = "android")]
+pub fn browsers() -> Vec<String> {
+    Vec::new()
 }
 
 pub fn logout() {
@@ -1278,6 +1427,44 @@ pub fn library_lists() -> Res<Vec<YtCard>> {
     // VLLM — «Понравившаяся музыка»: без params пустой ответ, а в сайдбаре уже есть «Мне нравится».
     cards.retain(|c| c.id.starts_with("VL") && c.id != "VLLM");
     Ok(cards)
+}
+
+/// Плейлисты/альбомы из ответа innertube `search`: только карточки с id `VL…`/`MPRE…`.
+fn search_playlist_cards(v: &Value) -> Vec<YtCard> {
+    cards_from(v)
+        .into_iter()
+        .filter(|c| c.id.starts_with("VL") || c.id.starts_with("MPRE"))
+        .take(24)
+        .collect()
+}
+
+fn filter_cards_by_query(cards: Vec<YtCard>, q: &str) -> Vec<YtCard> {
+    let needle = q.trim().to_lowercase();
+    if needle.is_empty() {
+        return cards;
+    }
+    cards
+        .into_iter()
+        .filter(|c| c.title.to_lowercase().contains(&needle) || c.subtitle.to_lowercase().contains(&needle))
+        .collect()
+}
+
+/// Поиск плейлистов/подборок YouTube Music. Сначала innertube `search` (карточки из ответа);
+/// если он пуст или не ответил — подборки с главной, отфильтрованные по названию.
+/// Ошибкой не падает: в худшем случае вернёт пустой список.
+pub fn search_playlists(query: &str) -> Res<Vec<YtCard>> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Ok(v) = innertube("search", serde_json::json!({ "query": q })) {
+        let cards = search_playlist_cards(&v);
+        if !cards.is_empty() {
+            return Ok(cards);
+        }
+    }
+    let own = home_lists().unwrap_or_default();
+    Ok(filter_cards_by_query(own, q).into_iter().take(24).collect())
 }
 
 pub struct YtList {
@@ -1534,6 +1721,59 @@ mod tests {
         });
         assert_eq!(caption_url(&auto).as_deref(), Some("auto-ru"));
         assert_eq!(caption_url(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn playlist_search_cards_and_filter() {
+        let resp = serde_json::json!({
+            "contents": [
+                {"musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Плейлист A"}]},
+                    "subtitle": {"runs": [{"text": "Автор"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPL123"}},
+                    "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [
+                        {"url": "https://img/a.jpg", "width": 120, "height": 120}
+                    ]}}}
+                }},
+                {"musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Канал"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "UCabc"}},
+                    "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [
+                        {"url": "https://img/uc.jpg", "width": 120, "height": 120}
+                    ]}}}
+                }},
+                {"musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Альбом B"}]},
+                    "subtitle": {"runs": [{"text": "Исполнитель"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_1"}},
+                    "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [
+                        {"url": "https://img/b.jpg", "width": 120, "height": 120}
+                    ]}}}
+                }},
+                {"musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Плейлист A"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPL123"}},
+                    "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [
+                        {"url": "https://img/a.jpg", "width": 120, "height": 120}
+                    ]}}}
+                }}
+            ]
+        });
+        let cards = search_playlist_cards(&resp);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].id, "VLPL123");
+        assert_eq!(cards[0].title, "Плейлист A");
+        assert_eq!(cards[1].id, "MPREb_1");
+        let card = |id: &str, title: &str, subtitle: &str| YtCard {
+            id: id.into(),
+            title: title.into(),
+            subtitle: subtitle.into(),
+            cover: String::new(),
+        };
+        let all = vec![card("1", "Летний плейс", "Автор"), card("2", "Зимний", "ПЛЕЙС автора"), card("3", "Другое", "")];
+        assert_eq!(filter_cards_by_query(all.clone(), "плейс").len(), 2);
+        assert_eq!(filter_cards_by_query(all.clone(), "  ").len(), 3);
+        assert!(filter_cards_by_query(all, "нет такого").is_empty());
     }
 
     #[test]

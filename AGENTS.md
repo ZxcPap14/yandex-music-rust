@@ -1,6 +1,6 @@
 # AGENTS.md — yandex-music-rust (ветка `sc`)
 
-Личный Windows-форк Яндекс Музыки Rust (Яндекс Музыка + SoundCloud + YouTube Music).
+Личный Windows-форк Яндекс Музыки Rust (Яндекс Музыка + SoundCloud + YouTube Music + ВКонтакте).
 Проект живёт в `D:\ai test\yandex-music-rust`; инструменты Rust — в `D:\ai test\rustup` и `D:\ai test\cargo`.
 
 ## Сборка и тесты
@@ -8,7 +8,7 @@
 ```powershell
 $env:RUSTUP_HOME='D:\ai test\rustup'; $env:CARGO_HOME='D:\ai test\cargo'
 & 'D:\ai test\cargo\bin\cargo.exe' build --release --bin music-rust    # ~5 мин, exe ~62 МБ
-& 'D:\ai test\cargo\bin\cargo.exe' test --release --bin music-rust     # ~5 мин, 140+ тестов
+& 'D:\ai test\cargo\bin\cargo.exe' test --release --bin music-rust     # ~5 мин, 140+ тестов (с VK ~160)
 # живая проверка апдейтера (нужен релиз новее текущей версии на GitHub):
 & 'D:\ai test\cargo\bin\cargo.exe' test --release --bin music-rust live_release_check_works -- --ignored --nocapture
 ```
@@ -25,8 +25,9 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
 - Нужен Inno Setup 6.3+ / 7 (`ISCC.exe`, ищется в `%TEMP%\opencode\inno-setup\tool\ISCC.exe` и Program Files).
 - Скрипт распаковывает `assets\tools\*.zlib` в `target\installer\stage\tools\{yt-dlp,ffmpeg}.exe`.
 - Установщик: `target\installer\music-rust-windows-x64-setup.exe`.
-- Компоненты `service_yandex` / `service_soundcloud` / `service_youtube` пишут `services.txt` рядом с exe;
-  при первом запуске приложение применяет его (если `services_initialized == false`).
+- Компоненты `service_yandex` / `service_soundcloud` / `service_youtube` / `service_vk` пишут `services.txt`
+  рядом с exe (`yandex=`, `soundcloud=`, `youtube=`, `vk=`); при первом запуске приложение применяет его
+  (если `services_initialized == false`).
 - `tools\yt-dlp.exe` и `tools\ffmpeg.exe` ставятся только с компонентом `service_youtube`.
   `[InstallDelete]` удаляет `{app}\tools` перед установкой, чтобы обновление без YouTube не оставляло старые утилиты.
 
@@ -46,6 +47,102 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   быть строго больше текущей по первым трём числам.
 - В релизе обязательны ассеты: `music-rust.exe`, `music-rust-windows-x64-setup.exe`,
   `music-rust-windows-x64-portable.zip`, `yt-dlp.exe.zlib`, `ffmpeg.exe.zlib`, `SHA256SUMS.txt`.
+
+## ВКонтакте (сервис 3)
+
+- `src/vk.rs`: вход через VK ID по QR-коду (как в Meridius, Electron-клиент): `GET https://id.vk.ru/auth`
+  (`window.init` → `auth.host_app_id`/`anonymous_token`) → `auth.getAuthCode` (QR `auth_url`, кодируется
+  крейтом `qrcode`) → опрос `auth.checkAuthCode` каждые 3 с (status 0 — ждём, 5 — нужен код 2FA,
+  2 — успех) → `auth.validateAuthCode` при коде → `login.vk.ru/?act=connect_code_auth` → переход на
+  `next_step_url` с cookie-банкой → `login.vk.ru/?act=web_token` (`app_id=6287487`) → `access_token`
+  и профиль (`users.get`). Сессия: `%APPDATA%\music-rust\vk.json` (токен, cookie VK ID, user_id,
+  имя, аватар — plaintext, как `sc.json`). Токен обновляется через `web_token` каждые 300 с
+  (`TOKEN_REFRESH_SECS`, `token_at`). API: `POST https://api.vk.ru/method/{method}`, `v=5.258`,
+  Android UA `VKAndroidApp/9.2.0-24200 (Android 11; SDK 30; arm64-v8a; Xiaomi M2003J15SC; ru; 2340x1080)`.
+  Id треков `vk:{owner_id}_{audio_id}[_{access_key}]`, плейлистов `vkpl:{owner}_{id}[:{access_key}]`,
+  «Моя музыка» — `vk:my`. Лайк = `audio.add`/`audio.delete` (библиотека аккаунта) + локальный дубль в `sc.json`.
+- `src/vk_stream.rs`: прямые mp3 или HLS (master → variant m3u8, AES-128-CBC, MPEG-TS демукс PAT/PMT/PES),
+  поток в `stream::Buf::streaming` и дисковый кэш `vk_{id}`.
+- Навбар `VkNavbar` и `VkSettingsPage` в `ui/sc.slint`; страницы переиспользуют `Sc*` с ветками `App.service == 3`;
+  `ScLoginPage` параметризована по сервису (QR-код, поле 6-значного кода, статус).
+- `liked_ids()` в `src/sc.rs` маппит `vk:` → `sc:vk:`; `sync_vk_likes` обновляет локальный кэш.
+
+## Android-порт (`android/`, `docs/android/`)
+
+План и макет: `docs/android/ARCHITECTURE.md`, `docs/android/mockup.html`; мобильная версия 2 — контракт `docs/android/mobile-v2.md`
+(модель навигации, пропсы/колбэки, события, обновления, владение файлами, чек-лист проверки).
+
+- Сборка разрешена и локально на главном ПК: `powershell -File android\build.ps1 -Abi x86_64|arm64-v8a` (или `-Install`).
+  Локальное окружение: `ANDROID_HOME=D:\Program_\Android\sdk`, NDK `27.2.12479018`, build-tools `35.0.0`, `platforms;android-35`,
+  JDK `C:\Users\zxcPap14\jdk21\jdk-21.0.13+9`, rustup `D:\ai test\rustup`, cargo `D:\ai test\cargo`,
+  `CARGO_TARGET_DIR` по умолчанию `%TEMP%\opencode\cargo-target\music-rust-android`; инкрементальная сборка ~3 мин.
+  Сборка на NUC (`192.168.0.14`) тоже работает (скрипт `D:\logs\android-build-run.ps1`).
+- Синхронизация исходников: `robocopy 'D:\ai test\yandex-music-rust' '\\192.168.0.14\D$\projects\yandex-music-rust' /MIR /XD target .git logs android\target`
+  (не удалять `android\target` на NUC — там кеш сборки; после сборки можно забрать `Cargo.lock`).
+- Сборка на NUC идёт скриптом `D:\logs\android-build-run.ps1` (пишет `D:\logs\android-build.log` и `D:\logs\android-build.done` с `exit=… minutes=…`);
+  сам `android\build.ps1` без Gradle: `aapt2` + `javac`/`d8` + `zipalign` + `apksigner`, debug-keystore `%ANDROID_USER_HOME%\debug.keystore`.
+  `ANDROID_HOME`/`JAVA_HOME`/`RUSTUP_HOME`/`CARGO_HOME` задаются в `android\build.ps1`, если не заданы.
+- APK: `android\target\apk\music-rust-android-<abi>.apk`; `adb install -r` (`-Install` у `build.ps1`).
+- `build.rs` на Android компилирует `ui/mobile/app.slint` (десктоп — `ui/app.slint`); `src/lib.rs` объявляет все модули,
+  `src/main.rs` — тонкий вход десктопа, `android/src/lib.rs` экспортирует `android_main`; `src/gui_mobile.rs` — мобильное окно;
+  `src/sys/android.rs` — пути/Intent/буфер/высота статус-бара через JNI.
+- Шторка/экран блокировки: `android/java/ru/zxcpap14/musicrust/MediaService.java` (foreground service `mediaPlayback`,
+  `MediaSession`, уведомление, audio focus, becoming noisy, разрешение POST_NOTIFICATIONS на 13+) + `src/media_android.rs`
+  (JNI-мост, нативные `action`/`seek`, дебаунс-поток, обложка через `images::cover_bytes`).
+- Мобильный UI v2 (`ui/mobile/theme.slint` + `ui/mobile/app.slint` + `src/gui_mobile.rs`): сервис-центричные страницы
+  (id сервисов 0 Яндекс / 1 SoundCloud / 2 YouTube Music / 3 ВКонтакте, акценты #ffdb4d / #ff5500 / #ff0000 / #0077ff),
+  вкладки 0 Главная (Я: колесо волны; SC: wave-карточка + жанры; YT: сетка карточек; VK: «Моя музыка»), 1 Поиск (вкладки
+  Треки/Исполнители/Альбомы/Плейлисты по сервису), 2 Коллекция, 3 Профиль (блок «Обновления» с версией и «Проверить обновления»).
+  Шторка выбора сервиса, страница исполнителя для всех сервисов, меню «…», свайп плеера вниз (фон `player-bg` гаснет по `drag-y`,
+  контент едет за пальцем), свайп обложки влево/вправо (next/prev), перетаскивание колеса пальцем (`wdrag` → `wheel-changed`), жесты мини-плеера.
+  z-порядок: страницы → нижние вкладки → под-экраны (плейлист/альбом) → артист → мини-плеер → плеер → текст/меню/шторка → тост;
+  мини-плеер виден всегда, скрыт только при открытом полноэкранном плеере (`player-open`). Фон главной — однотонный `T.bg` (анимации убраны).
+  Возврат в плеер: `State.return_player` (тап по исполнителю/названию в плеере закрывает плеер и открывает артиста/альбом; закрытие
+  под-экрана/артиста возвращает в плеер). Несколько исполнителей: `State.artist_pick` → шторка `artists-pick` («Исполнители») → `artists-pick-chosen`.
+  Альбом из названия трека: `track-title-clicked` → `SubRequest::YaAlbum` + `sub-focus` (строки по 76px с 412px → `sub-scroll`),
+  для не-Яндекса тост «Альбом недоступен». `Cmd::PlayList`/`Cmd::Jump` в `src/player.rs` снимают паузу (`paused = false`).
+  Текст песни: панель внутри плеера на месте обложки (`#ffffff14`, 12px, `clip`), синхронные строки 32px/700 по центру — активная белая,
+  будущие `#ffffff40`, прошлые растворяются; список `sync-panel` крутится пальцем (`flicked` → `lyrics-manual`, `Timer` 4 с паузит
+  авто-прокрутку к активной строке); обычный текст — `Flickable` 22px/700; ошибка «Текст не найден» серым `#ffffff8c`.
+  Полноэкранный `player` имеет прозрачный фон + `backdrop` Rectangle с `opacity: 1 - clamp(player.drag-y / 360px, 0, 1)`.
+  Диагностика (профиль → «Диагностика», `dim`): `res-mem`/`res-cpu` обновляются раз в 2 с, только пока открыт `tab == 3`
+  (`update_resources` в `gui_mobile.rs`): PSS/RSS из `/proc/self/smaps_rollup` (фолбэк `statm`), CPU% — дельта utime+stime
+  из `/proc/self/stat` (USER_HZ=100) за интервал. Сверять с `adb shell dumpsys meminfo ru.zxcpap14.musicrust` / `top`.
+  Поиск: без Slint-таймера дебаунса (он не перезапускается), `edited`/`accepted` сразу зовут `search-submitted`, Rust-дебаунс 350 мс;
+  шапка — чип сервиса + поле ввода (не перекрываются); при уходе с поиска/открытии оверлея фокус снимается (`blur-search()`),
+  чтобы Android-клавиатура не висела поверх плеера; `clear_search` теперь при уходе из поиска очищает и модель, и `search-query`.
+  Обновления: `src/update.rs` (GitHub release assets `music-rust-android-arm64-v8a.apk` / `-x86_64.apk`, sha256+размер),
+  `ApkProvider.java` (ContentProvider `ru.zxcpap14.musicrust.apk`), `Updater.java` (`installApk`), `src/sys/android.rs::install_apk`;
+  десктоп — `ui/state.slint` (`update-checking`, `update-status`, `update-check()`), `ui/account.slint` SettingItem «Проверить обновления».
+  Лирика: `fetch_lyrics` в `src/gui_mobile.rs` (YT → `yt::caption_lyrics`, SC/VK → `anticensor::public_lyrics(_any)`,
+  Яндекс → `Api::lyrics` + публичный фолбэк).
+  В Slint 1.18: у `Text` в `VerticalLayout` авто-высота по переносу; позицию активной строки отслеживать через `changed active => lyr-target = self.y`.
+- Мобильный UI v1 (история, дизайн повторяет официальный Яндекс Музыка; эталон — `SpolzerMod/yamusic-rs`, исходники APK в `%TEMP%\opencode\refs\yamusic-*\`):
+  тёмный фон #000, жёлтый акцент #ffff00, нижние вкладки 0..3 (волна / обзор / коллекция / настройки), полноэкранный плеер
+  с фоном по доминирующему цвету обложки, колесо карточек на «Моей волне». `theme.slint` — глобал `T` (top/bg/fg/card/line/strong/accent),
+  структуры `MRow`/`MCard`/`MWheel` и векторные иконки; `app.slint` — все экраны (вход, волна, обзор, коллекция, настройки, плейлист, поиск, плеер).
+  Сервисы: Яндекс / SC / YouTube / VK чипами на странице списка; вход SC через `sc::begin_login` → браузер → `sc::login_with_url(буфер)`,
+  VK через `vk::begin_login`/`poll_login`/`validate_code`; лайки не-яндекса — через `vk::set_like` / `yt::set_like` / `sc::set_like` + `sc::set_local_like`.
+  Обложки: `gui_mobile.rs` грузит их сам пулом из 4 потоков (`images::cover_bytes(url, px)` → `decode_cover` → `SharedPixelBuffer` → `Event::Cover`;
+  `slint::Image` не Send), кэш `CoverCache` — LRU по байтам (бюджет 48 МБ, ключ = URL, т.е. и размер); неудачная загрузка → `Event::CoverFailed`
+  (URL в `failed_covers`, повтор через 30 с, `pending_covers` очищается). Пришедшая обложка точечно подставляется в модели (`patch_cover`),
+  а не пересобирает списки. Модели пересобираются по флагам `Dirty` только для видимого экрана (`refresh_visible`), флаги «лайк/играет»
+  обновляются точечно (`sync_all_row_flags`); `sync_player` пишет в UI только изменившиеся значения (`Cache` + `set_bool/set_int/set_str`).
+  Списки/коллекция кэшируются по сервису (`rows_loaded`+`rows_service`, `cards_loaded`+`cards_service`), повторный вход на вкладку не перезагружает.
+  Сырые URI Яндекса (`avatars.mds.yandex.net/...%%`) прогонять через `api::pic(uri, size)`.
+  Цвет фона плеера — средний цвет обложки (48px, затемнённый) через `Event::BgColor`; считает один фоновый поток по слоту `bg_slot` (Condvar).
+  Колесо волны: `WheelAction::Play(seeds)` → `Cmd::Wave(Source::Wave | Source::Wheel{seeds,title})`, `Album(id)` → `start_sub_album` (страница альбома),
+  `Settings` → вкладка настроек; не-«Моя волна» запускается с плашкой режима (`wave-mode` в `app.slint`, крестик → `play-wave()` = сброс на «Мою волну»);
+  `SharedWave` на телефоне пока не поддержан (тост). Дизлайк и лайк не-яндекса — `sc::is_liked`/`set_like_async` (`vk::set_like`/`yt::set_like`/`sc::set_like`).
+  Открытие/закрытие поиска сбрасывает результаты и инкрементит `search_gen`.
+  Правила Slint 1.18, на которые уже наступали: глобалу нельзя присвоить свойство из AppWindow (`T.top: root.top` — Parse error);
+  `fit: cover` → `image-fit: ImageFit.cover`; `vertical-alignment: bottom` → `TextVerticalAlignment.bottom`;
+  у `edited`/`accepted` у TextInput нет аргументов (`accepted => { ... root.text; }`); `visible:` нельзя на детях layout'ов
+  (использовать `if cond : Elem {}`), но `y:` внутри HorizontalLayout работает; компоненты объявляются до использования.
+- YouTube Music на Android: `yt::info` — InnerTube `player` клиентом `ANDROID_VR` (itag 140, прямые URL без расшифровки подписи);
+  `yt-dlp`/ffmpeg/браузер на Android не используются (десктоп по-прежнему через `yt-dlp`).
+- Десктопные тесты: `cargo test --release --lib` (на NUC) — 148 passed, 15 ignored.
+- Десктопный `music-rust` при этом по-прежнему собирается из `Cargo.toml` в корне (`--bin music-rust`).
 
 ## Чего не трогать
 

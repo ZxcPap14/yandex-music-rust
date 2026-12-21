@@ -54,6 +54,7 @@ Name: "custom"; Description: "Выборочная установка"; Flags: i
 Name: "service_yandex"; Description: "Яндекс Музыка"; Types: full
 Name: "service_soundcloud"; Description: "SoundCloud"; Types: full
 Name: "service_youtube"; Description: "YouTube Music (yt-dlp + ffmpeg)"; Types: full
+Name: "service_vk"; Description: "ВКонтакте"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -88,7 +89,7 @@ begin
   Result := True;
   if CurPageID = wpSelectComponents then
   begin
-    if (not WizardIsComponentSelected('service_yandex')) and (not WizardIsComponentSelected('service_soundcloud')) and (not WizardIsComponentSelected('service_youtube')) then
+    if (not WizardIsComponentSelected('service_yandex')) and (not WizardIsComponentSelected('service_soundcloud')) and (not WizardIsComponentSelected('service_youtube')) and (not WizardIsComponentSelected('service_vk')) then
     begin
       MsgBox('Выберите хотя бы один музыкальный сервис.', mbError, MB_OK);
       Result := False;
@@ -99,20 +100,23 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Lines: TArrayOfString;
-  Yandex, SoundCloud, Youtube: String;
+  Yandex, SoundCloud, Youtube, Vk: String;
 begin
   if CurStep = ssPostInstall then
   begin
     Yandex := '0';
     SoundCloud := '0';
     Youtube := '0';
+    Vk := '0';
     if WizardIsComponentSelected('service_yandex') then Yandex := '1';
     if WizardIsComponentSelected('service_soundcloud') then SoundCloud := '1';
     if WizardIsComponentSelected('service_youtube') then Youtube := '1';
-    SetArrayLength(Lines, 3);
+    if WizardIsComponentSelected('service_vk') then Vk := '1';
+    SetArrayLength(Lines, 4);
     Lines[0] := 'yandex=' + Yandex;
     Lines[1] := 'soundcloud=' + SoundCloud;
     Lines[2] := 'youtube=' + Youtube;
+    Lines[3] := 'vk=' + Vk;
     SaveStringsToFile(ExpandConstant('{app}\services.txt'), Lines, False);
   end;
 end;

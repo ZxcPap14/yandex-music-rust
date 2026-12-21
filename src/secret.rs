@@ -169,6 +169,12 @@ pub fn seal(name: &str, plain: &str) -> Option<String> {
     {
         keyring::store(name, plain).then(|| format!("{IN_KEYRING}{name}"))
     }
+    // Android: файл конфига лежит в приватной папке приложения (песочница), шифрование — позже.
+    #[cfg(target_os = "android")]
+    {
+        let _ = name;
+        Some(plain.to_string())
+    }
 }
 
 pub fn open(sealed: &str) -> Opened {
@@ -186,6 +192,10 @@ pub fn open(sealed: &str) -> Opened {
             .and_then(keyring::load)
             .map_or(Opened::Missing, Opened::Value)
     }
+    #[cfg(target_os = "android")]
+    {
+        if sealed.is_empty() { Opened::Missing } else { Opened::Value(sealed.to_string()) }
+    }
 }
 
 /// Секрет больше не нужен (вышли из аккаунта). DPAPI ничего не хранит, связку ключей чистим.
@@ -193,6 +203,8 @@ pub fn forget(name: &str) {
     #[cfg(target_os = "linux")]
     keyring::remove(name);
     #[cfg(windows)]
+    let _ = name;
+    #[cfg(target_os = "android")]
     let _ = name;
 }
 

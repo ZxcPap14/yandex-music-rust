@@ -145,7 +145,7 @@ component Poster inherits Rectangle {
                 width: 67px;
                 height: 67px;
                 border-radius: 34px;
-                background: App.service == 2 ? (play-ta.has-hover ? #e60000 : #ff0000) : App.service == 1 ? (play-ta.has-hover ? #ff6a1f : #ff5500) : (play-ta.has-hover ? Theme.controls-color-primary-default-hovered : #ffff00);
+                background: App.service == 2 ? (play-ta.has-hover ? #e60000 : #ff0000) : App.service == 1 ? (play-ta.has-hover ? #ff6a1f : #ff5500) : App.service == 3 ? (play-ta.has-hover ? #2787f5 : #0077ff) : (play-ta.has-hover ? Theme.controls-color-primary-default-hovered : #ffff00);
                 animate background { duration: App.motion ? 150ms : 0ms; }
                 Icon { source: App.playing ? Icons.pause-m : Icons.play-m; size: 34px; colorize: App.service != 0 ? #ffffff : #1a1a1ae6; }
                 play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.play-pause(); } }
@@ -158,7 +158,7 @@ component Poster inherits Rectangle {
                 icon: App.repeat == 2 ? Icons.repeat-one-small : Icons.repeat-small;
                 icon-size: 20px;
                 enabled: !App.is-wave;
-                ink: App.repeat > 0 ? (App.service == 2 ? #ff0000 : App.service == 1 ? #ff5500 : Theme.controls-color-primary-default-enabled) : #ffffff80;
+                ink: App.repeat > 0 ? (App.service == 2 ? #ff0000 : App.service == 1 ? #ff5500 : App.service == 3 ? #0077ff : Theme.controls-color-primary-default-enabled) : #ffffff80;
                 clicked => { App.cycle-repeat(); }
             }
             RoundButton {
@@ -225,7 +225,7 @@ component Poster inherits Rectangle {
             x: 0;
             width: parent.width * shown;
             border-radius: 2px;
-            background: seek.has-hover || seek.pressed ? (App.service == 2 ? #ff0000 : App.service == 1 ? #ff5500 : Theme.controls-color-primary-default-enabled) : #ffffffcc;
+            background: seek.has-hover || seek.pressed ? (App.service == 2 ? #ff0000 : App.service == 1 ? #ff5500 : App.service == 3 ? #0077ff : Theme.controls-color-primary-default-enabled) : #ffffffcc;
             animate background { duration: App.motion ? 150ms : 0ms; }
         }
     }

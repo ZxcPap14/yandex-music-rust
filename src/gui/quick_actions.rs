@@ -147,7 +147,7 @@ impl Ctx {
             return true;
         }
         if shortcut && mods.shift_key() && key == PhysicalKey::Code(KeyCode::KeyS) {
-            if !repeat { self.service((app.get_service() + 1) % 3); }
+            if !repeat { self.service((app.get_service() + 1) % 4); }
             return true;
         }
         // F — полноэкранный плеер / видео ↔ обычное окно.

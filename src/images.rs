@@ -210,6 +210,17 @@ fn fetch_sc_image(http: &Client, src: &str, url: &str, px: u32) -> Result<Vec<u8
     Ok(out)
 }
 
+/// Байты обложки для системного уведомления Android: та же загрузка, что у UI-кэша.
+#[cfg(target_os = "android")]
+pub(crate) fn cover_bytes(url: &str, px: u32) -> Option<Vec<u8>> {
+    if url.trim().is_empty() {
+        return None;
+    }
+    let src = url.rsplit_once('#').map_or(url, |(u, _)| u);
+    let http = crate::http_tls::builder().timeout(Duration::from_secs(20)).build().ok()?;
+    fetch_sc_image(&http, src, url, px).ok()
+}
+
 fn worker(http: Client, queue: Queue) {
     loop {
         let (url, px) = {

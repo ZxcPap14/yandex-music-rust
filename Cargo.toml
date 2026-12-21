@@ -1,17 +1,24 @@
 [package]
 name = "music-rust"
-version = "1.3.7-sc"
+version = "1.3.8-sc"
 edition = "2021"
 rust-version = "1.92"
 license = "GPL-3.0-only"
 description = "Яндекс Музыка Rust — неофициальный клиент Яндекс Музыки"
 repository = "https://github.com/ZxcPap14/yandex-music-rust"
 
+[lib]
+name = "music_rust"
+path = "src/lib.rs"
+
+[[bin]]
+name = "music-rust"
+path = "src/main.rs"
+
 [dependencies]
 tempfile = "3"
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-31"] }
 skia-safe = { version = "0.153.3", default-features = false }
-slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "unstable-fontique-011", "unstable-winit-030"] }
+slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "unstable-fontique-011"] }
 rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3", "symphonia-aac", "symphonia-isomp4"] }
 symphonia = { version = "0.5.5", default-features = false, features = ["mp3", "aac", "isomp4"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "gzip"] }
@@ -24,6 +31,12 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 miniz_oxide = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+qrcode = { version = "0.14", default-features = false }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-31"] }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.59"
@@ -50,11 +63,12 @@ features = [
 arboard = { version = "3.7", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 futures-lite = "2"
-slint = { version = "1.18", default-features = false, features = ["accessibility", "unstable-wgpu-30"] }
+slint = { version = "1.18", default-features = false, features = ["renderer-skia", "backend-winit", "unstable-winit-030", "accessibility", "unstable-wgpu-30"] }
 souvlaki = { version = "0.8", default-features = false }
 wgpu = { version = "30", default-features = false, features = ["dx12", "wgsl", "glsl", "naga-ir"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+slint = { version = "1.18", default-features = false, features = ["renderer-skia", "backend-winit", "unstable-winit-030"] }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 # MPRIS на zbus 5, как у slint: второй копии zbus в сборке нет. async-io и futures-lite
 # приходят вместе с zbus и нужны для таймера и ожидания двух задач без tokio.
@@ -66,7 +80,7 @@ secret-service = { version = "5.2", default-features = false, features = ["rt-as
 
 [target.'cfg(target_os = "macos")'.dependencies]
 arboard = { version = "3.7", default-features = false }
-slint = { version = "1.18", default-features = false, features = ["accessibility", "unstable-wgpu-30"] }
+slint = { version = "1.18", default-features = false, features = ["renderer-skia", "backend-winit", "unstable-winit-030", "accessibility", "unstable-wgpu-30"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSAppearance", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSProcessInfo", "NSString", "NSURL"] }
@@ -75,6 +89,10 @@ futures-lite = "2"
 objc2-service-management = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
 rustix = { version = "1", features = ["fs", "process"] }
 souvlaki = { version = "0.8", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.18", default-features = false, features = ["backend-android-activity-06"] }
+jni = "0.21"
 
 [dev-dependencies]
 i-slint-backend-testing = "=1.18.1"

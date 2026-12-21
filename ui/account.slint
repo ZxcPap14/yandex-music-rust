@@ -555,6 +555,19 @@ export component SettingsPage inherits Rectangle {
                 on: App.check-updates;
                 clicked => { App.setting("check-updates"); }
             }
+            SettingItem {
+                title: T.t("Проверить обновления");
+                desc: App.update-checking ? T.t("Проверяем…") : App.update-version != "" ? T.t("Доступна версия ") + App.update-version : App.update-status != "" ? App.update-status : T.t("Спросить GitHub о новой версии");
+                clicked => {
+                    if !App.update-checking {
+                        if App.update-version != "" {
+                            if !App.update-busy { App.update-install(); }
+                        } else {
+                            App.update-check();
+                        }
+                    }
+                }
+            }
             if App.project-repository != "": SettingItem {
                 title: T.t("Релизы на GitHub");
                 desc: App.update-version != "" ? T.t("Доступна версия ") + App.update-version : T.t("Версии и список изменений");

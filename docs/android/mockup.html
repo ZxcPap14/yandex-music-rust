@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Яндекс Музыка Rust — Android, макет</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    /* Палитра официального приложения (снята с yamusic-rs android/ui, метрики в dp) */
+    --bg: #000; --panel: #121214; --card: #1f1f1f; --card2: #2a2a2c; --line: rgba(255,255,255,.08);
+    --text: #fff; --dim: rgba(255,255,255,.6); --dim2: rgba(255,255,255,.4);
+    --ya: #ff0; --sc: #ff5500; --yt: #ff2d20; --vk: #2787f5;
+  }
+  body {
+    width: 2400px; height: 1300px; background: #141416; color: var(--text);
+    font-family: "YS Text", "YS Display", "Inter", "Segoe UI", Arial, sans-serif; padding: 32px 40px 28px; overflow: hidden;
+  }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 20px; }
+  .head h1 { font-size: 34px; font-weight: 800; letter-spacing: -.5px; }
+  .head h1 span { color: var(--ya); }
+  .head p { color: var(--dim); font-size: 15px; margin-top: 6px; }
+  .badge { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+           padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+
+  .phones { display: grid; grid-template-columns: repeat(6, 360px); gap: 22px 30px; }
+  .col { width: 360px; }
+  .cap { display: flex; align-items: center; gap: 8px; height: 24px; margin: 0 0 8px 4px;
+         font-size: 12px; font-weight: 700; color: var(--dim); letter-spacing: .05em; text-transform: uppercase; }
+  .cap em { font-style: normal; color: var(--accent, var(--ya)); }
+  .cap b { margin-left: auto; color: #cfcfd6; font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 11px; }
+
+  .phone { width: 360px; height: 780px; border-radius: 42px; border: 1px solid rgba(255,255,255,.13);
+           background: var(--bg); overflow: hidden; position: relative; display: flex; flex-direction: column;
+           box-shadow: 0 22px 50px rgba(0,0,0,.55), inset 0 0 0 5px #050506;
+           --accent: var(--ya); --accent-ink: #1a1400; }
+  .phone.s-sc { --accent: var(--sc); --accent-ink: #fff; }
+  .phone.s-yt { --accent: var(--yt); --accent-ink: #fff; }
+  .phone.s-vk { --accent: var(--vk); --accent-ink: #fff; }
+
+  .statusbar { height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between;
+               padding: 6px 24px 0; font-size: 11.5px; font-weight: 700; color: #e9e9ee; }
+  .sb-r { display: flex; align-items: center; gap: 5px; font-size: 9px; letter-spacing: .04em; }
+  .sig { display: flex; align-items: flex-end; gap: 1.5px; height: 10px; }
+  .sig i { width: 2.5px; background: #e9e9ee; border-radius: 1px; display: block; }
+  .batt { width: 20px; height: 10px; border: 1.2px solid #e9e9ee; border-radius: 3px; padding: 1.4px; }
+  .batt i { display: block; height: 100%; width: 74%; background: #e9e9ee; border-radius: 1px; }
+
+  .topbar { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 4px 18px 10px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 800; letter-spacing: -.2px; }
+  .brand small { font-size: 9px; font-weight: 700; color: var(--dim); letter-spacing: .08em; text-transform: uppercase; }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #3f3f46, #18181b);
+            border: 1px solid rgba(255,255,255,.14); display: flex; align-items: center; justify-content: center;
+            font-size: 11px; font-weight: 800; color: #d4d4d8; }
+  .logo-sq { width: 30px; height: 30px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+             font-size: 11px; font-weight: 900; color: #fff; flex: none; }
+
+  .chips { flex: none; display: flex; gap: 5px; padding: 2px 12px 10px; }
+  .chip { flex: 1; height: 30px; border-radius: 15px; background: rgba(255,255,255,.08); border: 1px solid transparent;
+          display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 10.5px; font-weight: 700;
+          color: rgba(255,255,255,.8); white-space: nowrap; }
+  .chip.ya { background: #ff0; color: #000; border-color: transparent; }
+  .chip.sc { background: #ff5500; color: #fff; border-color: transparent; }
+  .chip.yt { background: #ff2d20; color: #fff; border-color: transparent; }
+  .chip.vk { background: #2787f5; color: #fff; border-color: transparent; }
+
+  .content { flex: 1; min-height: 0; padding: 0 16px; overflow: hidden; display: flex; flex-direction: column; }
+  .h1 { font-size: 24px; font-weight: 800; letter-spacing: -.4px; }
+  .h2 { font-size: 18px; font-weight: 800; margin: 12px 0 8px; }
+  .eyebrow { font-size: 9.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin-bottom: 2px; }
+  .sub { font-size: 12px; color: var(--dim); margin-top: 3px; line-height: 1.35; }
+
+  .hero { height: 96px; border-radius: 18px; padding: 16px; display: flex; align-items: center; justify-content: space-between;
+          background: radial-gradient(120% 160% at 100% 0%, #ffb000 0%, #ff7a00 42%, #b45309 100%); margin-top: 4px; }
+  .hero h3 { font-size: 18px; font-weight: 800; color: #1a1400; }
+  .hero p { font-size: 11px; color: rgba(26,20,0,.72); margin-top: 3px; }
+  .playbtn { width: 46px; height: 46px; border-radius: 50%; background: #141416; color: #ffdb4d;
+             display: flex; align-items: center; justify-content: center; flex: none; }
+
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .tile { height: 52px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); display: flex; align-items: center;
+          gap: 9px; padding: 0 10px; font-size: 12px; font-weight: 700; }
+  .tile .sq { width: 34px; height: 34px; border-radius: 9px; flex: none; display: flex; align-items: center; justify-content: center; }
+
+  .covers { display: flex; gap: 8px; }
+  .cover-card { flex: 1; min-width: 0; }
+  .cover { aspect-ratio: 1 / 1; border-radius: 13px; position: relative; overflow: hidden; }
+  .cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,.14), transparent 42%); }
+  .cover-name { font-size: 11.5px; font-weight: 700; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cover-sub { font-size: 10px; color: var(--dim); margin-top: 1px; }
+  .g1 { background: linear-gradient(135deg,#7c3aed,#db2777 55%,#f97316); }
+  .g2 { background: linear-gradient(135deg,#2563eb,#312e81); }
+  .g3 { background: linear-gradient(135deg,#10b981,#0f766e); }
+  .g4 { background: linear-gradient(135deg,#fb923c,#db2777); }
+  .g5 { background: linear-gradient(135deg,#38bdf8,#6366f1); }
+  .g6 { background: linear-gradient(135deg,#ef4444,#7f1d1d); }
+  .g7 { background: linear-gradient(135deg,#a3e635,#15803d); }
+  .g8 { background: linear-gradient(135deg,#f472b6,#7c3aed); }
+  .g9 { background: linear-gradient(135deg,#facc15,#b45309); }
+
+  /* мини-плеер 56 dp, radius 16, фон #ffffff1f, прогресс — заливкой фона (yamusic-rs MiniPlayer) */
+  .mini { flex: none; margin: 0 10px 6px; height: 56px; border-radius: 16px; background: rgba(255,255,255,.12); border: 0;
+          display: flex; align-items: center; gap: 10px; padding: 0 10px; position: relative; overflow: hidden; }
+  .mini > *:not(.prog-mini) { position: relative; z-index: 1; }
+  .mini .cov { width: 40px; height: 40px; border-radius: 10px; flex: none; }
+  .mini .txt { min-width: 0; flex: 1; }
+  .mini .t { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini .a { font-size: 12px; color: rgba(255,255,255,.55); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini .act { display: flex; align-items: center; gap: 12px; color: #fff; flex: none; }
+  .mini .act .main { color: var(--accent); }
+  .prog-mini { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; z-index: 0; }
+  .prog-mini i { display: block; height: 100%; width: 46%; background: rgba(255,255,255,.1); }
+
+  .nav { flex: none; height: 64px; display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid rgba(255,255,255,.06);
+         padding: 6px 8px 0; }
+  .nav-item { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 500; color: rgba(255,255,255,.55); }
+  .nav-item svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .nav-item.active { color: var(--accent); }
+  .gesture { flex: none; height: 16px; display: flex; align-items: center; justify-content: center; }
+  .gesture i { width: 112px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.28); }
+
+  svg.ic { width: 18px; height: 18px; flex: none; }
+  .fill { fill: currentColor; stroke: none; }
+
+  /* rows */
+  .list { display: flex; flex-direction: column; gap: 2px; }
+  .row { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 2px; border-radius: 12px; }
+  .row .r-cov { width: 42px; height: 42px; border-radius: 10px; flex: none; }
+  .row .r-txt { flex: 1; min-width: 0; }
+  .row .t { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .a { font-size: 10.5px; color: var(--dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .d { font-size: 10.5px; color: var(--dim2); flex: none; font-variant-numeric: tabular-nums; }
+  .row .heart { flex: none; color: var(--dim2); }
+  .row .heart.on { color: var(--accent); }
+  .row .badge-clean { flex: none; font-size: 8.5px; font-weight: 800; letter-spacing: .04em; color: var(--accent);
+                      border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 6px; padding: 2px 5px; }
+
+  /* player sheet */
+  .player-top { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 2px 16px 8px; color: #b8b8c0; }
+  .player-top .mid { text-align: center; font-size: 9.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+  .player-top .mid b { display: block; font-size: 10px; color: #d4d4d8; letter-spacing: .04em; margin-top: 2px; }
+  .big-cover { width: 268px; height: 268px; border-radius: 24px; margin: 6px auto 18px; position: relative; overflow: hidden;
+               box-shadow: 0 22px 44px rgba(0,0,0,.55); flex: none; }
+  .big-cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,.16), transparent 45%); }
+  .big-cover .tag { position: absolute; left: 12px; bottom: 12px; z-index: 2; font-size: 9px; font-weight: 800; letter-spacing: .05em;
+                    text-transform: uppercase; background: rgba(0,0,0,.5); color: var(--accent); border-radius: 7px; padding: 4px 7px; }
+  .big-cover .wave-ic { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.85); }
+  .np-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .np-title h2 { font-size: 19px; font-weight: 800; letter-spacing: -.2px; }
+  .np-title .ar { font-size: 12.5px; color: var(--dim); margin-top: 3px; }
+  .bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); margin-top: 14px; position: relative; }
+  .bar i { display: block; height: 100%; width: 42%; border-radius: 2px; background: var(--accent); }
+  .bar b { position: absolute; left: 42%; top: 50%; width: 11px; height: 11px; border-radius: 50%; background: #fff; transform: translate(-50%, -50%); }
+  .times { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--dim); margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; align-items: center; justify-content: space-between; padding: 12px 6px 4px; }
+  .ctrl { width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: #d4d4d8; }
+  .ctrl.small { color: var(--dim); }
+  .ctrl.big { width: 62px; height: 62px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+  .ctrl.big svg { width: 26px; height: 26px; }
+  .np-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .np-chip { height: 32px; border-radius: 16px; padding: 0 12px; display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700;
+             background: rgba(255,255,255,.08); border: 2px solid transparent; color: rgba(255,255,255,.8); }
+  .np-chip.on { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.9); color: #fff; }
+  .np-note { font-size: 10.5px; color: var(--dim); line-height: 1.4; margin-top: 10px; }
+
+  /* settings */
+  .sec { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; margin-top: 8px; }
+  .sec h4 { font-size: 9.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); margin: 0 2px 6px; }
+  .trow { display: flex; align-items: center; gap: 10px; height: 40px; }
+  .trow .sq { width: 28px; height: 28px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 900; }
+  .trow .tt { font-size: 12.5px; font-weight: 600; }
+  .trow .td { font-size: 10px; color: var(--dim); margin-top: 1px; line-height: 1.3; }
+  .trow .grow { flex: 1; min-width: 0; }
+  .sw { width: 36px; height: 20px; border-radius: 10px; background: #2a2a30; position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #9a9aa3; }
+  .sw.on { background: var(--accent); }
+  .sw.on::after { left: 18px; background: #fff; }
+  .acct { display: flex; align-items: center; gap: 10px; }
+  .acct .av { width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg,#52525b,#18181b); flex: none;
+              display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px; }
+  .svc-dots { display: flex; gap: 4px; margin-top: 3px; }
+  .dot { font-size: 8.5px; font-weight: 800; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.07); color: #d4d4d8; }
+  .dot.ya { color: var(--ya); } .dot.sc { color: #ff9d6b; } .dot.yt { color: #ff7a70; } .dot.vk { color: #8fb8ff; } .dot.off { color: var(--dim2); text-decoration: line-through; }
+
+  /* login screen */
+  .login-wrap { flex: 1; padding: 8px 20px 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .login-close { width: 100%; display: flex; justify-content: flex-start; padding: 2px 0 2px; color: #b8b8c0; }
+  .vk-badge { width: 52px; height: 52px; border-radius: 15px; background: #1274e7; display: flex; align-items: center; justify-content: center;
+              font-size: 18px; font-weight: 900; color: #fff; margin-top: 2px; }
+  .login-wrap h2 { font-size: 21px; font-weight: 800; margin-top: 10px; }
+  .login-wrap .lead { font-size: 11.5px; color: var(--dim); margin-top: 6px; line-height: 1.4; max-width: 280px; }
+  .qr-wrap { background: #fff; border-radius: 16px; padding: 10px; margin-top: 14px; width: 172px; height: 172px; }
+  .qr-wrap svg { display: block; width: 100%; height: 100%; }
+  .qr-status { font-size: 11px; color: #d4d4d8; margin-top: 8px; }
+  .btn-vk { height: 42px; width: 100%; border-radius: 21px; background: linear-gradient(90deg, #2787f5, #0077ff); color: #fff;
+            display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12.5px; font-weight: 700; margin-top: 12px; }
+  .btn-ghost { height: 38px; width: 100%; border-radius: 19px; border: 1px solid rgba(255,255,255,.14); color: #d4d4d8;
+               display: flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 600; margin-top: 8px; }
+  .code-box { width: 100%; margin-top: 12px; text-align: left; }
+  .code-box label { font-size: 10px; color: var(--dim); }
+  .code-row { display: flex; gap: 6px; margin-top: 6px; }
+  .code-cell { flex: 1; height: 38px; border-radius: 10px; background: #1a1a1e; border: 1px solid rgba(255,255,255,.13);
+               display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; }
+  .login-foot { font-size: 9.5px; color: var(--dim2); margin-top: auto; padding: 10px 0 20px; line-height: 1.4; }
+
+  /* search */
+  .search { height: 44px; border-radius: 22px; background: #1f1f1f; border: 1px solid rgba(255,255,255,.1); display: flex; align-items: center;
+            gap: 9px; padding: 0 14px; color: #9b9ba3; font-size: 12.5px; margin-top: 2px; }
+  .search .cl { margin-left: auto; color: var(--dim); }
+  .genres { display: flex; gap: 6px; margin-top: 10px; overflow: hidden; }
+  .genre { flex: none; height: 28px; border-radius: 14px; padding: 0 11px; font-size: 10.5px; font-weight: 700; background: var(--card);
+           border: 1px solid var(--line); color: #d4d4d8; display: flex; align-items: center; }
+  .genre.on { background: linear-gradient(90deg, #ff7a1a, #ff5500); color: #fff; border-color: transparent; }
+
+  /* notes */
+  .notes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 20px; }
+  .note { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; height: 218px; }
+  .note h3 { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin-bottom: 10px; }
+  .note ul { list-style: none; display: flex; flex-direction: column; gap: 7px; }
+  .note li { font-size: 12.5px; line-height: 1.42; color: #cfcfd6; padding-left: 16px; position: relative; }
+  .note li::before { content: ""; position: absolute; left: 0; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--ya); }
+  .note li.b::before { background: var(--vk); }
+  .note li.o::before { background: var(--sc); }
+  .note li.r::before { background: var(--yt); }
+  .note li b { color: var(--text); font-weight: 600; }
+  .foot { display: flex; justify-content: space-between; margin-top: 14px; font-size: 11.5px; color: var(--dim2); letter-spacing: .03em; }
+  .foot b { color: var(--dim); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-lib" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.8M12 18.7v2.8M2.5 12h2.8M18.7 12h2.8M5.2 5.2l2 2M16.8 16.8l2 2M18.8 5.2l-2 2M7.2 16.8l-2 2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5v14l10-7zM17 5v14h2V5z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 5v14L9 12zM5 5v14h2V5z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-9.5A4 4 0 0 1 12 7a4 4 0 0 1 7 3.5C19 15.6 12 20 12 20z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 7h4l9 10h3M3 17h4l3-3M14 7h5M16 4.5 19 7l-3 2.5M16 14.5l3 2.5-3 2.5"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M4 12V9a4 4 0 0 1 4-4h11M16 2.5 19 5l-3 2.5M20 12v3a4 4 0 0 1-4 4H5M8 21.5 5 19l3-2.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+</svg>
+
+<div class="head">
+  <div>
+    <h1>Яндекс Музыка Rust <span>на Android</span></h1>
+    <p>Порт на Rust + Slint: четыре сервиса и анти-цензура Яндекса сохраняются · дизайн как в официальном приложении (референс yamusic-rs) · фоновая игра и медиа-уведомление · APK, без Electron</p>
+  </div>
+  <div class="badge">макет · без реализации · 20.12.2026</div>
+</div>
+
+<div class="phones">
+
+  <!-- 1. Яндекс · Главная -->
+  <div class="col" style="--accent: var(--ya)">
+    <div class="cap"><em>01</em> Главная · Яндекс <b>★ Яндекс</b></div>
+    <div class="phone s-ya" style="--accent: var(--ya); --accent-ink: #1a1400">
+      <div class="statusbar"><span>12:40</span><span class="sb-r"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></span> 5G <span class="batt"><i></i></span></span></div>
+      <div class="topbar">
+        <div class="brand"><span class="logo-sq" style="background:linear-gradient(135deg,#ffdb4d,#ffb000);color:#1a1400">★</span> Я Музыка</div>
+        <div class="avatar">ДК</div>
+      </div>
+      <div class="chips">
+        <div class="chip ya">★ Яндекс</div><div class="chip">☁ SC</div><div class="chip">▶ YT</div><div class="chip">VK</div>
+      </div>
+      <div class="content">
+        <div class="h1">Добрый день</div>
+        <div class="sub">Денис · 4 сервиса в одном плеере</div>
+        <div class="hero">
+          <div><h3>Моя волна</h3><p>Персональный поток · нажми и играй</p></div>
+          <div class="playbtn"><svg class="ic fill" style="width:20px;height:20px"><use href="#i-play"/></svg></div>
+        </div>
+        <div class="tiles">
+          <div class="tile"><span class="sq" style="background:linear-gradient(135deg,#7c3aed,#db2777)"><svg class="ic fill" style="width:16px;height:16px;color:#fff"><use href="#i-heart"/></svg></span> Мне нравится</div>
+          <div class="tile"><span class="sq" style="background:linear-gradient(135deg,#ffdb4d,#ff7a00)"><svg class="ic" style="width:16px;height:16px;color:#1a1400;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-shield"/></svg></span> Анти-цензура</div>
+        </div>
+        <div class="h2">Плейлисты</div>
+        <div class="covers">
+          <div class="cover-card"><div class="cover g1"></div><div class="cover-name">Дорога</div><div class="cover-sub">Плейлист</div></div>
+          <div class="cover-card"><div class="cover g5"></div><div class="cover-name">Ночной</div><div class="cover-sub">Плейлист</div></div>
+          <div class="cover-card"><div class="cover g3"></div><div class="cover-name">Фокус</div><div class="cover-sub">Плейлист</div></div>
+        </div>
+      </div>
+      <div class="mini" style="position:relative">
+        <div class="cov g4"></div>
+        <div class="txt"><div class="t">Спокойной ночи</div><div class="a">Яндекс Музыка · чистая версия</div></div>
+        <div class="act"><svg class="ic" style="color:var(--ya);fill:currentColor"><use href="#i-heart"/></svg><svg class="ic main fill"><use href="#i-play"/></svg><svg class="ic fill"><use href="#i-next"/></svg></div>
+        <div class="prog-mini"><i></i></div>
+      </div>
+      <div class="nav">
+        <div class="nav-item active"><svg><use href="#i-home"/></svg>Главная</div>
+        <div class="nav-item"><svg><use href="#i-search"/></svg>Поиск</div>
+        <div class="nav-item"><svg><use href="#i-lib"/></svg>Библиотека</div>
+        <div class="nav-item"><svg><use href="#i-gear"/></svg>Настройки</div>
+      </div>
+      <div class="gesture"><i></i></div>
+    </div>
+  </div>
+
+  <!-- 2. Плеер -->
+  <div class="col" style="--accent: var(--ya)">
+    <div class="cap"><em>02</em> Полноэкранный плеер <b>шторка снизу вверх</b></div>
+    <div class="phone s-ya" style="--accent: var(--ya); --accent-ink: #1a1400">
+      <div class="statusbar"><span>12:40</span><span class="sb-r"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></span> 5G <span class="batt"><i></i></span></span></div>
+      <div class="player-top">
+        <svg class="ic" style="fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-down"/></svg>
+        <div class="mid">из плейлиста<b>★ Яндекс Музыка</b></div>
+        <svg class="ic" style="fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-mic"/></svg>
+      </div>
+      <div class="content" style="padding:0 20px">
+        <div class="big-cover g1" style="width:288px;height:288px">
+          <div class="wave-ic"><svg width="76" height="76" viewBox="0 0 24 24" fill="currentColor"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
+          <div class="tag">чистая версия · анти-цензура</div>
+        </div>
+        <div class="np-title">
+          <div><h2>Спокойной ночи</h2><div class="ar">Исполнитель · явная запись заменена</div></div>
+          <svg class="ic" style="width:24px;height:24px;color:var(--ya);fill:currentColor"><use href="#i-heart"/></svg>
+        </div>
+        <div class="bar"><i></i><b></b></div>
+        <div class="times"><span>1:24</span><span>-2:03</span></div>
+        <div class="controls">
+          <div class="ctrl small"><svg class="ic" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-shuffle"/></svg></div>
+          <div class="ctrl"><svg class="ic fill" style="width:26px;height:26px"><use href="#i-prev"/></svg></div>
+          <div class="ctrl big"><svg class="fill"><use href="#i-pause"/></svg></div>
+          <div class="ctrl"><svg class="ic fill" style="width:26px;height:26px"><use href="#i-next"/></svg></div>
+          <div class="ctrl small" style="color:var(--ya)"><svg class="ic" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-repeat"/></svg></div>
+        </div>
+        <div class="np-chips">
+          <div class="np-chip on"><svg class="ic" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-shield"/></svg> Анти-цензура вкл</div>
+          <div class="np-chip">Кроссфейд 6 с</div>
+          <div class="np-chip">Текст</div>
+          <div class="np-chip">EQ</div>
+        </div>
+        <div class="np-note">Фоновая игра: медиа-сессия, обложка и кнопки на экране блокировки; пауза при звонке и выдернутых наушниках.</div>
+      </div>
+      <div class="gesture"><i></i></div>
+    </div>
+  </div>
+
+  <!-- 3. VK · Моя музыка -->
+  <div class="col" style="--accent: var(--vk)">
+    <div class="cap"><em>03</em> ВКонтакте · Моя музыка <b>VK</b></div>
+    <div class="phone s-vk">
+      <div class="statusbar"><span>12:40</span><span class="sb-r"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></span> 5G <span class="batt"><i></i></span></span></div>
+      <div class="topbar">
+        <div class="brand"><span class="logo-sq" style="background:#0077ff">VK</span> VK Музыка</div>
+        <div class="avatar" style="background:linear-gradient(135deg,#2787f5,#1c3d8f);color:#fff">ДК</div>
+      </div>
+      <div class="chips">
+        <div class="chip">★ Яндекс</div><div class="chip">☁ SC</div><div class="chip">▶ YT</div><div class="chip vk">VK</div>
+      </div>
+      <div class="content">
+        <div class="eyebrow">ВКонтакте</div>
+        <div class="h1">Моя музыка</div>
+        <div class="sub">41 трек · плейлисты и лайки аккаунта</div>
+        <div class="list" style="margin-top:8px">
+          <div class="row"><div class="r-cov g8"></div><div class="r-txt"><div class="t">VLADAZ</div><div class="a">Исполнитель</div></div><div class="d">2:41</div><svg class="ic heart on" style="fill:currentColor"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g5"></div><div class="r-txt"><div class="t">HappyWheels</div><div class="a">Исполнитель</div></div><div class="d">3:05</div><svg class="ic heart on" style="fill:currentColor"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g6"></div><div class="r-txt"><div class="t">Ночной город</div><div class="a">Исполнитель</div></div><div class="d">3:18</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g3"></div><div class="r-txt"><div class="t">Летний дождь</div><div class="a">Исполнитель</div></div><div class="d">2:56</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g4"></div><div class="r-txt"><div class="t">Северный ветер</div><div class="a">Исполнитель</div></div><div class="d">4:02</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g9"></div><div class="r-txt"><div class="t">Последний рейс</div><div class="a">Исполнитель</div></div><div class="d">3:27</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g2"></div><div class="r-txt"><div class="t">Горизонт</div><div class="a">Исполнитель</div></div><div class="d">2:49</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+        </div>
+      </div>
+      <div class="mini" style="position:relative">
+        <div class="cov g8"></div>
+        <div class="txt"><div class="t">VLADAZ</div><div class="a">VK Музыка · HLS 128 kbps</div></div>
+        <div class="act"><svg class="ic main fill"><use href="#i-play"/></svg><svg class="ic fill"><use href="#i-next"/></svg></div>
+        <div class="prog-mini"><i style="width:22%"></i></div>
+      </div>
+      <div class="nav">
+        <div class="nav-item"><svg><use href="#i-home"/></svg>Главная</div>
+        <div class="nav-item"><svg><use href="#i-search"/></svg>Поиск</div>
+        <div class="nav-item active"><svg><use href="#i-lib"/></svg>Библиотека</div>
+        <div class="nav-item"><svg><use href="#i-gear"/></svg>Настройки</div>
+      </div>
+      <div class="gesture"><i></i></div>
+    </div>
+  </div>
+
+  <!-- 4. VK ID вход -->
+  <div class="col" style="--accent: var(--vk)">
+    <div class="cap"><em>04</em> Вход ВКонтакте <b>VK ID · QR</b></div>
+    <div class="phone s-vk">
+      <div class="statusbar"><span>12:40</span><span class="sb-r"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></span> 5G <span class="batt"><i></i></span></span></div>
+      <div class="login-wrap">
+        <div class="login-close"><svg class="ic" style="fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-x"/></svg></div>
+        <div class="vk-badge">VK</div>
+        <h2>Войдите во ВКонтакте</h2>
+        <div class="lead">Нажмите «Войти» — появится QR-код VK ID. Отсканируйте его приложением ВКонтакте или откройте ссылку в браузере. Если включена защита входа, введите 6-значный код.</div>
+        <div class="qr-wrap"><svg id="qr" viewBox="0 0 29 29" shape-rendering="crispEdges"></svg></div>
+        <div class="qr-status">Отсканируйте QR-код приложением ВКонтакте</div>
+        <div class="btn-vk"><svg class="ic" style="width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-ext"/></svg> Открыть ссылку в браузере</div>
+        <div class="code-box">
+          <label>Код подтверждения из приложения (2FA)</label>
+          <div class="code-row">
+            <div class="code-cell">4</div><div class="code-cell">•</div><div class="code-cell">9</div><div class="code-cell">•</div><div class="code-cell">2</div><div class="code-cell">7</div>
+          </div>
+        </div>
+        <div class="btn-ghost">Подтвердить код</div>
+        <div class="login-foot">Вход по QR VK ID (как в Meridius): сессия и cookie хранятся в приватной папке приложения · токен обновляется через web_token · на одном телефоне QR не отсканировать — есть кнопка браузера</div>
+      </div>
+      <div class="gesture"><i></i></div>
+    </div>
+  </div>
+
+  <!-- 5. SoundCloud поиск -->
+  <div class="col" style="--accent: var(--sc)">
+    <div class="cap"><em>05</em> Поиск · SoundCloud <b>☁ SC</b></div>
+    <div class="phone s-sc">
+      <div class="statusbar"><span>12:40</span><span class="sb-r"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></span> 5G <span class="batt"><i></i></span></span></div>
+      <div class="topbar">
+        <div class="brand"><span class="logo-sq" style="background:linear-gradient(135deg,#ff8a00,#ff5500)"><svg class="ic" style="width:19px;height:19px;fill:#fff;stroke:none" viewBox="0 0 24 24"><path d="M7 18h10.5a3.5 3.5 0 0 0 .4-6.98A5.5 5.5 0 0 0 7.1 9.6 4.2 4.2 0 0 0 7 18z"/></svg></span> SoundCloud</div>
+        <div class="avatar">ДК</div>
+      </div>
+      <div class="chips">
+        <div class="chip">★ Яндекс</div><div class="chip sc">☁ SC</div><div class="chip">▶ YT</div><div class="chip">VK</div>
+      </div>
+      <div class="content">
+        <div class="search"><svg class="ic" style="width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-search"/></svg> Исполнитель, трек или жанр <span class="cl"><svg class="ic" style="width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-x"/></svg></span></div>
+        <div class="genres">
+          <div class="genre on">Lo-Fi</div><div class="genre">Phonk</div><div class="genre">House</div><div class="genre">Hip-Hop</div><div class="genre">Chill</div>
+        </div>
+        <div class="h2">Треки</div>
+        <div class="list">
+          <div class="row"><div class="r-cov g4"></div><div class="r-txt"><div class="t">Nếu Ngày Ấy (LoFi)</div><div class="a">Soobin Hoàng Sơn · Lo-Fi</div></div><div class="d">4:50</div><svg class="ic heart on" style="fill:currentColor"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g1"></div><div class="r-txt"><div class="t">Gia Như Anh Là Em (Lo-Fi)</div><div class="a">Lê Quyên</div></div><div class="d">3:36</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g5"></div><div class="r-txt"><div class="t">Đâu Hai Mơ</div><div class="a">Duy Bùi</div></div><div class="d">4:04</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g6"></div><div class="r-txt"><div class="t">Night Drive Lofi Session</div><div class="a">midnight.coffee</div></div><div class="d">2:58</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g3"></div><div class="r-txt"><div class="t">rainy window (lofi hip hop)</div><div class="a">s l o w</div></div><div class="d">3:12</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+          <div class="row"><div class="r-cov g8"></div><div class="r-txt"><div class="t">Bông hoa đẹp nhất</div><div class="a">Quang Anh</div></div><div class="d">5:22</div><svg class="ic heart" style="fill:none;stroke:currentColor;stroke-width:1.7"><use href="#i-heart"/></svg></div>
+        </div>
+      </div>
+      <div class="mini" style="position:relative">
+        <div class="cov g4"></div>
+        <div class="txt"><div class="t">Nếu Ngày Ấy (LoFi)</div><div class="a">Soobin Hoàng Sơn</div></div>
+        <div class="act"><svg class="ic main fill"><use href="#i-play"/></svg><svg class="ic fill"><use href="#i-next"/></svg></div>
+        <div class="prog-mini"><i style="width:37%"></i></div>
+      </div>
+      <div class="nav">
+        <div class="nav-item"><svg><use href="#i-home"/></svg>Главная</div>
+        <div class="nav-item active"><svg><use href="#i-search"/></svg>Поиск</div>
+        <div class="nav-item"><svg><use href="#i-lib"/></svg>Библиотека</div>
+        <div class="nav-item"><svg><use href="#i-gear"/></svg>Настройки</div>
+      </div>
+      <div class="gesture"><i></i></div>
+    </div>
+  </div>
+
+  <!-- 6. Настройки -->
+  <div class="col" style="--accent: var(--ya)">
+    <div class="cap"><em>06</em> Настройки <b>4 сервиса · анти-цензура</b></div>
+    <div class="phone s-ya" style="--accent: var(--ya); --accent-ink: #1a1400">
+      <div class="statusbar"><span>12:40</span><span class="sb-r"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></span> 5G <span class="batt"><i></i></span></span></div>
+      <div class="topbar" style="padding-bottom:6px"><div class="brand" style="font-size:20px">Настройки</div><div class="avatar">ДК</div></div>
+      <div class="content">
+        <div class="sec" style="margin-top:2px">
+          <div class="acct">
+            <div class="av">ДК</div>
+            <div class="grow" style="flex:1;min-width:0">
+              <div class="tt" style="font-size:13px;font-weight:700">Денис К.</div>
+              <div class="svc-dots"><span class="dot ya">Яндекс ✓</span><span class="dot sc">SC ✓</span><span class="dot vk">VK ✓</span><span class="dot off">YT</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="sec">
+          <h4>Сервисы</h4>
+          <div class="trow"><span class="sq" style="background:linear-gradient(135deg,#ffdb4d,#ffb000);color:#1a1400">★</span><div class="grow"><div class="tt">Яндекс Музыка</div></div><div class="sw on" style="--accent:var(--ya)"></div></div>
+          <div class="trow"><span class="sq" style="background:linear-gradient(135deg,#ff8a00,#ff5500);color:#fff">☁</span><div class="grow"><div class="tt">SoundCloud</div></div><div class="sw on" style="--accent:var(--sc)"></div></div>
+          <div class="trow"><span class="sq" style="background:linear-gradient(135deg,#ff3b30,#e60000);color:#fff">▶</span><div class="grow"><div class="tt">YouTube Music</div></div><div class="sw on" style="--accent:var(--yt)"></div></div>
+          <div class="trow"><span class="sq" style="background:linear-gradient(135deg,#2787f5,#0077ff);color:#fff">VK</span><div class="grow"><div class="tt">ВКонтакте</div></div><div class="sw on" style="--accent:var(--vk)"></div></div>
+        </div>
+        <div class="sec">
+          <h4>Яндекс Музыка</h4>
+          <div class="trow" style="height:48px">
+            <span class="sq" style="background:rgba(255,219,77,.14);color:var(--ya)"><svg class="ic" style="width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-shield"/></svg></span>
+            <div class="grow"><div class="tt">Анти-цензура</div><div class="td">Подменять явные треки чистыми записями · каталог + LRCLIB</div></div>
+            <div class="sw on" style="--accent:var(--ya)"></div>
+          </div>
+          <div class="trow"><div class="grow"><div class="tt">Кроссфейд</div></div><div class="d" style="color:var(--dim);font-size:11.5px">6 с</div></div>
+          <div class="trow"><div class="grow"><div class="tt">Эквалайзер</div></div><div class="d" style="color:var(--dim);font-size:11.5px">Плоский</div></div>
+          <div class="trow"><div class="grow"><div class="tt">Качество загрузок</div></div><div class="d" style="color:var(--dim);font-size:11.5px">FLAC 44 кГц</div></div>
+        </div>
+        <div class="sec">
+          <h4>Плеер</h4>
+          <div class="trow" style="height:46px"><div class="grow"><div class="tt">Фоновая игра</div><div class="td">Уведомление и кнопки на экране блокировки</div></div><div class="sw on" style="--accent:var(--ya)"></div></div>
+        </div>
+      </div>
+      <div class="nav">
+        <div class="nav-item"><svg><use href="#i-home"/></svg>Главная</div>
+        <div class="nav-item"><svg><use href="#i-search"/></svg>Поиск</div>
+        <div class="nav-item"><svg><use href="#i-lib"/></svg>Библиотека</div>
+        <div class="nav-item active"><svg><use href="#i-gear"/></svg>Настройки</div>
+      </div>
+      <div class="gesture"><i></i></div>
+    </div>
+  </div>
+
+</div>
+
+<div class="notes">
+  <div class="note">
+    <h3>Сохраняем всё</h3>
+    <ul>
+      <li><b>4 сервиса</b>: Яндекс Музыка, SoundCloud, YouTube Music, ВКонтакте — те же прямые API, без серверов-посредников</li>
+      <li><b>Анти-цензура Яндекса</b>: подмена явных треков чистыми записями, каталог и LRCLIB-тексты, тумблер в настройках</li>
+      <li>«Моя волна», EQ, кроссфейд, очередь, история, лайки, тексты, загрузки</li>
+    </ul>
+  </div>
+  <div class="note">
+    <h3>Архитектура</h3>
+    <ul>
+      <li class="b">Один пакет Rust: <b>src/lib.rs</b> — ядро, тонкий <b>main.rs</b> — десктоп; Android — <b>android_main</b> (cdylib)</li>
+      <li>UI: новый корень <b>ui/mobile</b> на Slint 1.18 (<b>backend-android-activity-06</b>, Skia); <b>ui/desktop</b> без изменений</li>
+      <li class="b">Референс: <b>SpolzerMod/yamusic-rs</b> (GPL-3.0, тот же Rust+Slint) — Android-порт уже есть: <b>build.ps1</b> без Gradle, <b>MediaService.java</b> + JNI, ресемплинг под частоту устройства</li>
+      <li class="b">Звук — AAudio: rodio/cpal-oboe (спайк) или тонкий <b>AudioOut</b> на oboe; symphonia/FLAC как сейчас</li>
+      <li>Фон — Kotlin <b>MusicService</b> + MediaSession (~150 строк) и JNI-мост; пути/буфер/Intent — <b>sys/android.rs</b></li>
+    </ul>
+  </div>
+  <div class="note">
+    <h3>Что меняется</h3>
+    <ul>
+      <li class="r">YouTube: <b>yt-dlp/ffmpeg/Chrome-dev →</b> InnerTube player + n-sig на Rust, m4a itag 140; видео и вход YT — позже</li>
+      <li class="b">VK: QR + кнопка «Открыть в браузере» для одного телефона + 6-значный код 2FA</li>
+      <li class="o">SoundCloud: Custom Tab → возврат → буфер/ручная вставка ссылки</li>
+      <li>ONNX-кроссфейд (advanced) на Android выключен, классический остаётся; трей, Discord, WebView2 — только ПК</li>
+    </ul>
+  </div>
+  <div class="note">
+    <h3>Этапы</h3>
+    <ul>
+      <li><b>0.</b> Швы: lib.rs, sys/android, cfg-аудит, тесты 148 зелёные</li>
+      <li><b>1.</b> Каркас APK + спайк AAudio + фон/MediaSession</li>
+      <li><b>2.</b> Яндекс + анти-цензура + плеер</li>
+      <li><b>3.</b> VK (QR, HLS) и SoundCloud</li>
+      <li><b>4.</b> YouTube Music на Rust (InnerTube)</li>
+      <li><b>5.</b> Полировка, подпись, GitHub Release APK</li>
+    </ul>
+  </div>
+</div>
+
+<div class="foot">
+  <span><b>Rust</b> · Slint 1.18 (android-activity) · Skia · AAudio / oboe · MediaSession · без Electron и WebView</span>
+  <span>План: docs/android/ARCHITECTURE.md · референсы: SpolzerMod/yamusic-rs (GPL-3.0), aeviww/yandex-music-client · minSdk 26 · targetSdk 35 · arm64-v8a · APK ~15–35 МБ</span>
+</div>
+
+<script>
+// Детерминированный QR-подобный узор для макета (не настоящий код).
+(function () {
+  const svg = document.getElementById('qr');
+  const N = 29;
+  let seed = 20261220;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const finder = (x, y) => (x < 7 && y < 7) || (x >= N - 7 && y < 7) || (x < 7 && y >= N - 7);
+  let d = '';
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (finder(x, y)) continue;
+    if (x === 7 || y === 7 || x === N - 8 || y === N - 8) continue;
+    if (rnd() < 0.46) d += `M${x} ${y}h1v1h-1z`;
+  }
+  const eye = (x, y) => `<rect x="${x}" y="${y}" width="7" height="7" fill="#000"/><rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="#fff"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3" fill="#000"/>`;
+  svg.innerHTML = `<rect width="${N}" height="${N}" fill="#fff"/><path d="${d}" fill="#000"/>` + eye(0, 0) + eye(N - 7, 0) + eye(0, N - 7);
+})();
+</script>
+</body>
+</html>

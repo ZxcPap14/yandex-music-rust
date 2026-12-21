@@ -4,6 +4,8 @@
 //! и подменяет собой запущенный файл: Windows не даёт перезаписать работающий exe, но даёт
 //! его переименовать. Старый файл (`*.old.exe`) удаляется при следующем запуске.
 //! Если папка недоступна для записи, кнопка открывает страницу релиза. На Linux — всегда её.
+//! На Android вместо exe — APK под архитектуру (`download_apk`), его ставит системный
+//! установщик через `ApkProvider` (см. `android/java/.../Updater.java`).
 
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -13,6 +15,7 @@ use std::time::Duration;
 pub const POLL: Duration = Duration::from_secs(30 * 60);
 
 /// Имя exe в релизе.
+#[cfg_attr(not(windows), allow(dead_code))] // на Linux/macOS exe не скачивается, константа нужна тестам
 const ASSET: &str = concat!(env!("CARGO_PKG_NAME"), ".exe");
 
 /// Проверка включена в настройках («Проверять обновления»).
@@ -35,6 +38,19 @@ pub struct Release {
     pub page: String,
     /// Exe: адрес, размер и SHA-256. Нет — обновить можно только руками.
     pub exe: Option<(String, u64, String)>,
+    /// APK (Android, а также в релизе для десктопа): адрес, размер и SHA-256.
+    pub apk: Option<(String, u64, String)>,
+    /// Описание релиза с GitHub (обрезано до 4000 символов).
+    pub notes: String,
+}
+
+/// Имя APK-ассета релиза для архитектуры (`std::env::consts::ARCH`).
+fn asset_name(arch: &str) -> &'static str {
+    if arch == "aarch64" {
+        "music-rust-android-arm64-v8a.apk"
+    } else {
+        "music-rust-android-x86_64.apk"
+    }
 }
 
 fn client() -> Result<reqwest::blocking::Client, String> {
@@ -85,15 +101,21 @@ fn check_against(version: &str) -> Result<Option<Release>, String> {
     }) {
         return Ok(None);
     }
-    // На Linux exe не нужен: новый пакет ставится со страницы релиза.
-    let assets = v.get("assets").and_then(|a| a.as_array()).filter(|_| cfg!(windows));
-    let exe = assets.and_then(|assets| {
-        let a = assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(ASSET))?;
+    let assets = v.get("assets").and_then(|a| a.as_array());
+    let pick = |name: &str| -> Option<(String, u64, String)> {
+        let a = assets?.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(name))?;
         let url = a.get("browser_download_url")?.as_str()?.to_string();
         let size = a.get("size")?.as_u64()?;
         let sha = a.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
         Some((url, size, sha))
-    });
+    };
+    // На Linux exe не нужен: новый пакет ставится со страницы релиза.
+    #[cfg(windows)]
+    let exe = pick(ASSET);
+    #[cfg(not(windows))]
+    let exe = None;
+    // APK есть в релизе всегда; на Android без него обновиться нельзя, на десктопе просто лежит рядом.
+    let apk = pick(asset_name(std::env::consts::ARCH));
     Ok(Some(Release {
         version: tag.trim_start_matches('v').to_string(),
         // Страницу откроет браузер системы: адрес из ответа берём, только если это https.
@@ -103,7 +125,28 @@ fn check_against(version: &str) -> Result<Option<Release>, String> {
             .and_then(crate::client::browser_url)
             .unwrap_or_else(|| env!("CARGO_PKG_REPOSITORY").to_string()),
         exe,
+        apk,
+        notes: v.get("body").and_then(|b| b.as_str()).unwrap_or("").chars().take(4000).collect(),
     }))
+}
+
+/// Скачивает файл релиза и сверяет размер и SHA-256.
+fn fetch(url: &str, size: u64, sha: &str) -> Result<Vec<u8>, String> {
+    let bytes = client()?
+        .get(url)
+        .timeout(Duration::from_secs(600))
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.bytes())
+        .map_err(|e| format!("загрузка: {}", crate::config::chain(&e)))?;
+    if bytes.len() as u64 != size {
+        return Err("файл скачался не целиком".into());
+    }
+    let got: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    if got != sha {
+        return Err("контрольная сумма не совпала".into());
+    }
+    Ok(bytes.to_vec())
 }
 
 fn old_path(exe: &Path) -> PathBuf {
@@ -114,21 +157,8 @@ fn old_path(exe: &Path) -> PathBuf {
 /// потока. После успеха нужно запустить [`relaunch`] и закрыться.
 pub fn install(r: &Release) -> Result<PathBuf, String> {
     let (url, size, sha) = r.exe.as_ref().ok_or("у релиза нет exe")?;
+    let bytes = fetch(url, *size, sha)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bytes = client()?
-        .get(url)
-        .timeout(Duration::from_secs(600))
-        .send()
-        .and_then(|r| r.error_for_status())
-        .and_then(|r| r.bytes())
-        .map_err(|e| format!("загрузка: {}", crate::config::chain(&e)))?;
-    if bytes.len() as u64 != *size {
-        return Err("файл скачался не целиком".into());
-    }
-    let got: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-    if &got != sha {
-        return Err("контрольная сумма не совпала".into());
-    }
     let new = exe.with_extension("new.exe");
     std::fs::write(&new, &bytes).map_err(|e| format!("нет доступа к папке {}: {e}", exe.parent().unwrap_or(&exe).display()))?;
     let old = old_path(&exe);
@@ -142,6 +172,19 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
         return Err(format!("не удалось заменить exe: {e}"));
     }
     Ok(exe)
+}
+
+/// Скачать APK релиза в `dest` (папка создаётся), сверить размер и SHA-256, вернуть путь.
+/// Долго: звать из фонового потока. На Android `dest` должен лежать в `cache/updates/` —
+/// только оттуда файл отдаёт `ApkProvider` для установщика.
+pub fn download_apk(r: &Release, dest: &Path) -> Result<PathBuf, String> {
+    let (url, size, sha) = r.apk.as_ref().ok_or("у релиза нет apk для Android")?;
+    let bytes = fetch(url, *size, sha)?;
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("нет доступа к папке {}: {e}", parent.display()))?;
+    }
+    std::fs::write(dest, &bytes).map_err(|e| format!("не удалось записать {}: {e}", dest.display()))?;
+    Ok(dest.to_path_buf())
 }
 
 /// Запустить обновлённый exe. Он дождётся, пока этот процесс закроется.
@@ -189,6 +232,12 @@ mod tests {
     fn paths() {
         assert_eq!(old_path(Path::new(r"C:\a\music-rust.exe")), Path::new(r"C:\a\music-rust.old.exe"));
         assert_eq!(ASSET, "music-rust.exe");
+    }
+
+    #[test]
+    fn apk_asset_names() {
+        assert_eq!(asset_name("aarch64"), "music-rust-android-arm64-v8a.apk");
+        assert_eq!(asset_name("x86_64"), "music-rust-android-x86_64.apk");
     }
 
     #[test]

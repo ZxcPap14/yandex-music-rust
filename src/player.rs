@@ -520,6 +520,12 @@ fn load_track(api: Option<&Api>, t: &Track, enabled: bool, budget: Duration) -> 
         let dec = Decoder::new_buffered(buf.clone()).map_err(|e| format!("не удалось декодировать: {e}"))?;
         return Ok((buf, dec));
     }
+    // ВКонтакте: прямой mp3 или HLS (AES-128 + MPEG-TS → ADTS/MP3).
+    if let Some(id) = t.id.strip_prefix("vk:") {
+        let buf = crate::vk_stream::track_stream(id)?;
+        let dec = Decoder::new_buffered(buf.clone()).map_err(|e| format!("не удалось декодировать: {e}"))?;
+        return Ok((buf, dec));
+    }
     let Some(api) = api else { return Err("Нужен вход в Яндекс Музыку".into()) };
     crate::anticensor::resolve(&t.id, enabled && crate::api::allow_explicit(), budget, || load_original(api, t))
 }
@@ -780,6 +786,8 @@ impl Engine {
     fn fresh_sink(&mut self) {
         let Some((_, handle, sink)) = &mut self.audio else { return };
         let Ok(new_sink) = Sink::try_new(handle) else { return };
+        // Sink стартует с громкостью 1.0 — повтор трека (replay) иначе бьёт на максимум.
+        new_sink.set_volume(self.volume * self.volume);
         // Старый звук не обрываем: короткий фейд-аут на его управлении, и sink доживает
         // до конца фейда в `retiring`. Новый трек получает своё управление с фейд-ином.
         self.fade.start(-FADE_MS, 0, Default::default());
@@ -1551,6 +1559,8 @@ impl Engine {
                 }
                 self.list = Some(ListPlay { deferred: VecDeque::new(), all: tracks, after });
                 self.set_source(source);
+                // Новый список всегда начинает играть, даже если плеер стоял на паузе.
+                self.paused = false;
                 self.advance(End::Skip);
             }
             Cmd::Jump(i) => {
@@ -1566,6 +1576,7 @@ impl Engine {
                 self.history.extend(skipped);
                 self.trim_history();
                 self.stop_audio();
+                self.paused = false;
                 self.play_from_queue();
                 self.refresh_wave();
                 self.flush_feedback();
