@@ -348,9 +348,9 @@ export component ScNavbar inherits Rectangle {
     // Мини-меню аккаунта над профилем.
     if App.sc-account-open: Rectangle {
         x: 8px;
-        y: parent.height - 294px;
+        y: parent.height - 62px - self.height;
         width: parent.width - 16px;
-        height: 232px;
+        height: App.sc-logged-in ? 200px : 232px;
         border-radius: 14px;
         background: #16161a;
         border-width: 1px;
@@ -409,7 +409,7 @@ export component ScNavbar inherits Rectangle {
         }
         if App.sc-logged-in: Rectangle {
             x: 6px;
-            y: 126px;
+            y: 162px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
@@ -419,7 +419,7 @@ export component ScNavbar inherits Rectangle {
         }
         Rectangle {
             x: 6px;
-            y: 162px;
+            y: App.sc-logged-in ? 126px : 162px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
@@ -617,9 +617,9 @@ export component YtNavbar inherits Rectangle {
         }
         if App.yt-logged-in: Rectangle {
             x: 6px;
-            y: 48px;
+            y: parent.height - 32px;
             width: parent.width - 12px;
-            height: 24px;
+            height: 26px;
             border-radius: 8px;
             background: ta-yt-out.has-hover ? #ffffff10 : transparent;
             Text { x: 10px; text: "Выйти из аккаунта"; font-size: 11.5px; color: #ff8d7a; vertical-alignment: center; }
@@ -666,7 +666,7 @@ export component YtNavbar inherits Rectangle {
         }
         Rectangle {
             x: 6px;
-            y: parent.height - 32px;
+            y: App.yt-logged-in ? 48px : parent.height - 32px;
             width: parent.width - 12px;
             height: 26px;
             border-radius: 8px;
@@ -816,9 +816,9 @@ export component VkNavbar inherits Rectangle {
 
     if App.sc-account-open: Rectangle {
         x: 8px;
-        y: parent.height - 294px;
+        y: parent.height - 62px - self.height;
         width: parent.width - 16px;
-        height: 232px;
+        height: App.sc-logged-in ? 200px : 232px;
         border-radius: 14px;
         background: #16161a;
         border-width: 1px;
@@ -877,7 +877,7 @@ export component VkNavbar inherits Rectangle {
         }
         if App.sc-logged-in: Rectangle {
             x: 6px;
-            y: 126px;
+            y: 162px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
@@ -887,7 +887,7 @@ export component VkNavbar inherits Rectangle {
         }
         Rectangle {
             x: 6px;
-            y: 162px;
+            y: App.sc-logged-in ? 126px : 162px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
@@ -1011,7 +1011,10 @@ component PillButton inherits Rectangle {
     height: 38px;
     width: lbl.preferred-width + 34px;
     border-radius: 19px;
-    background: primary ? (enabled ? (ta.has-hover ? (App.service == 3 ? #2787f5 : #ff6a1f) : (App.service == 3 ? #0077ff : #ff5500)) : (App.service == 3 ? #0077ff66 : #ff550066)) : (ta.has-hover ? #ffffff14 : transparent);
+    property <brush> accent: App.service == 2 ? #ff0000 : (App.service == 3 ? #0077ff : #ff5500);
+    property <brush> accent-hover: App.service == 2 ? #ff2d20 : (App.service == 3 ? #2787f5 : #ff6a1f);
+    property <brush> accent-off: App.service == 2 ? #ff000066 : (App.service == 3 ? #0077ff66 : #ff550066);
+    background: primary ? (enabled ? (ta.has-hover ? accent-hover : accent) : accent-off) : (ta.has-hover ? #ffffff14 : transparent);
     border-width: primary ? 0px : 1px;
     border-color: #ffffff2e;
     lbl := Text {
@@ -1064,7 +1067,7 @@ component ScToggleRow inherits Rectangle {
         width: 36px;
         height: 20px;
         border-radius: 10px;
-        background: root.on ? #ff5500 : #ffffff26;
+        background: root.on ? (App.service == 2 ? #ff0000 : (App.service == 3 ? #0077ff : #ff5500)) : #ffffff26;
         animate background { duration: App.motion ? 150ms : 0ms; }
         Rectangle {
             x: root.on ? parent.width - 18px : 2px;
@@ -1084,6 +1087,54 @@ component ScToggleRow inherits Rectangle {
         accessible-action-default => { root.clicked(); }
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// Карточка «Плеер и интеграции» для настроек сервисов: те же настройки, что в профиле Яндекса.
+component PlaybackSettingsCard inherits Rectangle {
+    in property <string> title;
+    height: App.crossfade ? 240px : 144px;
+    border-radius: 18px;
+    background: #141417;
+    border-width: 1px;
+    border-color: #ffffff12;
+
+    Text { x: 20px; y: 14px; text: root.title; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+    ScToggleRow {
+        y: 44px;
+        width: parent.width;
+        title: "Плавный переход";
+        desc: "Сведение в бит с обменом басом. Начало и конец треков могут быть сокращены";
+        on: App.crossfade;
+        clicked => { App.setting("crossfade"); }
+    }
+    if App.crossfade: HorizontalLayout {
+        x: 20px;
+        y: 90px;
+        height: 38px;
+        spacing: 8px;
+        alignment: start;
+        for seconds in [3, 6, 9, 12, 24]: PillButton {
+            text: seconds + " с";
+            primary: seconds == App.crossfade-seconds;
+            clicked => { App.set-crossfade-seconds(seconds); }
+        }
+    }
+    if App.crossfade: ScToggleRow {
+        y: 134px;
+        width: parent.width;
+        title: "Расширенный автомикс";
+        desc: App.advanced-automix ? App.automix-status : "При включении — загрузка 52 МБ. Разделение вокала";
+        on: App.advanced-automix;
+        clicked => { App.setting("advanced-automix"); }
+    }
+    ScToggleRow {
+        y: App.crossfade ? 182px : 86px;
+        width: parent.width;
+        title: "Статус в Discord";
+        desc: App.discord-on && App.discord-status != "" ? App.discord-status : "Показывать текущий трек в профиле Discord";
+        on: App.discord-on;
+        clicked => { App.setting("discord"); }
     }
 }
 
@@ -2301,7 +2352,7 @@ export component ScPlaylistsPage inherits Rectangle {
 
 export component ScSettingsPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 900px;
+    property <length> body-h: App.crossfade ? 1172px : 1076px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -2579,10 +2630,18 @@ export component ScSettingsPage inherits Rectangle {
         Text { x: 156px; y: 80px; height: 26px; vertical-alignment: center; text: "Переключить Яндекс ⇄ SoundCloud"; font-size: 12px; color: #c9c9d1; }
     }
 
+    // Плеер и интеграции.
+    PlaybackSettingsCard {
+        x: 32px;
+        y: 676px;
+        width: parent.width - 64px;
+        title: "Плеер и интеграции";
+    }
+
     // Сервисы.
     Rectangle {
         x: 32px;
-        y: 676px;
+        y: App.crossfade ? 932px : 836px;
         width: parent.width - 64px;
         height: 222px;
         border-radius: 18px;
@@ -2630,7 +2689,7 @@ export component ScSettingsPage inherits Rectangle {
 
 export component YtSettingsPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 950px;
+    property <length> body-h: App.crossfade ? 1218px : 1122px;
     property <string> draft: App.yt-proxy-url;
     scroll := Flickable {
         width: parent.width;
@@ -2813,10 +2872,18 @@ export component YtSettingsPage inherits Rectangle {
                 }
             }
 
+            // Плеер и интеграции.
+            PlaybackSettingsCard {
+                x: 32px;
+                y: 722px;
+                width: parent.width - 64px;
+                title: "Плеер и интеграции";
+            }
+
             // Сервисы.
             Rectangle {
                 x: 32px;
-                y: 722px;
+                y: App.crossfade ? 978px : 882px;
                 width: parent.width - 64px;
                 height: 222px;
                 border-radius: 18px;
@@ -2864,7 +2931,7 @@ export component YtSettingsPage inherits Rectangle {
 
 export component VkSettingsPage inherits Rectangle {
     background: #0b0b0d;
-    property <length> body-h: 620px;
+    property <length> body-h: App.crossfade ? 1112px : 1016px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -2990,10 +3057,18 @@ export component VkSettingsPage inherits Rectangle {
                 }
             }
 
+            // Плеер и интеграции.
+            PlaybackSettingsCard {
+                x: 32px;
+                y: 272px;
+                width: parent.width - 64px;
+                title: "Плеер и интеграции";
+            }
+
             // Сервисы.
             Rectangle {
                 x: 32px;
-                y: 272px;
+                y: App.crossfade ? 528px : 432px;
                 width: parent.width - 64px;
                 height: 222px;
                 border-radius: 18px;
@@ -3039,7 +3114,7 @@ export component VkSettingsPage inherits Rectangle {
             // Подсказка.
             Rectangle {
                 x: 32px;
-                y: 510px;
+                y: App.crossfade ? 1022px : 926px;
                 width: parent.width - 64px;
                 height: 72px;
                 border-radius: 18px;
