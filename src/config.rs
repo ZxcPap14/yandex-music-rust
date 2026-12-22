@@ -77,6 +77,8 @@ pub struct Config {
     /// Подключение YouTube Music: auto (локальный прокси, если доступен) / direct / proxy.
     pub yt_connection_mode: String,
     pub yt_proxy_url: String,
+    /// ���।�� ��᫥��� 🪠��� ��� �����ᮢ [���, SoundCloud, YouTube, ��]: «page|key».
+    pub last_routes: [String; 4],
 }
 
 impl Config {
@@ -173,6 +175,7 @@ impl Default for Config {
             services_initialized: false,
             yt_connection_mode: "auto".into(),
             yt_proxy_url: "http://127.0.0.1:12334".into(),
+            last_routes: [String::new(), String::new(), String::new(), String::new()],
         }
     }
 }

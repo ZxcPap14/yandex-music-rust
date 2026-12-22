@@ -703,6 +703,9 @@ export component AppWindow inherits Window {
     in-out property <string> account-sub: "";
     in-out property <bool> anticensor: true;
     in-out property <bool> allow-explicit: false;
+    // Плавный переход (кроссфейд): движок сервис-независимый.
+    in-out property <bool> crossfade-on: false;
+    in-out property <int> crossfade-seconds: 6;
 
     // --- Обновления ---
     in-out property <string> app-version: "";
@@ -713,7 +716,11 @@ export component AppWindow inherits Window {
     in-out property <string> update-version: "";
     in-out property <string> update-message: "";
     in-out property <float> update-progress: 0.0;
+    in-out property <string> update-detail: "";
     in-out property <bool> check-updates: true;
+    // «Что нового» после обновления из приложения.
+    in-out property <bool> whats-new-open: false;
+    in-out property <string> whats-new-text: "";
 
     // --- Плеер ---
     in-out property <bool> has-track: false;
@@ -847,6 +854,9 @@ export component AppWindow inherits Window {
     callback sc-url-submit(string);
     callback toggle-anticensor();
     callback toggle-explicit();
+    callback toggle-crossfade();
+    callback set-crossfade(int);
+    callback whats-new-close();
     callback toggle-service(int);
     callback logout();
     callback check-updates-now();
@@ -875,7 +885,7 @@ export component AppWindow inherits Window {
     property <length> wave-art: clamp(root.wave-body-h - 260px, 56px, 160px);
     property <float> wave-curve: clamp((root.page-h - root.wave-wheel-y - 70px) / 150px, 0, 1);
 
-    property <string> update-desc: root.update-state == 1 ? "Проверяем…" : root.update-state == 2 ? "Установлена последняя версия" : root.update-state == 3 ? "Доступна версия " + root.update-version : root.update-state == 4 ? "Загрузка… " + round(root.update-progress * 100) + "%" : root.update-state == 5 ? "Устанавливаем…" : root.update-state == 6 ? root.update-message : "Спросить GitHub о новой версии";
+    property <string> update-desc: root.update-state == 1 ? "Проверяем…" : root.update-state == 2 ? "Установлена последняя версия" : root.update-state == 3 ? "Доступна версия " + root.update-version : root.update-state == 4 ? "Загрузка… " + round(root.update-progress * 100) + "%" + (root.update-detail != "" ? " · " + root.update-detail : "") : root.update-state == 5 ? "Устанавливаем…" : root.update-state == 6 ? root.update-message : "Спросить GitHub о новой версии";
 
     pure function svc-accent(svc: int) -> color {
         return svc == 0 ? #ffdb4d : svc == 1 ? #ff5500 : svc == 2 ? #ff0000 : #0077ff;
@@ -1024,7 +1034,8 @@ export component AppWindow inherits Window {
                 x: 0; y: 0;
                 width: parent.width; height: root.page-h;
                 clip: true;
-                background: root.home-bg;
+                // Спокойный фон: тёмная база, цвет обложки — мягким градиентом только сверху.
+                background: @linear-gradient(180deg, root.home-bg 0%, #101014 55%);
                 animate background { duration: 900ms; easing: ease-in-out; }
 
                 // Заголовок: чип сервиса + название волны / плашка режима.
@@ -2296,6 +2307,33 @@ export component AppWindow inherits Window {
                             checked: root.allow-explicit;
                             accent: root.accent;
                             toggled => { root.toggle-explicit(); }
+                        }
+
+                        // Плеер.
+                        SectionTitle { label: "Плеер"; }
+                        SetRow {
+                            title: "Плавный переход";
+                            text: "Сведение конца трека с началом следующего";
+                            toggle: true;
+                            checked: root.crossfade-on;
+                            accent: root.accent;
+                            toggled => { root.toggle-crossfade(); }
+                        }
+                        if root.crossfade-on: Rectangle {
+                            height: 56px;
+                            background: transparent;
+                            HorizontalLayout {
+                                x: 16px; y: 6px;
+                                width: parent.width - 32px; height: 44px;
+                                spacing: 8px;
+                                alignment: start;
+                                for sec in [3, 6, 9, 12, 24] : Chip {
+                                    label: sec + " с";
+                                    selected: sec == root.crossfade-seconds;
+                                    accent: root.accent;
+                                    clicked => { root.set-crossfade(sec); }
+                                }
+                            }
                         }
 
                         // Сервисы.
@@ -3747,6 +3785,58 @@ export component AppWindow inherits Window {
             }
         }
 
+        // ============ «Что нового» после обновления ============
+        if root.whats-new-open: Rectangle {
+            x: 0; y: 0;
+            width: root.width; height: root.height;
+            background: #000000a6;
+
+            Rectangle {
+                x: 12px;
+                y: root.top + 24px;
+                width: parent.width - 24px;
+                height: parent.height - root.top - root.bottom - 48px;
+                border-radius: 20px;
+                background: #1a1a1a;
+                clip: true;
+
+                Text {
+                    x: 18px; y: 16px;
+                    width: parent.width - 36px; height: 34px;
+                    text: "Что нового";
+                    font-size: 22px;
+                    font-weight: 800;
+                    color: #ffffff;
+                    vertical-alignment: center;
+                }
+                wn-flick := Flickable {
+                    x: 18px; y: 58px;
+                    width: parent.width - 36px;
+                    height: parent.height - 58px - 82px;
+                    content-height: wn-text.preferred-height + 8px;
+                    interactive: true;
+                    wn-text := Text {
+                        x: 0; y: 0;
+                        width: wn-flick.width - 8px;
+                        height: self.preferred-height;
+                        text: root.whats-new-text;
+                        font-size: 15px;
+                        color: #ffffffd9;
+                        wrap: word-wrap;
+                    }
+                }
+                MainButton {
+                    x: 18px; y: parent.height - 68px;
+                    width: parent.width - 36px;
+                    label: "Понятно";
+                    bg: root.accent;
+                    bg-pressed: root.accent-dark;
+                    fg: root.accent-fg;
+                    clicked => { root.whats-new-close(); }
+                }
+            }
+        }
+
         // ============ Тост ============
         if root.toast-text != "" || root.error-text != "": Rectangle {
             x: (root.width - self.width) / 2;
@@ -3774,7 +3864,8 @@ export component AppWindow inherits Window {
         init => { self.focus(); }
         key-pressed(e) => {
             if (e.text == Key.Back) {
-                if (root.ctx-pl-open) { root.ctx-add-close(); }
+                if (root.whats-new-open) { root.whats-new-close(); }
+                else if (root.ctx-pl-open) { root.ctx-add-close(); }
                 else if (root.ctx-open) { root.ctx-close(); }
                 else if (root.more-open) { root.more-close(); }
                 else if (root.artists-pick-open) { root.artists-pick-close(); }

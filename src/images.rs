@@ -6,9 +6,11 @@ use reqwest::blocking::Client;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Бюджет кэша и размер, до которого он ужимается после ухода со страницы.
 /// В лёгком режиме вдвое меньше: обложки чаще качаются заново, зато памяти меньше.
@@ -148,7 +150,7 @@ fn yt_thumb_candidates(src: &str, px: u32) -> Vec<String> {
 }
 
 fn fetch_sc_image(http: &Client, src: &str, url: &str, px: u32) -> Result<Vec<u8>, String> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let rest = ["https://i1.sndcdn.com/", "https://i2.sndcdn.com/", "https://i3.sndcdn.com/", "https://i4.sndcdn.com/"]
         .iter()
@@ -210,15 +212,124 @@ fn fetch_sc_image(http: &Client, src: &str, url: &str, px: u32) -> Result<Vec<u8
     Ok(out)
 }
 
-/// Байты обложки для системного уведомления Android: та же загрузка, что у UI-кэша.
+/// Дисковый кэш сжатых байтов обложек: постоянное хранилище вместо ОЗУ.
+/// Ключ — адрес без `#`-суффикса; имя файла — стабильный хэш адреса (две FNV-1a в hex).
+/// Бюджет ~64 МБ: при превышении удаляются самые старые по mtime/atime файлы до ~80% лимита.
+mod disk {
+    use super::*;
+
+    const LIMIT: u64 = 64 << 20;
+    const TARGET: u64 = LIMIT * 4 / 5;
+    const EXT: &str = "img";
+
+    fn dir() -> PathBuf {
+        crate::config::dir().join("cover-cache")
+    }
+
+    /// Стабильные (не зависящие от версии компилятора) два 64-битных хэша строки.
+    fn hash_pair(s: &str) -> (u64, u64) {
+        let mut a: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut b: u64 = 0x8422_2325_cbf2_9ce4;
+        for &byte in s.as_bytes() {
+            a = (a ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3);
+            b = (b ^ (byte as u64).wrapping_mul(0x9e37_79b9)).rotate_left(7).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        (a, b)
+    }
+
+    fn file_name(key: &str) -> String {
+        let (a, b) = hash_pair(key);
+        format!("{a:016x}{b:016x}.{EXT}")
+    }
+
+    fn path_for(key: &str) -> PathBuf {
+        dir().join(file_name(key))
+    }
+
+    /// Прочитать сжатые байты с диска; касание mtime, чтобы свежие файлы не удалялись первыми.
+    pub(super) fn get(key: &str) -> Option<Vec<u8>> {
+        let path = path_for(key);
+        let mut f = std::fs::File::open(&path).ok()?;
+        let _ = f.set_modified(SystemTime::now());
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut bytes).ok()?;
+        if bytes.is_empty() {
+            return None;
+        }
+        Some(bytes)
+    }
+
+    /// Сохранить байты (атомарно через временный файл) и подчистить переполнение.
+    pub(super) fn put(key: &str, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        static LOCK: Mutex<()> = Mutex::new(());
+        let dir = dir();
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let name = file_name(key);
+        let dest = dir.join(&name);
+        let tmp = dir.join(format!("{name}.{}.{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+        if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &dest).is_ok() {
+            // готово
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+            return;
+        }
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        prune(&dir);
+    }
+
+    /// Удалить самые старые файлы, пока суммарный размер не станет <= TARGET (80% лимита).
+    fn prune(dir: &Path) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+        let mut total: u64 = 0;
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|x| x.to_str()) != Some(EXT) {
+                continue;
+            }
+            let Ok(md) = entry.metadata() else { continue };
+            if !md.is_file() {
+                continue;
+            }
+            let t = md.modified().ok().or_else(|| md.accessed().ok()).unwrap_or(SystemTime::UNIX_EPOCH);
+            total = total.saturating_add(md.len());
+            files.push((t, md.len(), path));
+        }
+        if total <= LIMIT {
+            return;
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        for (_, len, path) in files {
+            if total <= TARGET {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total = total.saturating_sub(len);
+            }
+        }
+    }
+}
+
+/// Байты обложки для системного уведомления Android: сначала дисковый кэш, потом сеть.
 #[cfg(target_os = "android")]
 pub(crate) fn cover_bytes(url: &str, px: u32) -> Option<Vec<u8>> {
     if url.trim().is_empty() {
         return None;
     }
     let src = url.rsplit_once('#').map_or(url, |(u, _)| u);
+    if let Some(bytes) = disk::get(src) {
+        return Some(bytes);
+    }
     let http = crate::http_tls::builder().timeout(Duration::from_secs(20)).build().ok()?;
-    fetch_sc_image(&http, src, url, px).ok()
+    let bytes = fetch_sc_image(&http, src, url, px).ok()?;
+    disk::put(src, &bytes);
+    Some(bytes)
 }
 
 fn worker(http: Client, queue: Queue) {
@@ -233,7 +344,13 @@ fn worker(http: Client, queue: Queue) {
             (url, px)
         };
         let src = url.rsplit_once('#').map_or(url.as_str(), |(u, _)| u);
-        let buf = fetch_sc_image(&http, src, &url, px).ok().and_then(|b| decode(&b, px));
+        // Промах памяти: сначала дисковый кэш, потом сеть; удачная загрузка оседает на диске.
+        let raw = disk::get(src).or_else(|| {
+            let b = fetch_sc_image(&http, src, &url, px).ok()?;
+            disk::put(src, &b);
+            Some(b)
+        });
+        let buf = raw.and_then(|b| decode(&b, px));
         let _ = slint::invoke_from_event_loop(move || {
             CURRENT.with(|c| {
                 if let Some(images) = c.borrow().as_ref() {

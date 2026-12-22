@@ -641,13 +641,18 @@ fn plan_pair(out: &Edge, incoming: &Edge, duration: f32, next_duration: f32, sec
         length = length.min((limit * 0.45).clamp(0.75, 2.0));
     }
     let mut cue = 0.0;
-    if let Some(hit) = drop.filter(|&at| at > length * 0.70 && length >= 1.0 && (outgoing.is_some() || next.is_some())) {
-        let max_cue = (next_duration * 0.12).min(15.0);
-        let desired = (hit - length * 0.57).clamp(0.0, max_cue);
-        cue = if let Some(pulse) = next {
-            let beat = pulse.phase + ((desired - pulse.phase) / pulse.period).round() * pulse.period;
-            beat.clamp(0.0, (hit - 0.55).min(max_cue).max(0.0))
-        } else { desired };
+    // Сдвиг входа на «дроп» следующего трека — только для расширенного автомикса: в обычном
+    // «Плавном переходе» следующий трек всегда начинается с 0:00 (иначе пропускалось
+    // начало на 10–15 с у треков с тихим вступлением).
+    if advanced {
+        if let Some(hit) = drop.filter(|&at| at > length * 0.70 && length >= 1.0 && (outgoing.is_some() || next.is_some())) {
+            let max_cue = (next_duration * 0.12).min(15.0);
+            let desired = (hit - length * 0.57).clamp(0.0, max_cue);
+            cue = if let Some(pulse) = next {
+                let beat = pulse.phase + ((desired - pulse.phase) / pulse.period).round() * pulse.period;
+                beat.clamp(0.0, (hit - 0.55).min(max_cue).max(0.0))
+            } else { desired };
+        }
     }
     let intro = (intro - cue).max(0.0);
     if let (Some(a), Some(b), Some(ratio)) = (outgoing, next, ratio) {
@@ -886,13 +891,16 @@ mod tests {
             let beat = (t - 9.0).rem_euclid(0.5);
             base + 0.55 * (t * std::f32::consts::TAU * 64.0).sin() * (0.75 + 0.25 * (-beat * 15.0).exp())
         });
-        let mix = plan(&out, &incoming,14.0,120.0,6).unwrap();
+        let mix = plan_advanced(&out, &incoming,14.0,120.0,6).unwrap();
         let cue = mix.cue;
         let at = mix.start + (9.0 - cue);
         let beats = (at - 0.12) * 2.0;
         assert!(cue > 1.0 && cue < 9.0);
         assert!((beats - beats.round()).abs() < 0.10, "cue {cue} at {at}");
         assert!((mix.start + (mix.end - mix.start) * mix.mix.swap - at).abs() < 0.10);
+        // Обычный «Плавный переход» не сдвигает вход следующего трека: он всегда с 0:00.
+        let basic = plan(&out, &incoming, 14.0, 120.0, 6).unwrap();
+        assert_eq!(basic.cue, 0.0);
     }
 
     #[test]

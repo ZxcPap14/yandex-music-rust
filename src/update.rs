@@ -178,13 +178,98 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
 /// Долго: звать из фонового потока. На Android `dest` должен лежать в `cache/updates/` —
 /// только оттуда файл отдаёт `ApkProvider` для установщика.
 pub fn download_apk(r: &Release, dest: &Path) -> Result<PathBuf, String> {
+    download_apk_with_progress(r, dest, |_, _| {})
+}
+
+/// То же, что [`download_apk`], но с отчётом о прогрессе: `progress(скачано_байт, всего_байт)`.
+/// Потоковое чтение ответа (не держит весь APK в памяти), запись во временный файл рядом
+/// с `dest`; при ошибке проверки файл удаляется.
+pub fn download_apk_with_progress(r: &Release, dest: &Path, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, String> {
     let (url, size, sha) = r.apk.as_ref().ok_or("у релиза нет apk для Android")?;
-    let bytes = fetch(url, *size, sha)?;
+    let mut resp = client()?
+        .get(url)
+        .timeout(Duration::from_secs(600))
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("загрузка: {}", crate::config::chain(&e)))?;
+    let total = resp.content_length().filter(|&n| n > 0).unwrap_or(*size);
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("нет доступа к папке {}: {e}", parent.display()))?;
     }
-    std::fs::write(dest, &bytes).map_err(|e| format!("не удалось записать {}: {e}", dest.display()))?;
+    let tmp = dest.with_extension("apk.part");
+    let mut file = std::fs::File::create(&tmp).map_err(|e| format!("не удалось записать {}: {e}", tmp.display()))?;
+    progress(0, total);
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut done: u64 = 0;
+    loop {
+        let n = std::io::Read::read(&mut resp, &mut buf).map_err(|e| format!("загрузка: {}", crate::config::chain(&e)))?;
+        if n == 0 {
+            break;
+        }
+        std::io::Write::write_all(&mut file, &buf[..n]).map_err(|e| format!("не удалось записать {}: {e}", tmp.display()))?;
+        hasher.update(&buf[..n]);
+        done += n as u64;
+        progress(done.min(total), total);
+    }
+    drop(file);
+    let fail = |msg: String| -> Result<PathBuf, String> {
+        let _ = std::fs::remove_file(&tmp);
+        Err(msg)
+    };
+    if done != *size {
+        return fail("файл скачался не целиком".into());
+    }
+    let got: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if got != *sha {
+        return fail("контрольная сумма не совпала".into());
+    }
+    std::fs::rename(&tmp, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("не удалось записать {}: {e}", dest.display())
+    })?;
     Ok(dest.to_path_buf())
+}
+
+#[cfg(target_os = "android")]
+const WHATS_NEW_FILE: &str = "whats-new.txt";
+#[cfg(target_os = "android")]
+const WHATS_NEW_VERSION_FILE: &str = "whats-new-version.txt";
+
+/// Сохранить «Что нового» (notes релиза и его версию) перед установкой APK из приложения.
+/// Покажется при следующем запуске, когда `CARGO_PKG_VERSION` совпадёт с версией релиза.
+#[cfg(target_os = "android")]
+pub fn save_whats_new(version: &str, notes: &str) {
+    let dir = crate::config::dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(WHATS_NEW_FILE), notes);
+    let _ = std::fs::write(dir.join(WHATS_NEW_VERSION_FILE), version);
+}
+
+/// «Что нового» для текущей запущенной версии, если оно сохранено (файлы не трогает).
+/// Если версия не совпала, устаревшие файлы сразу удаляются.
+#[cfg(target_os = "android")]
+pub fn read_whats_new() -> Option<String> {
+    let dir = crate::config::dir();
+    let version = std::fs::read_to_string(dir.join(WHATS_NEW_VERSION_FILE)).ok()?;
+    if version.trim() != env!("CARGO_PKG_VERSION") {
+        clear_whats_new();
+        return None;
+    }
+    let notes = std::fs::read_to_string(dir.join(WHATS_NEW_FILE)).unwrap_or_default();
+    let text = notes.trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    Some(text)
+}
+
+/// Пользователь закрыл «Что нового» — файлы больше не нужны.
+#[cfg(target_os = "android")]
+pub fn clear_whats_new() {
+    let dir = crate::config::dir();
+    let _ = std::fs::remove_file(dir.join(WHATS_NEW_FILE));
+    let _ = std::fs::remove_file(dir.join(WHATS_NEW_VERSION_FILE));
 }
 
 /// Запустить обновлённый exe. Он дождётся, пока этот процесс закроется.

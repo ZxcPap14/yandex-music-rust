@@ -136,7 +136,7 @@ export component AppWindow inherits Window {
         border-radius: new-vibe ? 0 : Theme.radius-size-xl;
         border-width: new-vibe ? 0 : 1px;
         border-color: Theme.outline-color-primary-disabled;
-        background: new-vibe ? transparent : (App.service != 0 ? #0b0b0d : Theme.background-color-primary-enabled-content);
+        background: new-vibe ? transparent : Theme.background-color-primary-enabled-content;
         // На волне пятно выходит за край контента: обрезка дала бы видимую границу.
         clip: !new-vibe;
 

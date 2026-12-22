@@ -134,7 +134,12 @@ impl Ctx {
             st.sc_list_all.clear();
             st.sc_query.clear();
         }
-        if svc == 2 || svc == 3 {
+        // Возврат на последнюю страницу этого сервиса из прошлой сессии.
+        let saved = self.st.borrow().cfg.last_routes.get(svc as usize).cloned().unwrap_or_default();
+        let restored = Self::parse_route(&saved).filter(|(p, _)| Self::route_belongs(svc, *p));
+        if let Some((page, key)) = restored {
+            self.navigate(page, key, true);
+        } else if svc == 2 || svc == 3 {
             // YouTube Music / ВКонтакте: главная — плейлисты и «Моя музыка».
             self.navigate(Page::ScPlaylists, None, true);
         } else if svc == 1 {
@@ -547,6 +552,29 @@ impl Ctx {
         app.set_sc_cover(Image::default());
         app.set_sc_list_tracks(ModelRc::default());
         crate::net::background(move || {
+            if let Some(vk_id) = id.strip_prefix("vk:") {
+                // Карточка исполнителя ВКонтакте: треки по id/имени, фото из кэша.
+                let res = crate::vk::artist(vk_id);
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                    if c.st.borrow().sc_gen != gen {
+                        return;
+                    }
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    app.set_sc_loading(false);
+                    match res {
+                        Ok((name, photo, ts)) => {
+                            app.set_sc_title(if name.is_empty() { "Исполнитель".into() } else { name.into() });
+                            app.set_sc_meta(format!("{} треков · ВКонтакте", ts.len()).into());
+                            let cover = photo.filter(|p| !p.is_empty()).or_else(|| ts.first().and_then(|t| t.cover.clone())).unwrap_or_default();
+                            c.sc_set_cover(&cover, 100.0);
+                            c.sc_show_list(ts);
+                        }
+                        Err(e) => app.set_sc_error(e.into()),
+                    }
+                }));
+                return;
+            }
             let user = crate::sc::user(&id);
             let tracks = crate::sc::user_tracks(&id);
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
@@ -1298,10 +1326,55 @@ impl Ctx {
             "Кэш пуст".to_string()
         } else {
             let mb = bytes as f64 / (1024.0 * 1024.0);
-            format!("{} треков · {:.1} МБ", files, mb)
+            format!("{} · {:.1} МБ", plural(files as u64, "трек", "трека", "треков"), mb)
         };
         app.set_sc_cache_info(info.into());
         app.set_yt_tools_installed(crate::tools::installed());
+        app.set_sc_profile_stats(SharedString::new());
+        // Счётчики профиля SC/VK (треки · плейлисты) — в фоне, чтобы не тормозить открытие настроек.
+        let svc = app.get_service();
+        if svc == 1 || svc == 3 {
+            let weak = self.ui.clone();
+            crate::net::background(move || {
+                let stats = match svc {
+                    3 => {
+                        let tracks = crate::vk::my_music().map(|t| t.len()).unwrap_or(0);
+                        let pls = crate::vk::playlists().map(|p| p.len()).unwrap_or(0);
+                        let mut parts: Vec<String> = Vec::new();
+                        if tracks > 0 {
+                            parts.push(plural(tracks as u64, "трек", "трека", "треков"));
+                        }
+                        if pls > 0 {
+                            parts.push(plural(pls as u64, "плейлист", "плейлиста", "плейлистов"));
+                        }
+                        parts.join(" · ")
+                    }
+                    _ => crate::sc::me()
+                        .map(|u| {
+                            let mut parts: Vec<String> = Vec::new();
+                            if u.track_count > 0 {
+                                parts.push(plural(u.track_count, "трек", "трека", "треков"));
+                            }
+                            if u.playlist_count > 0 {
+                                parts.push(plural(u.playlist_count as u64, "плейлист", "плейлиста", "плейлистов"));
+                            }
+                            if u.followers > 0 {
+                                parts.push(plural(u.followers, "подписчик", "подписчика", "подписчиков"));
+                            }
+                            parts.join(" · ")
+                        })
+                        .unwrap_or_default(),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        let app = ui.global::<App>();
+                        if app.get_service() == svc {
+                            app.set_sc_profile_stats(stats.into());
+                        }
+                    }
+                });
+            });
+        }
     }
 
     pub(super) fn sc_clear_cache(self: &Rc<Self>) {
@@ -1537,4 +1610,18 @@ pub(super) fn register(app: &App) {
         let app = ui.global::<App>();
         app.set_sc_account_open(!app.get_sc_account_open());
     }));
+}
+
+/// Русская форма числительного: 1 трек, 2 трека, 5 треков.
+fn plural(n: u64, one: &str, few: &str, many: &str) -> String {
+    let n10 = n % 10;
+    let n100 = n % 100;
+    let word = if n10 == 1 && n100 != 11 {
+        one
+    } else if (2..=4).contains(&n10) && !(12..=14).contains(&n100) {
+        few
+    } else {
+        many
+    };
+    format!("{n} {word}")
 }

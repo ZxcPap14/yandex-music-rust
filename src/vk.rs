@@ -882,9 +882,28 @@ pub(crate) fn audio_url(track_id: &str, refresh: bool) -> Res<String> {
 // Треки и плейлисты
 // ---------------------------------------------------------------------------
 
+/// Обложка аудио/плейлиста: `album.thumb`/`thumb`/`photo` в разных размерах (новые версии API
+/// добавляют photo_150/450/1350), затем `album.image`/`image` (массив {url,width,height}):
+/// у части треков `album.thumb` пуст, а картинка лежит только в `image`.
 fn cover_from(v: &Value) -> String {
-    let thumb = &v["album"]["thumb"];
-    ["photo_600", "photo_300", "photo_1200", "photo_900"].iter().filter_map(|k| thumb[*k].as_str()).find(|s| !s.is_empty()).unwrap_or("").to_string()
+    const KEYS: [&str; 10] = ["photo_600", "photo_1200", "photo_900", "photo_450", "photo_300", "photo_1350", "photo_150", "photo_200", "photo_100", "photo_50"];
+    let album = &v["album"];
+    for holder in [&album["thumb"], &v["thumb"], &v["photo"]] {
+        if let Some(s) = KEYS.iter().find_map(|k| holder[*k].as_str().filter(|s| !s.is_empty())) {
+            return s.to_string();
+        }
+        if let Some(s) = holder.as_str().filter(|s| s.starts_with("http")) {
+            return s.to_string();
+        }
+    }
+    for list in [&album["image"], &v["image"], &album["images"], &v["images"]] {
+        if let Some(arr) = list.as_array() {
+            if let Some(s) = arr.iter().rev().filter_map(|i| i["url"].as_str().filter(|s| !s.is_empty())).next() {
+                return s.to_string();
+            }
+        }
+    }
+    String::new()
 }
 
 /// Кэш фото исполнителей: ключ — id (`42` — пользователь, `-42` — сообщество),
@@ -918,7 +937,7 @@ fn performer_key(v: &Value) -> Option<String> {
 }
 
 fn photo_field(v: &Value) -> String {
-    ["photo_400", "photo_200", "photo_100", "photo_50"]
+    ["photo_400", "photo_400_orig", "photo_200", "photo_200_orig", "photo_max", "photo_100", "photo_50"]
         .iter()
         .find_map(|k| v[*k].as_str().filter(|s| !s.is_empty()))
         .unwrap_or("")
@@ -960,7 +979,7 @@ fn fetch_covers(keys: &[String]) {
     }
     if !users.is_empty() {
         let ids = users.iter().map(|k| k.trim_start_matches('+')).collect::<Vec<_>>().join(",");
-        match api_call("users.get", &[("user_ids", &ids), ("fields", "photo_400,photo_200,photo_100")]) {
+        match api_call("users.get", &[("user_ids", &ids), ("fields", "photo_400,photo_200,photo_100,photo_max")]) {
             Ok(v) => {
                 let mut found: HashMap<String, String> = HashMap::new();
                 for u in items(&v) {
@@ -971,7 +990,11 @@ fn fetch_covers(keys: &[String]) {
                 let mut cache = cover_cache().lock().unwrap();
                 for k in &users {
                     let id = k.trim_start_matches('+');
-                    cache.insert(k.clone(), found.get(id).cloned().unwrap_or_default());
+                    // Не запоминаем навсегда пустой ответ: страница могла не попасть в ответ
+                    // (бан/удалена/лимит) — попробуем при следующем показе, а не «фото нет».
+                    if let Some(url) = found.get(id) {
+                        cache.insert(k.clone(), url.clone());
+                    }
                 }
             }
             Err(e) => crate::config::log(format!("ВКонтакте: фото исполнителей не получены: {e}")),
@@ -979,7 +1002,7 @@ fn fetch_covers(keys: &[String]) {
     }
     if !groups.is_empty() {
         let ids = groups.iter().map(|k| k.trim_start_matches('-')).collect::<Vec<_>>().join(",");
-        match api_call("groups.getById", &[("group_id", &ids), ("fields", "photo_400,photo_200,photo_100")]) {
+        match api_call("groups.getById", &[("group_id", &ids), ("fields", "photo_400,photo_200,photo_100,photo_max")]) {
             Ok(v) => {
                 let mut found: HashMap<String, String> = HashMap::new();
                 for g in groups_items(&v) {
@@ -990,7 +1013,9 @@ fn fetch_covers(keys: &[String]) {
                 }
                 let mut cache = cover_cache().lock().unwrap();
                 for k in &groups {
-                    cache.insert(k.clone(), found.get(k).cloned().unwrap_or_default());
+                    if let Some(url) = found.get(k) {
+                        cache.insert(k.clone(), url.clone());
+                    }
                 }
             }
             Err(e) => crate::config::log(format!("ВКонтакте: фото сообществ не получены: {e}")),
@@ -1194,11 +1219,7 @@ pub fn playlists() -> Res<Vec<ScPlaylist>> {
         let owner = p["owner_id"].as_i64().map(|n| n.to_string()).unwrap_or_default();
         let Some(pid) = p["id"].as_i64() else { continue };
         let ak = p["access_key"].as_str().unwrap_or("");
-        let cover = ["photo_600", "photo_300", "photo_1200"]
-            .iter()
-            .find_map(|k| p["photo"][*k].as_str().filter(|s| !s.is_empty()))
-            .unwrap_or("")
-            .to_string();
+        let cover = cover_from(&p);
         out.push(ScPlaylist {
             id: playlist_card_id(&owner, &pid.to_string(), ak),
             title: p["title"].as_str().unwrap_or("Плейлист").to_string(),

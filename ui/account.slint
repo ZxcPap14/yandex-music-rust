@@ -511,7 +511,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 if App.crossfade: SettingItem {
                     title: T.t("Расширенный автомикс");
-                    desc: App.advanced-automix ? App.automix-status : T.t("При включении — загрузка 52 МБ. Разделение вокала");
+                    desc: App.advanced-automix ? (App.automix-status != "" ? App.automix-status : T.t("Готово")) : T.t("При включении — загрузка 52 МБ. Разделение вокала");
                     toggle: true;
                     on: App.advanced-automix;
                     clicked => { App.setting("advanced-automix"); }
@@ -574,14 +574,14 @@ export component SettingsPage inherits Rectangle {
                 clicked => { App.setting("project-releases"); }
             }
             SettingItem {
-                title: T.t("Выйти из аккаунта");
-                desc: App.login;
-                clicked => { App.setting("logout"); }
-            }
-            SettingItem {
                 title: T.t("О приложении");
                 desc: App.app-name + " · " + T.t("Версия ") + App.version;
                 clicked => { App.setting("about"); }
+            }
+            SettingItem {
+                title: T.t("Выйти из аккаунта");
+                desc: App.login;
+                clicked => { App.setting("logout"); }
             }
         }
     }

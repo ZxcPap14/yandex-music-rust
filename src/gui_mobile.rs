@@ -19,7 +19,8 @@ slint::include_modules!();
 
 const DEVICE_URL: &str = "https://ya.ru/device";
 const LIKES_TITLE: &str = "Мне нравится";
-const COVER_CACHE_MAX_BYTES: usize = 48 * 1024 * 1024;
+/// ОЗУ — только горячий LRU обложек; постоянное хранение сжатых байтов — дисковый кэш (images::disk).
+const COVER_CACHE_MAX_BYTES: usize = 12 * 1024 * 1024;
 const COVER_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 const SC_CHIPS: [&str; 8] = ["Lo-Fi", "Phonk", "House", "Techno", "Hip-Hop", "Рэп", "Джаз", "Рок"];
@@ -364,6 +365,7 @@ enum Event {
     Search { gen: u64, tab: i32, round: bool, res: crate::api::Res<SearchData> },
     Lyrics { gen: u64, res: crate::api::Res<LyricsData> },
     UpdateChecked { gen: u64, res: Result<Option<crate::update::Release>, String> },
+    UpdateProgress { gen: u64, done: u64, total: u64 },
     UpdateReady { gen: u64, res: Result<String, String> },
     Cover { url: String, px: u32, buf: slint::SharedPixelBuffer<slint::Rgba8Pixel> },
     CoverFailed { url: String },
@@ -694,6 +696,8 @@ fn sub_contains_current(st: &State) -> bool {
 fn push_settings(ui: &AppWindow, cfg: &Config) {
     ui.set_anticensor(cfg.anticensor);
     ui.set_allow_explicit(cfg.allow_explicit);
+    ui.set_crossfade_on(cfg.crossfade);
+    ui.set_crossfade_seconds(cfg.crossfade_seconds as i32);
     ui.set_svc_yandex(cfg.service_yandex);
     ui.set_svc_soundcloud(cfg.service_soundcloud);
     ui.set_svc_youtube(cfg.service_youtube);
@@ -2681,6 +2685,18 @@ fn process_events(ui: &AppWindow, state: &Rc<RefCell<State>>, rx: &std::sync::mp
                 ui.set_update_state(st.update_state);
                 ui.set_update_version(st.update_version.clone().into());
                 ui.set_update_message(st.update_msg.clone().into());
+                ui.set_update_detail(SharedString::new());
+            }
+            Event::UpdateProgress { gen, done, total } => {
+                let st = state.borrow();
+                if st.update_gen != gen || !st.update_busy {
+                    continue;
+                }
+                let frac = if total > 0 { (done as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
+                let mb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0)).replace('.', ",");
+                let detail = if total > 0 { format!("{} / {} МБ", mb(done), mb(total)) } else { format!("{} МБ", mb(done)) };
+                ui.set_update_progress(frac);
+                ui.set_update_detail(detail.into());
             }
             Event::UpdateReady { gen, res } => {
                 let mut st = state.borrow_mut();
@@ -2688,6 +2704,7 @@ fn process_events(ui: &AppWindow, state: &Rc<RefCell<State>>, rx: &std::sync::mp
                     continue;
                 }
                 st.update_busy = false;
+                ui.set_update_detail(SharedString::new());
                 match res {
                     Ok(path) => {
                         st.update_state = 5;
@@ -4001,7 +4018,7 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
             s.cfg.anticensor = !s.cfg.anticensor;
             crate::anticensor::set_enabled(s.cfg.anticensor);
             s.player.send(Cmd::Anticensor(s.cfg.anticensor));
-            let _ = s.cfg.save();
+            s.cfg.save();
             push_settings(&ui, &s.cfg);
         });
     }
@@ -4014,8 +4031,40 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
             s.cfg.allow_explicit = !s.cfg.allow_explicit;
             crate::api::ALLOW_EXPLICIT.store(s.cfg.allow_explicit, Ordering::Relaxed);
             s.player.send(Cmd::AllowExplicit(s.cfg.allow_explicit));
-            let _ = s.cfg.save();
+            s.cfg.save();
             push_settings(&ui, &s.cfg);
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        ui.on_toggle_crossfade(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.cfg.crossfade = !s.cfg.crossfade;
+            s.cfg.save();
+            s.player.send(Cmd::Crossfade(if s.cfg.crossfade { s.cfg.crossfade_seconds.clamp(1, 24) } else { 0 }));
+            push_settings(&ui, &s.cfg);
+        });
+    }
+    {
+        let weak = weak.clone();
+        let st = state.clone();
+        ui.on_set_crossfade(move |sec: i32| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.cfg.crossfade_seconds = sec.clamp(1, 24) as u8;
+            s.cfg.save();
+            s.player.send(Cmd::Crossfade(if s.cfg.crossfade { s.cfg.crossfade_seconds } else { 0 }));
+            push_settings(&ui, &s.cfg);
+        });
+    }
+    {
+        let weak = weak.clone();
+        ui.on_whats_new_close(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_whats_new_open(false);
+            crate::update::clear_whats_new();
         });
     }
     {
@@ -4032,7 +4081,7 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
                 3 => s.cfg.service_vk = !s.cfg.service_vk,
                 _ => return,
             }
-            let _ = s.cfg.save();
+            s.cfg.save();
             push_settings(&ui, &s.cfg);
             if !service_enabled(&s.cfg, s.service) {
                 if let Some(next) = [0, 1, 2, 3].into_iter().find(|i| service_enabled(&s.cfg, *i)) {
@@ -4165,14 +4214,26 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
             s.update_busy = true;
             s.update_state = 4;
             s.update_msg.clear();
+            // Запомним «Что нового»: покажем при первом запуске уже обновлённой версии.
+            crate::update::save_whats_new(&r.version, &r.notes);
             ui.set_update_state(4);
             ui.set_update_message(SharedString::new());
+            ui.set_update_detail(SharedString::new());
             ui.set_update_progress(0.0);
             let gen = s.update_gen;
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let dest = crate::sys::cache_base().join("updates").join("music-rust-update.apk");
-                let res = crate::update::download_apk(&r, &dest).map(|p| p.to_string_lossy().into_owned());
+                let txp = tx.clone();
+                let mut last_pct: i64 = -1;
+                let res = crate::update::download_apk_with_progress(&r, &dest, |done, total| {
+                    let pct = if total > 0 { done as i64 * 100 / total as i64 } else { 0 };
+                    if pct != last_pct {
+                        last_pct = pct;
+                        let _ = txp.send(Event::UpdateProgress { gen, done, total });
+                    }
+                })
+                .map(|p| p.to_string_lossy().into_owned());
                 let _ = tx.send(Event::UpdateReady { gen, res });
             });
         });
@@ -4184,7 +4245,7 @@ fn install_handlers(ui: &AppWindow, state: &Rc<RefCell<State>>, tx: &Sender<Even
             let Some(ui) = weak.upgrade() else { return };
             let mut s = st.borrow_mut();
             s.cfg.check_updates = !s.cfg.check_updates;
-            let _ = s.cfg.save();
+            s.cfg.save();
             ui.set_check_updates(s.cfg.check_updates);
         });
     }
@@ -4223,6 +4284,11 @@ pub(crate) fn android_main(app: slint::android::AndroidApp) {
     ui.set_check_updates(cfg.check_updates);
     ui.set_update_state(0);
     ui.set_update_progress(0.0);
+    // «Что нового» после обновления из приложения.
+    if let Some(notes) = crate::update::read_whats_new() {
+        ui.set_whats_new_text(notes.into());
+        ui.set_whats_new_open(true);
+    }
     ui.set_vk_logged_in(crate::vk::is_logged_in());
     ui.set_sc_logged_in(crate::sc::is_logged_in());
     ui.set_yt_logged_in(crate::yt::logged_in());
@@ -4361,9 +4427,10 @@ pub(crate) fn android_main(app: slint::android::AndroidApp) {
                 let to = |f: f32| ((f + m).clamp(0.0, 1.0) * 255.0) as u8;
                 slint::Color::from_rgb_u8(to(r1), to(g1), to(b1))
             };
-            // Плеер — тёмный насыщенный тон; фон главной — светлее и заметнее, оба под белый текст.
+            // Плеер — тёмный насыщенный тон; фон главной — спокойный приглушённый (он идёт
+            // мягким градиентом только в верхней части экрана, база — #101014), оба под белый текст.
             let color = hsv(h, s.clamp(0.30, 0.85), 0.23);
-            let home = hsv(h, s.clamp(0.35, 0.9), 0.40);
+            let home = hsv(h, s.clamp(0.30, 0.70), 0.27);
             let _ = tx.send(Event::BgColor { url, color, home });
         });
     }

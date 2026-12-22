@@ -90,6 +90,8 @@ struct State {
     album_tab: usize,
     list_key: Option<String>,
     list_shown: Option<Arc<Data>>,
+    // Трек, к которому прокрутить и мягко подсветить после открытия альбома/плейлиста.
+    focus_track: Option<String>,
     history: Vec<(Page, Option<String>)>,
     forward: Vec<(Page, Option<String>)>,
     track_id: Option<String>,
@@ -700,6 +702,7 @@ impl Ctx {
     fn navigate(self: &Rc<Self>, page: Page, key: Option<String>, remember: bool) {
         let ui = self.ui();
         let app = ui.global::<App>();
+        let route = Self::route_of(page, key.as_deref());
         let from = app.get_page();
         if page != Page::ScLogin {
             crate::vk::cancel_login();
@@ -749,6 +752,7 @@ impl Ctx {
                         st.list_shown = None;
                         drop(st);
                         self.tracks.clear();
+                        app.set_list_focus(-1);
                         app.set_familiar_albums(ModelRc::default());
                         app.set_list_filter(SharedString::new());
                         app.set_list_edit(0);
@@ -813,9 +817,91 @@ impl Ctx {
             }
             _ => {}
         }
+        // Запоминаем последнюю страницу сервиса, чтобы вернуться на неё при следующем запуске.
+        if let Some(route) = route {
+            let svc = app.get_service();
+            if (0..=3).contains(&svc) {
+                let mut st = self.st.borrow_mut();
+                if let Some(slot) = st.cfg.last_routes.get_mut(svc as usize) {
+                    if *slot != route {
+                        *slot = route;
+                        st.cfg.save();
+                    }
+                }
+            }
+        }
     }
 
-    /// «Смотреть всё»: всё содержимое блока, у коллекции — с вкладками.
+    /// Строка маршрута «page|key» для запоминания страницы (только основные экраны).
+    fn route_of(page: Page, key: Option<&str>) -> Option<String> {
+        let name = match page {
+            Page::Wave => "wave",
+            Page::Search => "search",
+            Page::Trends => "trends",
+            Page::Concerts => "concerts",
+            Page::Nonmusic => "nonmusic",
+            Page::Collection => "collection",
+            Page::List => "list",
+            Page::Artist => "artist",
+            Page::Artists => "artists",
+            Page::Chart => "chart",
+            Page::History => "history",
+            Page::ScHome => "sc-home",
+            Page::ScSearch => "sc-search",
+            Page::ScArtist => "sc-artist",
+            Page::ScPlaylist => "sc-playlist",
+            Page::ScFavorites => "sc-favorites",
+            Page::ScHistory => "sc-history",
+            Page::ScPlaylists => "sc-playlists",
+            Page::ScSettings => "sc-settings",
+            _ => return None,
+        };
+        Some(match key.filter(|k| !k.is_empty()) {
+            Some(k) => format!("{name}|{k}"),
+            None => name.to_string(),
+        })
+    }
+
+    fn parse_route(route: &str) -> Option<(Page, Option<String>)> {
+        let (name, key) = match route.split_once('|') {
+            Some((n, k)) => (n, Some(k.to_string())),
+            None => (route, None),
+        };
+        let page = match name {
+            "wave" => Page::Wave,
+            "search" => Page::Search,
+            "trends" => Page::Trends,
+            "concerts" => Page::Concerts,
+            "nonmusic" => Page::Nonmusic,
+            "collection" => Page::Collection,
+            "list" => Page::List,
+            "artist" => Page::Artist,
+            "artists" => Page::Artists,
+            "chart" => Page::Chart,
+            "history" => Page::History,
+            "sc-home" => Page::ScHome,
+            "sc-search" => Page::ScSearch,
+            "sc-artist" => Page::ScArtist,
+            "sc-playlist" => Page::ScPlaylist,
+            "sc-favorites" => Page::ScFavorites,
+            "sc-history" => Page::ScHistory,
+            "sc-playlists" => Page::ScPlaylists,
+            "sc-settings" => Page::ScSettings,
+            _ => return None,
+        };
+        Some((page, key))
+    }
+
+    /// Страница принадлежит сервису (чтобы не открыть, например, страницу ВК в Яндекс Музыке).
+    fn route_belongs(svc: i32, page: Page) -> bool {
+        let sc = matches!(page, Page::ScHome | Page::ScSearch | Page::ScArtist | Page::ScPlaylist | Page::ScFavorites | Page::ScHistory | Page::ScPlaylists | Page::ScSettings);
+        match svc {
+            0 => !sc,
+            1 => sc,
+            2 | 3 => sc && page != Page::ScHome && page != Page::ScArtist,
+            _ => false,
+        }
+    }
     fn refresh_grid(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
@@ -1146,6 +1232,7 @@ impl Ctx {
                     self.tracks.replace(l.tracks.clone());
                     self.show_list_header(l);
                     self.apply_filter();
+                    self.apply_focus();
                 }
             }
         }
@@ -1266,6 +1353,25 @@ impl Ctx {
     fn apply_filter(self: &Rc<Self>) {
         self.tracks.set_query(&self.ui().global::<App>().get_list_filter());
         self.update_list_current();
+    }
+
+    /// Прокрутить список к треку, по которому перешли из «Название → альбом», и мягко
+    /// подсветить его; через пару секунд подсветка гаснет (фейд — в Slint).
+    fn apply_focus(self: &Rc<Self>) {
+        let Some(id) = self.st.borrow_mut().focus_track.take() else { return };
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let Some(i) = self.tracks.position(&id) else {
+            app.set_list_focus(-1);
+            return;
+        };
+        app.set_list_focus(i as i32);
+        let weak = self.ui.clone();
+        Timer::single_shot(Duration::from_millis(2600), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<App>().set_list_focus(-1);
+            }
+        });
     }
 
     fn view_track(&self, i: usize) -> Option<Track> {
@@ -2221,6 +2327,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             album_tab: 0,
             list_key: None,
             list_shown: None,
+            focus_track: None,
             history: Vec::new(),
             forward: Vec::new(),
             track_id: None,
@@ -2447,24 +2554,38 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     } else {
         0
     };
+    // Последняя страница сервиса из прошлой сессии (если она этому сервису подходит).
+    let saved_route = start_cfg.last_routes.get(start_svc as usize).cloned().unwrap_or_default();
+    let restore = |svc: i32| Ctx::parse_route(&saved_route).filter(|(p, _)| Ctx::route_belongs(svc, *p));
     if start_svc == 1 {
         app.set_service(1);
-        app.set_page(Page::ScHome);
         with_ctx(|c| c.sc_refresh_account());
+        match restore(1) {
+            Some((page, key)) => with_ctx(|c| c.navigate(page, key, false)),
+            None => app.set_page(Page::ScHome),
+        }
     } else if start_svc == 2 {
         app.set_service(2);
-        app.set_page(Page::ScPlaylists);
-        with_ctx(|c| {
-            c.sc_refresh_account();
-            c.sc_load_playlists();
-        });
+        with_ctx(|c| c.sc_refresh_account());
+        match restore(2) {
+            Some((page, key)) => with_ctx(|c| c.navigate(page, key, false)),
+            None => {
+                app.set_page(Page::ScPlaylists);
+                with_ctx(|c| c.sc_load_playlists());
+            }
+        }
     } else if start_svc == 3 {
         app.set_service(3);
-        app.set_page(Page::ScPlaylists);
-        with_ctx(|c| {
-            c.sc_refresh_account();
-            c.sc_load_playlists();
-        });
+        with_ctx(|c| c.sc_refresh_account());
+        match restore(3) {
+            Some((page, key)) => with_ctx(|c| c.navigate(page, key, false)),
+            None => {
+                app.set_page(Page::ScPlaylists);
+                with_ctx(|c| c.sc_load_playlists());
+            }
+        }
+    } else if let Some((page, key)) = restore(0) {
+        with_ctx(|c| c.navigate(page, key, false));
     }
     multivibe::register(&app);
     landing_ui::register(&app);
@@ -4909,14 +5030,11 @@ impl Ctx {
     fn open_sc_artist_ref(self: &Rc<Self>, track_id: &str, artist_id: &str) -> bool {
         let sc = track_id.starts_with("sc:");
         let yt = track_id.starts_with("yt:");
-        if track_id.starts_with("vk:") {
-            // Страниц исполнителей ВКонтакте в приложении нет.
-            return true;
-        }
-        if !sc && !yt {
+        let vk = track_id.starts_with("vk:");
+        if !sc && !yt && !vk {
             return false;
         }
-        let id = artist_id.strip_prefix("sc:").or_else(|| artist_id.strip_prefix("yt:")).unwrap_or(artist_id).trim();
+        let id = artist_id.strip_prefix("sc:").or_else(|| artist_id.strip_prefix("yt:")).or_else(|| artist_id.strip_prefix("vk:")).unwrap_or(artist_id).trim();
         if id.is_empty() {
             return true;
         }
@@ -4924,7 +5042,10 @@ impl Ctx {
             return true;
         }
         self.ui().global::<App>().set_fullscreen(false);
-        if sc {
+        if vk {
+            // Карточка исполнителя ВКонтакте в том же общем экране ScArtistPage.
+            self.navigate(Page::ScArtist, Some(format!("vk:{id}")), true);
+        } else if sc {
             self.navigate(Page::ScArtist, Some(id.to_string()), true);
         } else {
             self.navigate(Page::ScPlaylist, Some(format!("ytartist:{id}")), true);
@@ -5717,10 +5838,19 @@ fn register_extra(app: &App) {
     app.on_row_open_album(|block, i| {
         with_ctx(|c| {
             let Some(t) = c.row_track(&block, i.max(0) as usize) else { return };
-            if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") {
+            if let Some(vk) = t.id.strip_prefix("vk:") {
+                // Альбом ВКонтакте открываем его же плейлистом: album_id = «{owner}_{id}».
+                let _ = vk;
+                if let Some((owner, id)) = t.album_id.as_deref().and_then(|a| a.split_once('_')) {
+                    c.navigate(Page::ScPlaylist, Some(format!("vkpl:{owner}:{id}")), true);
+                }
+                return;
+            }
+            if t.id.starts_with("sc:") || t.id.starts_with("yt:") {
                 return;
             }
             if let Some(a) = t.album_id {
+                c.st.borrow_mut().focus_track = Some(t.id.clone());
                 c.navigate(Page::List, Some(format!("album:{a}")), true);
             }
         })

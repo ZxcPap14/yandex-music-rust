@@ -63,6 +63,14 @@ export component ListPage inherits Rectangle {
     property <length> row-x: playlist && App.list-own ? pad + 12px : pad;
     property <length> row-h: 56px;
 
+    // Переход из названия трека в альбом: прокрутить список к этому треку.
+    property <int> focus-row: App.list-focus;
+    changed focus-row => {
+        if focus-row >= 0 {
+            flick.content-y = -max(0px, rows-y + focus-row * row-h - 150px);
+        }
+    }
+
     Rectangle {
         property <color> tint: likes && Theme.dark ? App.list-tint.with-alpha(0.12) : App.list-tint;
         y: 0;
@@ -412,12 +420,25 @@ export component ListPage inherits Rectangle {
 
         for k in max(0, shown-rows): Rectangle {
             property <int> idx: flick.first + k;
+            property <bool> lit: idx == App.list-focus;
             x: row-x;
             y: rows-y + idx * row-h;
             width: parent.width - row-x - 33px;
             height: row-h;
             init => { App.request-cover(idx); }
             changed idx => { App.request-cover(idx); }
+            // Мягкая подсветка трека, к которому пришли из названия: появляется и через
+            // пару секунд так же плавно гаснет (Rust сбрасывает list-focus).
+            Rectangle {
+                x: -8px;
+                y: 2px;
+                width: parent.width + 16px;
+                height: parent.height - 4px;
+                border-radius: Theme.radius-size-m;
+                background: Theme.dark ? #ffee0030 : #ffcc0026;
+                opacity: parent.lit ? 1.0 : 0.0;
+                animate opacity { duration: 650ms; easing: ease-in-out; }
+            }
             if !album: TrackRow {
                 width: parent.width;
                 item: App.tracks[idx];

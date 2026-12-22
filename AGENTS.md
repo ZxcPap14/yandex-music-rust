@@ -59,6 +59,29 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
 - В релизе обязательны ассеты: `music-rust.exe`, `music-rust-windows-x64-setup.exe`,
   `music-rust-windows-x64-portable.zip`, `yt-dlp.exe.zlib`, `ffmpeg.exe.zlib`, `SHA256SUMS.txt`.
 
+## Кроссфейд, обложки и навигация (десктоп)
+
+- `src/crossfade/analysis.rs::plan_pair`: сдвиг входа на «дроп» (`cue`) считается только при `advanced`
+  (расширенный автомикс); обычный «Плавный переход» всегда стартует следующий трек с 0:00 — иначе у треков
+  с тихим вступлением (VK) пропадали первые 15–30 с.
+- Обложки: `src/images.rs` — дисковый кэш сжатых байтов `%APPDATA%\music-rust\cover-cache` (лимит 64 МБ,
+  LRU по mtime; `disk::get`/`disk::put`), используется и десктопом, и Android (RAM-кэш `CoverCache` на Android — 12 МБ).
+- `src/vk.rs`: `cover_from` перебирает `album.thumb`/`thumb`/`photo` (photo_600/1200/900/450/300/1350/150/200/100/50)
+  и `album.image`/`image`/`images`; пустые ответы `users.get`/`groups.getById` больше не кэшируются навсегда.
+- Клики в десктопе: `ui/rows.slint` `TrackRow` → `App.row-open-album` / `row-open-artist`.
+  VK: исполнитель → `Page::ScArtist` ключ `vk:{id}` (`vk::artist`), альбом (`album_id` = `{owner}_{id}`) → `vkpl:{owner}:{id}`.
+  Яндекс: открытие альбома ставит `State.focus_track` → `apply_focus` → `App.list-focus` (индекс строки) → `ui/list.slint`
+  прокручивает `flick` и мягко подсвечивает строку (`opacity` 650 мс; Rust сбрасывает через 2.6 с).
+- `src/config.rs`: `last_routes: [String; 4]` («page|key» для [Яндекс, SC, YT, VK]); `navigate` сохраняет, старт и
+  `set_service` восстанавливают (только своя страница для каждого сервиса).
+- Настройки SC/VK/YT: `PlaybackSettingsCard` (Плавный переход + 3/6/9/12/24 с, Расширенный автомикс, Статус в Discord),
+  `CacheCard` («Очистить кэш», `sc-cache-info`/`sc-has-cache`/`sc-clear-cache`); счётчики профиля `App.sc-profile-stats`
+  (SC: `sc::me()`, VK: `vk::my_music()` + `vk::playlists()`, формат «N треков · M плейлистов»).
+  В Яндекс-`SettingsPage` (`ui/account.slint`) «Выйти из аккаунта» — в самом низу.
+- Визуал SC/VK/YT: `ui/sc.slint` на токенах `Theme` (светлая/тёмная тема), контент-панель всех сервисов —
+  `Theme.background-color-primary-enabled-content` (`ui/app.slint`), навбары `ScNavLink`/`ColItem` как `NavLink`/пины Яндекса,
+  заголовки `YS Music Headline` 32/24, кнопки жёлтые (`controls-color-primary-default-enabled`), тумблеры как в настройках Яндекса.
+
 ## ВКонтакте (сервис 3)
 
 - `src/vk.rs`: вход через VK ID по QR-коду (как в Meridius, Electron-клиент): `GET https://id.vk.ru/auth`
@@ -154,7 +177,8 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   Сервисы: Яндекс / SC / YouTube / VK чипами на странице списка; вход SC через `sc::begin_login` → браузер → `sc::login_with_url(буфер)`,
   VK через `vk::begin_login`/`poll_login`/`validate_code`; лайки не-яндекса — через `vk::set_like` / `yt::set_like` / `sc::set_like` + `sc::set_local_like`.
   Обложки: `gui_mobile.rs` грузит их сам пулом из 4 потоков (`images::cover_bytes(url, px)` → `decode_cover` → `SharedPixelBuffer` → `Event::Cover`;
-  `slint::Image` не Send), кэш `CoverCache` — LRU по байтам (бюджет 48 МБ, ключ = URL, т.е. и размер); неудачная загрузка → `Event::CoverFailed`
+  `slint::Image` не Send), кэш `CoverCache` — LRU по байтам (бюджет 12 МБ, ключ = URL, т.е. и размер), сжатые байты
+  лежат на диске `cover-cache/` (64 МБ, `images::disk`); неудачная загрузка → `Event::CoverFailed`
   (URL в `failed_covers`, повтор через 30 с, `pending_covers` очищается). Пришедшая обложка точечно подставляется в модели (`patch_cover`),
   а не пересобирает списки. Модели пересобираются по флагам `Dirty` только для видимого экрана (`refresh_visible`), флаги «лайк/играет»
   обновляются точечно (`sync_all_row_flags`); `sync_player` пишет в UI только изменившиеся значения (`Cache` + `set_bool/set_int/set_str`).
@@ -162,9 +186,11 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   Сырые URI Яндекса (`avatars.mds.yandex.net/...%%`) прогонять через `api::pic(uri, size)`.
   Цвет фона плеера и главной Яндекса — `Event::BgColor { url, color, home }`: один фоновый поток по слоту `bg_slot` (Condvar) берёт обложку 48px,
   считает HSV-взвешенное среднее (вес `sat^2+1`), для серых обложек фолбэк hue 0.62/s 0.14; плеер `hsv(h, clamp(s,0.30,0.85), 0.23)`,
-  главная `hsv(h, clamp(s,0.35,0.9), 0.40)`; в Slint `home-bg`/`backdrop` `animate background` 900/800ms. Обложки грузятся пулом из 4 потоков
-  (кэш `CoverCache`, бюджет 48 МБ); `sync_player` толкает прогресс только при сдвиге ≥0.4% (иначе перерисовка 5 раз/с). Замеры на эмуляторе:
+  главная `hsv(h, clamp(s,0.30,0.70), 0.27)` и фон главной — градиент `home-bg → #101014` (55%); в Slint `home-bg`/`backdrop` `animate background` 900/800ms. Обложки грузятся пулом из 4 потоков
+  (кэш `CoverCache`, бюджет 12 МБ); `sync_player` толкает прогресс только при сдвиге ≥0.4% (иначе перерисовка 5 раз/с). Замеры на эмуляторе:
   простой ~1.5% CPU / PSS ~90 МБ, воспроизведение на главной ~3–3.5% CPU / ~94 МБ (было 18–25%).
+  Настройки «Плеер»: `crossfade` + чипсы 3/6/9/12/24 с (`toggle-crossfade`/`set-crossfade` → `Cmd::Crossfade`), прогресс загрузки APK
+  (`download_apk_with_progress` → `update-progress`/`update-detail`) и окно «Что нового» после обновления (`update::save_whats_new`/`read_whats_new`/`clear_whats_new`, `whats-new-open`).
   SoundCloud вход на Android: `sc::begin_login()` открывает `secure.soundcloud.com/authorize` в Chrome (`sys::open_url`), страница грузит JS с
   `secure.sndcdn.com`; если в Chrome первый запуск/не принят диалог уведомлений или разовый сбой SSL (`net_error -101`) — видно белое окно;
   сам URL/страница рабочие (проверено 2026-12-21), флоу: «открыть SoundCloud» → вход → «вставить из буфера» (`sc_url`).

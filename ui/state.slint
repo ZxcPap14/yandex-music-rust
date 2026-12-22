@@ -320,6 +320,8 @@ export global App {
     in property <[TrackItem]> tracks;
     in property <bool> list-loading;
     in property <int> list-current: -1;
+    // Номер строки, к которой прокрутить и мягко подсветить (после перехода из названия трека).
+    in-out property <int> list-focus: -1;
     in-out property <string> list-filter;
 
     // Коллекция
@@ -679,6 +681,7 @@ export global App {
     in property <int> sc-likes-count;
     in property <bool> sc-logged-in;
     in property <string> sc-user-name;
+    in property <string> sc-profile-stats;
     in property <image> sc-user-avatar;
     in-out property <bool> sc-account-open;
     in-out property <string> sc-query;

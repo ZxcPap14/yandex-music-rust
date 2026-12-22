@@ -1,5 +1,6 @@
-// Режим SoundCloud: отдельная навигация и страницы в том же окне.
-// Свои цвета (#0b0b0d, акцент #ff5500) — тёмная тема приложения остаётся под Яндексом.
+// Сервисы SoundCloud, YouTube Music и ВКонтакте: навигация и страницы в том же окне.
+// Оформление — на токенах Theme (как Яндекс Музыка, светлая и тёмная темы): заголовки YS Music Headline,
+// жёлтые главные кнопки, тумблеры и чипы как в настройках Яндекса; цвет сервиса остаётся только у логотипа.
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, Field } from "widgets.slint";
@@ -37,7 +38,7 @@ component CloudGlyph inherits Rectangle {
 }
 
 component StrokeGlyph inherits Path {
-    in property <brush> ink: #f4f4f5;
+    in property <brush> ink: Theme.controls-color-primary-text-enabled-variant;
     in property <length> gsize: 20px;
     width: gsize;
     height: gsize;
@@ -49,7 +50,7 @@ component StrokeGlyph inherits Path {
 }
 
 component FillGlyph inherits Path {
-    in property <brush> ink: #f4f4f5;
+    in property <brush> ink: Theme.controls-color-primary-text-enabled-variant;
     in property <length> gsize: 20px;
     width: gsize;
     height: gsize;
@@ -88,7 +89,7 @@ component PlayGlyph inherits FillGlyph {
 
 component Divider inherits Rectangle {
     height: 1px;
-    background: #ffffff14;
+    background: Theme.outline-color-primary-disabled;
 }
 
 component SecLabel inherits Text {
@@ -96,7 +97,7 @@ component SecLabel inherits Text {
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 1.2px;
-    color: #6a6a72;
+    color: Theme.controls-color-primary-text-enabled;
     vertical-alignment: center;
 }
 
@@ -107,38 +108,41 @@ component ScNavLink inherits Rectangle {
     in property <string> kind;
     in property <brush> accent: #ff5500;
     callback clicked();
-    height: 44px;
-    border-radius: 10px;
-    background: ta.has-hover ? #ffffff0d : transparent;
-    if kind == "search": SearchGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
-    if kind == "home": HomeGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
-    if kind == "heart": HeartGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
-    if kind == "clock": ClockGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
-    if kind == "list": ListGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
-    if kind == "gear": GearGlyph { x: 12px; y: 12px; ink: root.selected ? root.accent : #9a9aa3; }
+    height: 48px;
+    border-radius: Theme.radius-size-l;
+    background: ta.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+    animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
+    property <brush> ink: root.selected || ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
+    if kind == "search": SearchGlyph { x: 16px; y: 12px; gsize: 24px; ink: root.ink; }
+    if kind == "home": HomeGlyph { x: 16px; y: 12px; gsize: 24px; ink: root.ink; }
+    if kind == "heart": HeartGlyph { x: 16px; y: 12px; gsize: 24px; ink: root.ink; }
+    if kind == "clock": ClockGlyph { x: 16px; y: 12px; gsize: 24px; ink: root.ink; }
+    if kind == "list": ListGlyph { x: 16px; y: 12px; gsize: 24px; ink: root.ink; }
+    if kind == "gear": GearGlyph { x: 16px; y: 12px; gsize: 24px; ink: root.ink; }
     Text {
-        x: 44px;
+        x: 52px;
         y: 0;
         height: parent.height;
         vertical-alignment: center;
         text: root.text;
-        font-size: 14px;
-        font-weight: 600;
-        color: root.selected ? #f4f4f5 : #a7a7b0;
+        font-size: Theme.font-size-label-m;
+        font-weight: 500;
+        color: root.ink;
+        animate color { duration: App.motion ? Theme.duration-transition : 0ms; }
     }
     if root.kbd != "": Rectangle {
-        x: parent.width - self.width - 8px;
-        y: 11px;
+        x: parent.width - self.width - 12px;
+        y: 13px;
         width: 46px;
         height: 22px;
         border-radius: 6px;
         border-width: 1px;
-        border-color: #ffffff1a;
+        border-color: Theme.outline-color-primary-disabled;
         Text {
             text: root.kbd;
             font-size: 10px;
             font-weight: 600;
-            color: #6a6a72;
+            color: Theme.controls-color-primary-text-enabled;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -156,39 +160,41 @@ component ColItem inherits Rectangle {
     in property <string> kind;
     in property <bool> selected: false;
     callback clicked();
-    height: 46px;
-    border-radius: 10px;
-    background: root.selected ? #ffffff12 : ta.has-hover ? #ffffff0d : transparent;
+    height: 56px;
+    border-radius: Theme.radius-size-l;
+    background: root.selected ? Theme.controls-color-secondary-default-enabled : ta.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
     animate background { duration: App.motion ? 150ms : 0ms; }
+    // Круглый значок 40×40 в стиле закреплённых плейлистов Яндекса.
     Rectangle {
-        x: 6px;
-        y: 6px;
-        width: 34px;
-        height: 34px;
-        border-radius: 17px;
+        x: 8px;
+        y: 8px;
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
         background: root.bg;
     }
-    if kind == "heart": HeartFillGlyph { x: 15px; y: 15px; gsize: 16px; ink: #ffffff; }
-    if kind == "clock": ClockGlyph { x: 15px; y: 15px; gsize: 16px; ink: #ffffff; }
-    if kind == "list": ListGlyph { x: 15px; y: 15px; gsize: 16px; ink: #ffffff; }
+    if kind == "heart": HeartFillGlyph { x: 18px; y: 18px; gsize: 20px; ink: #ffffff; }
+    if kind == "clock": ClockGlyph { x: 18px; y: 18px; gsize: 20px; ink: #ffffff; }
+    if kind == "list": ListGlyph { x: 18px; y: 18px; gsize: 20px; ink: #ffffff; }
     Text {
-        x: 50px;
-        y: 4px;
-        width: parent.width - 56px;
+        x: 56px;
+        y: 8px;
+        width: parent.width - 62px;
         text: root.title;
         overflow: elide;
-        font-size: 12.5px;
-        font-weight: 600;
-        color: #f4f4f5;
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
     Text {
-        x: 50px;
-        y: 22px;
-        width: parent.width - 56px;
+        x: 56px;
+        y: 27px;
+        width: parent.width - 62px;
         text: root.sub;
         overflow: elide;
-        font-size: 10.5px;
-        color: #8d8d95;
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -228,7 +234,7 @@ export component ScNavbar inherits Rectangle {
                     font-size: 20px;
                     font-weight: 800;
                     vertical-alignment: center;
-                    color: #f4f4f5;
+                    color: Theme.controls-color-primary-text-enabled-variant;
                 }
                 Text {
                     text: "Cloud";
@@ -294,7 +300,7 @@ export component ScNavbar inherits Rectangle {
         Rectangle {
             height: 46px;
             border-radius: 12px;
-            background: ta-p.has-hover ? #ffffff0d : transparent;
+            background: ta-p.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
             Rectangle {
                 x: 4px;
                 y: 4px;
@@ -318,7 +324,7 @@ export component ScNavbar inherits Rectangle {
                 overflow: elide;
                 font-size: 12.5px;
                 font-weight: 600;
-                color: #f4f4f5;
+                color: Theme.controls-color-primary-text-enabled-variant;
             }
             Rectangle {
                 x: 50px;
@@ -326,7 +332,7 @@ export component ScNavbar inherits Rectangle {
                 width: tag.preferred-width + 14px;
                 height: 16px;
                 border-radius: 8px;
-                background: App.sc-logged-in ? #ff550024 : #ffffff14;
+                background: App.sc-logged-in ? #ff550024 : Theme.controls-color-secondary-default-enabled;
                 tag := Text {
                     x: 7px;
                     y: 0;
@@ -335,7 +341,7 @@ export component ScNavbar inherits Rectangle {
                     text: App.sc-logged-in ? "SoundCloud" : "без аккаунта";
                     font-size: 9px;
                     font-weight: 700;
-                    color: App.sc-logged-in ? #ffb188 : #9a9aa3;
+                    color: App.sc-logged-in ? #ffb188 : Theme.controls-color-primary-text-enabled;
                 }
             }
             ta-p := TouchArea {
@@ -348,13 +354,13 @@ export component ScNavbar inherits Rectangle {
     // Мини-меню аккаунта над профилем.
     if App.sc-account-open: Rectangle {
         x: 8px;
-        y: parent.height - 62px - self.height;
+        y: parent.height - 108px - self.height;
         width: parent.width - 16px;
         height: App.sc-logged-in ? 200px : 232px;
         border-radius: 14px;
-        background: #16161a;
+        background: Theme.background-color-primary-enabled-menu;
         border-width: 1px;
-        border-color: #ffffff1f;
+        border-color: Theme.outline-color-primary-disabled;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000080;
         Text {
@@ -365,7 +371,7 @@ export component ScNavbar inherits Rectangle {
             overflow: elide;
             font-size: 13px;
             font-weight: 700;
-            color: #f4f4f5;
+            color: Theme.controls-color-primary-text-enabled-variant;
         }
         Text {
             x: 12px;
@@ -374,17 +380,17 @@ export component ScNavbar inherits Rectangle {
             text: App.sc-logged-in ? "Аккаунт подключён" : "Вход не выполнен";
             overflow: elide;
             font-size: 10px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
-        Rectangle { x: 6px; y: 48px; width: parent.width - 12px; height: 1px; background: #ffffff14; }
+        Rectangle { x: 6px; y: 48px; width: parent.width - 12px; height: 1px; background: Theme.outline-color-primary-disabled; }
         if !App.sc-logged-in: Rectangle {
             x: 6px;
             y: 54px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: #ff5500;
-            Text { text: "Войти в SoundCloud"; font-size: 11.5px; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+            background: Theme.controls-color-primary-default-enabled;
+            Text { text: "Войти в SoundCloud"; font-size: 14px; font-weight: 700; color: Theme.controls-color-primary-on-default-enabled; horizontal-alignment: center; vertical-alignment: center; }
             TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.navigate(Page.sc-login); } }
         }
         Rectangle {
@@ -393,8 +399,8 @@ export component ScNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-fav.has-hover ? #ffffff10 : transparent;
-            Text { x: 10px; text: "Мне нравится"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            background: ta-fav.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { x: 10px; text: "Мне нравится"; font-size: 12px; color: Theme.controls-color-primary-text-enabled-variant; vertical-alignment: center; }
             ta-fav := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-favorites(); } }
         }
         Rectangle {
@@ -403,8 +409,8 @@ export component ScNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-hist.has-hover ? #ffffff10 : transparent;
-            Text { x: 10px; text: "История"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            background: ta-hist.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { x: 10px; text: "История"; font-size: 12px; color: Theme.controls-color-primary-text-enabled-variant; vertical-alignment: center; }
             ta-hist := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-history(); } }
         }
         if App.sc-logged-in: Rectangle {
@@ -413,7 +419,7 @@ export component ScNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-out.has-hover ? #ffffff10 : transparent;
+            background: ta-out.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
             Text { x: 10px; text: "Выйти из аккаунта"; font-size: 12px; color: #ff8d7a; vertical-alignment: center; }
             ta-out := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-logout(); } }
         }
@@ -423,8 +429,8 @@ export component ScNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-set.has-hover ? #ffffff10 : transparent;
-            Text { x: 10px; text: "Настройки"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            background: ta-set.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { x: 10px; text: "Настройки"; font-size: 12px; color: Theme.controls-color-primary-text-enabled-variant; vertical-alignment: center; }
             ta-set := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-settings(); } }
         }
         if !App.sc-logged-in: Rectangle {
@@ -433,8 +439,8 @@ export component ScNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-out2.has-hover ? #ffffff10 : transparent;
-            Text { x: 10px; text: "Продолжить без входа"; font-size: 12px; color: #a7a7b0; vertical-alignment: center; }
+            background: ta-out2.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { x: 10px; text: "Продолжить без входа"; font-size: 12px; color: Theme.controls-color-primary-text-enabled; vertical-alignment: center; }
             ta-out2 := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; } }
         }
     }
@@ -479,7 +485,7 @@ export component YtNavbar inherits Rectangle {
                     font-size: 18px;
                     font-weight: 800;
                     vertical-alignment: center;
-                    color: #f4f4f5;
+                    color: Theme.controls-color-primary-text-enabled-variant;
                 }
                 Text {
                     text: " Music";
@@ -536,7 +542,7 @@ export component YtNavbar inherits Rectangle {
         Rectangle {
             height: 46px;
             border-radius: 12px;
-            background: ta-yt-prof.has-hover ? #ffffff0d : transparent;
+            background: ta-yt-prof.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
             Rectangle {
                 x: 4px;
                 y: 4px;
@@ -554,7 +560,7 @@ export component YtNavbar inherits Rectangle {
                 overflow: elide;
                 font-size: 12.5px;
                 font-weight: 600;
-                color: #f4f4f5;
+                color: Theme.controls-color-primary-text-enabled-variant;
             }
             Rectangle {
                 x: 50px;
@@ -587,13 +593,13 @@ export component YtNavbar inherits Rectangle {
     if App.yt-account-open: Rectangle {
         x: 10px;
         property <length> acc-h: (App.yt-logged-in ? 78px : (58px + max(App.yt-browsers.length, 1) * 30px + 6px)) + 36px;
-        y: parent.height - 64px - self.acc-h;
+        y: parent.height - 108px - self.acc-h;
         width: parent.width - 20px;
         height: self.acc-h;
         border-radius: 12px;
-        background: #16161a;
+        background: Theme.background-color-primary-enabled-menu;
         border-width: 1px;
-        border-color: #ffffff1f;
+        border-color: Theme.outline-color-primary-disabled;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000080;
         if App.yt-logged-in: Text {
@@ -604,7 +610,7 @@ export component YtNavbar inherits Rectangle {
             overflow: elide;
             font-size: 13px;
             font-weight: 700;
-            color: #f4f4f5;
+            color: Theme.controls-color-primary-text-enabled-variant;
         }
         if App.yt-logged-in: Text {
             x: 12px;
@@ -613,7 +619,7 @@ export component YtNavbar inherits Rectangle {
             text: "Аккаунт YouTube Music подключён";
             overflow: elide;
             font-size: 10px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
         if App.yt-logged-in: Rectangle {
             x: 6px;
@@ -621,7 +627,7 @@ export component YtNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 26px;
             border-radius: 8px;
-            background: ta-yt-out.has-hover ? #ffffff10 : transparent;
+            background: ta-yt-out.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
             Text { x: 10px; text: "Выйти из аккаунта"; font-size: 11.5px; color: #ff8d7a; vertical-alignment: center; }
             ta-yt-out := TouchArea { mouse-cursor: pointer; clicked => { App.yt-account-open = false; App.yt-logout(); } }
         }
@@ -633,7 +639,7 @@ export component YtNavbar inherits Rectangle {
             overflow: elide;
             font-size: 13px;
             font-weight: 700;
-            color: #f4f4f5;
+            color: Theme.controls-color-primary-text-enabled-variant;
         }
         if !App.yt-logged-in: Text {
             x: 12px;
@@ -642,7 +648,7 @@ export component YtNavbar inherits Rectangle {
             text: App.yt-browsers.length > 0 ? "Выберите браузер для входа" : "Поддерживаемые браузеры не найдены";
             overflow: elide;
             font-size: 10px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
         for b[i] in App.yt-browsers: Rectangle {
             visible: !App.yt-logged-in;
@@ -651,12 +657,12 @@ export component YtNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 30px;
             border-radius: 8px;
-            background: ta-yt-br.has-hover ? #ffffff14 : #ffffff08;
+            background: ta-yt-br.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
             Text {
                 x: 10px;
                 text: b;
                 font-size: 12px;
-                color: #e6e6ea;
+                color: Theme.controls-color-primary-text-enabled-variant;
                 vertical-alignment: center;
             }
             ta-yt-br := TouchArea {
@@ -670,8 +676,8 @@ export component YtNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 26px;
             border-radius: 8px;
-            background: ta-yt-set.has-hover ? #ffffff10 : transparent;
-            Text { x: 10px; text: "Настройки YouTube Music"; font-size: 11.5px; color: #e6e6ea; vertical-alignment: center; }
+            background: ta-yt-set.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { x: 10px; text: "Настройки YouTube Music"; font-size: 11.5px; color: Theme.controls-color-primary-text-enabled-variant; vertical-alignment: center; }
             ta-yt-set := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { App.yt-account-open = false; App.sc-open-settings(); }
@@ -714,8 +720,8 @@ export component VkNavbar inherits Rectangle {
                 height: 52px;
                 alignment: start;
                 spacing: 0px;
-                Text { text: "VK"; font-size: 20px; font-weight: 800; vertical-alignment: center; color: #f4f4f5; }
-                Text { text: " Музыка"; font-size: 20px; font-weight: 800; vertical-alignment: center; color: #2787f5; }
+                Text { text: "VK"; font-family: "YS Music Headline"; font-size: Theme.font-size-headline-m; font-weight: 700; vertical-alignment: center; color: Theme.controls-color-primary-text-enabled-variant; }
+                Text { text: " Музыка"; font-family: "YS Music Headline"; font-size: Theme.font-size-headline-m; font-weight: 700; vertical-alignment: center; color: #2787f5; }
             }
         }
 
@@ -763,7 +769,7 @@ export component VkNavbar inherits Rectangle {
         Rectangle {
             height: 46px;
             border-radius: 12px;
-            background: ta-vk-prof.has-hover ? #ffffff0d : transparent;
+            background: ta-vk-prof.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
             Rectangle {
                 x: 4px;
                 y: 4px;
@@ -787,7 +793,7 @@ export component VkNavbar inherits Rectangle {
                 overflow: elide;
                 font-size: 12.5px;
                 font-weight: 600;
-                color: #f4f4f5;
+                color: Theme.controls-color-primary-text-enabled-variant;
             }
             Rectangle {
                 x: 50px;
@@ -795,7 +801,7 @@ export component VkNavbar inherits Rectangle {
                 width: vk-tag.preferred-width + 14px;
                 height: 16px;
                 border-radius: 8px;
-                background: App.sc-logged-in ? #0077ff24 : #ffffff14;
+                background: App.sc-logged-in ? #0077ff24 : Theme.controls-color-secondary-default-enabled;
                 vk-tag := Text {
                     x: 7px;
                     y: 0;
@@ -804,7 +810,7 @@ export component VkNavbar inherits Rectangle {
                     text: App.sc-logged-in ? "ВКонтакте" : "без аккаунта";
                     font-size: 9px;
                     font-weight: 700;
-                    color: App.sc-logged-in ? #9cc4ff : #9a9aa3;
+                    color: App.sc-logged-in ? #9cc4ff : Theme.controls-color-primary-text-enabled;
                 }
             }
             ta-vk-prof := TouchArea {
@@ -816,13 +822,13 @@ export component VkNavbar inherits Rectangle {
 
     if App.sc-account-open: Rectangle {
         x: 8px;
-        y: parent.height - 62px - self.height;
+        y: parent.height - 108px - self.height;
         width: parent.width - 16px;
         height: App.sc-logged-in ? 200px : 232px;
         border-radius: 14px;
-        background: #16161a;
+        background: Theme.background-color-primary-enabled-menu;
         border-width: 1px;
-        border-color: #ffffff1f;
+        border-color: Theme.outline-color-primary-disabled;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000080;
         Text {
@@ -833,7 +839,7 @@ export component VkNavbar inherits Rectangle {
             overflow: elide;
             font-size: 13px;
             font-weight: 700;
-            color: #f4f4f5;
+            color: Theme.controls-color-primary-text-enabled-variant;
         }
         Text {
             x: 12px;
@@ -842,17 +848,17 @@ export component VkNavbar inherits Rectangle {
             text: App.sc-logged-in ? "Аккаунт ВКонтакте подключён" : "Вход не выполнен";
             overflow: elide;
             font-size: 10px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
-        Rectangle { x: 6px; y: 48px; width: parent.width - 12px; height: 1px; background: #ffffff14; }
+        Rectangle { x: 6px; y: 48px; width: parent.width - 12px; height: 1px; background: Theme.outline-color-primary-disabled; }
         if !App.sc-logged-in: Rectangle {
             x: 6px;
             y: 54px;
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: #0077ff;
-            Text { text: "Войти во ВКонтакте"; font-size: 11.5px; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+            background: Theme.controls-color-primary-default-enabled;
+            Text { text: "Войти во ВКонтакте"; font-size: 14px; font-weight: 700; color: Theme.controls-color-primary-on-default-enabled; horizontal-alignment: center; vertical-alignment: center; }
             TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.navigate(Page.sc-login); } }
         }
         Rectangle {
@@ -861,8 +867,8 @@ export component VkNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-vk-fav.has-hover ? #ffffff10 : transparent;
-            Text { x: 10px; text: "Моя музыка"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            background: ta-vk-fav.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { x: 10px; text: "Моя музыка"; font-size: 12px; color: Theme.controls-color-primary-text-enabled-variant; vertical-alignment: center; }
             ta-vk-fav := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-favorites(); } }
         }
         Rectangle {
@@ -871,8 +877,8 @@ export component VkNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-vk-hist.has-hover ? #ffffff10 : transparent;
-            Text { x: 10px; text: "История"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            background: ta-vk-hist.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { x: 10px; text: "История"; font-size: 12px; color: Theme.controls-color-primary-text-enabled-variant; vertical-alignment: center; }
             ta-vk-hist := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-history(); } }
         }
         if App.sc-logged-in: Rectangle {
@@ -881,7 +887,7 @@ export component VkNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-vk-out.has-hover ? #ffffff10 : transparent;
+            background: ta-vk-out.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
             Text { x: 10px; text: "Выйти из аккаунта"; font-size: 12px; color: #ff8d7a; vertical-alignment: center; }
             ta-vk-out := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-logout(); } }
         }
@@ -891,8 +897,8 @@ export component VkNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-vk-set.has-hover ? #ffffff10 : transparent;
-            Text { x: 10px; text: "Настройки"; font-size: 12px; color: #d7d7dd; vertical-alignment: center; }
+            background: ta-vk-set.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { x: 10px; text: "Настройки"; font-size: 12px; color: Theme.controls-color-primary-text-enabled-variant; vertical-alignment: center; }
             ta-vk-set := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; App.sc-open-settings(); } }
         }
         if !App.sc-logged-in: Rectangle {
@@ -901,8 +907,8 @@ export component VkNavbar inherits Rectangle {
             width: parent.width - 12px;
             height: 32px;
             border-radius: 9px;
-            background: ta-vk-out2.has-hover ? #ffffff10 : transparent;
-            Text { x: 10px; text: "Продолжить без входа"; font-size: 12px; color: #a7a7b0; vertical-alignment: center; }
+            background: ta-vk-out2.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { x: 10px; text: "Продолжить без входа"; font-size: 12px; color: Theme.controls-color-primary-text-enabled; vertical-alignment: center; }
             ta-vk-out2 := TouchArea { mouse-cursor: pointer; clicked => { App.sc-account-open = false; } }
         }
     }
@@ -916,10 +922,10 @@ component ScSearchBox inherits Rectangle {
     in property <string> ph: App.service == 2 ? "Песни, исполнители, клипы — ищем в YouTube Music" : (App.service == 3 ? "Треки и исполнители — ищем во ВКонтакте" : "Исполнитель, трек или жанр — ищем прямо в SoundCloud");
     height: 50px;
     border-radius: 25px;
-    background: #1a1a1e;
+    background: Theme.controls-color-secondary-default-enabled;
     border-width: 1px;
-    border-color: field.has-focus ? (App.service == 2 ? #ff0000aa : (App.service == 3 ? #2787f5aa : #ff5500aa)) : #ffffff17;
-    SearchGlyph { x: 16px; y: 15px; ink: #8d8d95; }
+    border-color: field.has-focus ? Theme.controls-color-primary-outline-focused-stroke : Theme.outline-color-primary-disabled;
+    SearchGlyph { x: 16px; y: 15px; ink: Theme.controls-color-primary-text-enabled; }
     if App.sc-query == "": Text {
         x: 48px;
         y: 0;
@@ -928,7 +934,7 @@ component ScSearchBox inherits Rectangle {
         text: root.ph;
         font-size: 14px;
         font-weight: 500;
-        color: #9b9ba3;
+        color: Theme.controls-color-primary-text-enabled;
     }
     field := Field {
         x: 48px;
@@ -939,7 +945,7 @@ component ScSearchBox inherits Rectangle {
         text <=> App.sc-query;
         font-size: 15px;
         font-weight: 500;
-        color: #f4f4f5;
+        color: Theme.controls-color-primary-text-enabled-variant;
         edited => { App.sc-search-edited(field.text); }
         accepted => { App.sc-search-submitted(field.text); }
     }
@@ -950,10 +956,10 @@ component ScListSearch inherits Rectangle {
     in property <string> ph: "Поиск по трекам и исполнителям";
     height: 34px;
     border-radius: 17px;
-    background: #16161a;
+    background: Theme.background-color-primary-enabled-menu;
     border-width: 1px;
-    border-color: lf.has-focus ? #ff5500aa : #ffffff1f;
-    SearchGlyph { x: 11px; y: 8px; gsize: 18px; ink: #8d8d95; }
+    border-color: Theme.controls-color-primary-outline-focused-stroke;
+    SearchGlyph { x: 11px; y: 8px; gsize: 18px; ink: Theme.controls-color-primary-text-enabled; }
     if App.sc-list-query == "": Text {
         x: 36px;
         y: 0;
@@ -961,7 +967,7 @@ component ScListSearch inherits Rectangle {
         vertical-alignment: center;
         text: root.ph;
         font-size: 12px;
-        color: #6a6a72;
+        color: Theme.controls-color-primary-text-enabled;
     }
     lf := Field {
         x: 34px;
@@ -971,7 +977,7 @@ component ScListSearch inherits Rectangle {
         vertical-alignment: center;
         text <=> App.sc-list-query;
         font-size: 12px;
-        color: #f4f4f5;
+        color: Theme.controls-color-primary-text-enabled-variant;
         edited => { App.sc-list-search(lf.text); }
         accepted => { App.sc-list-search(lf.text); }
     }
@@ -981,21 +987,20 @@ component ScTab inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     callback clicked();
-    height: 34px;
-    width: lbl.preferred-width + 34px;
-    border-radius: 17px;
-    background: selected ? #ff55002e : (ta.has-hover ? #ffffff0d : transparent);
-    border-width: selected ? 1px : 0px;
-    border-color: #ff550073;
+    height: 36px;
+    width: lbl.preferred-width + 32px;
+    border-radius: self.height / 2;
+    background: selected ? Theme.controls-color-secondary-default-enabled : ta.has-hover ? Theme.controls-color-secondary-default-disabled : transparent;
+    animate background { duration: App.motion ? 150ms : 0ms; }
     lbl := Text {
-        x: 17px;
+        x: 16px;
         y: 0;
         height: parent.height;
         vertical-alignment: center;
         text: root.text;
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 700;
-        color: root.selected ? #ffb188 : #a7a7b0;
+        color: selected ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -1014,18 +1019,23 @@ component PillButton inherits Rectangle {
     property <brush> accent: App.service == 2 ? #ff0000 : (App.service == 3 ? #0077ff : #ff5500);
     property <brush> accent-hover: App.service == 2 ? #ff2d20 : (App.service == 3 ? #2787f5 : #ff6a1f);
     property <brush> accent-off: App.service == 2 ? #ff000066 : (App.service == 3 ? #0077ff66 : #ff550066);
-    background: primary ? (enabled ? (ta.has-hover ? accent-hover : accent) : accent-off) : (ta.has-hover ? #ffffff14 : transparent);
+    // Главная кнопка — жёлтая яндексовая, вторичная — с обводкой.
+    background: primary
+        ? (enabled ? (ta.has-hover ? Theme.controls-color-primary-default-hovered : Theme.controls-color-primary-default-enabled) : Theme.controls-color-primary-default-disabled)
+        : (ta.has-hover ? Theme.controls-color-secondary-default-enabled : transparent);
     border-width: primary ? 0px : 1px;
-    border-color: #ffffff2e;
+    border-color: Theme.controls-color-secondary-outline-enabled-stroke;
     lbl := Text {
         x: 17px;
         y: 0;
         height: parent.height;
         vertical-alignment: center;
         text: root.text;
-        font-size: 12.5px;
+        font-size: 14px;
         font-weight: 700;
-        color: root.primary ? #ffffff : #e4e4e8;
+        color: root.primary
+            ? (root.enabled ? Theme.controls-color-primary-on-default-enabled : Theme.controls-color-primary-on-default-disabled)
+            : Theme.controls-color-primary-text-enabled-variant;
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -1039,43 +1049,45 @@ component ScToggleRow inherits Rectangle {
     in property <string> desc;
     in property <bool> on;
     callback clicked();
-    height: 42px;
+    height: 46px;
     Text {
         x: 20px;
-        y: 0;
+        y: 2px;
         width: parent.width - 86px;
         height: 22px;
         text: root.title;
         vertical-alignment: center;
-        font-size: 12.5px;
+        font-size: 15px;
         font-weight: 700;
-        color: #f4f4f5;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
     Text {
         x: 20px;
-        y: 22px;
+        y: 24px;
         width: parent.width - 86px;
         height: 16px;
         text: root.desc;
         overflow: elide;
-        font-size: 11px;
-        color: #8d8d95;
+        font-size: 12px;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled;
     }
+    // Тумблер как в настройках Яндекса: жёлтый в положении «вкл», чёрный ползунок.
     Rectangle {
-        x: parent.width - 64px;
-        y: 11px;
-        width: 36px;
+        x: parent.width - 52px;
+        y: 13px;
+        width: 32px;
         height: 20px;
         border-radius: 10px;
-        background: root.on ? (App.service == 2 ? #ff0000 : (App.service == 3 ? #0077ff : #ff5500)) : #ffffff26;
+        background: root.on ? Theme.controls-color-primary-default-enabled : (Theme.dark ? #ffffff1f : #00000012);
         animate background { duration: App.motion ? 150ms : 0ms; }
         Rectangle {
-            x: root.on ? parent.width - 18px : 2px;
+            x: root.on ? 14px : 2px;
             y: 2px;
             width: 16px;
             height: 16px;
             border-radius: 8px;
-            background: #ffffff;
+            background: root.on ? #000000 : (Theme.dark ? #ffffff66 : #ffffffa3);
             animate x { duration: App.motion ? 150ms : 0ms; }
         }
     }
@@ -1095,11 +1107,11 @@ component PlaybackSettingsCard inherits Rectangle {
     in property <string> title;
     height: App.crossfade ? 240px : 144px;
     border-radius: 18px;
-    background: #141417;
+    background: Theme.background-color-primary-enabled-popover;
     border-width: 1px;
-    border-color: #ffffff12;
+    border-color: Theme.outline-color-primary-disabled;
 
-    Text { x: 20px; y: 14px; text: root.title; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+    Text { x: 20px; y: 14px; text: root.title; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
     ScToggleRow {
         y: 44px;
         width: parent.width;
@@ -1124,7 +1136,7 @@ component PlaybackSettingsCard inherits Rectangle {
         y: 134px;
         width: parent.width;
         title: "Расширенный автомикс";
-        desc: App.advanced-automix ? App.automix-status : "При включении — загрузка 52 МБ. Разделение вокала";
+        desc: App.advanced-automix ? (App.automix-status != "" ? App.automix-status : "Готово") : "При включении — загрузка 52 МБ. Разделение вокала";
         on: App.advanced-automix;
         clicked => { App.setting("advanced-automix"); }
     }
@@ -1138,6 +1150,57 @@ component PlaybackSettingsCard inherits Rectangle {
     }
 }
 
+// Карточка «Кэш треков» для настроек YouTube Music и ВКонтакте (общий дисковый кэш треков).
+component CacheCard inherits Rectangle {
+    in property <brush> accent;
+    height: 128px;
+    border-radius: 18px;
+    background: Theme.background-color-primary-enabled-popover;
+    border-width: 1px;
+    border-color: Theme.outline-color-primary-disabled;
+
+    Text { x: 20px; y: 14px; text: "Кэш треков"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
+    Text {
+        x: 20px;
+        y: 34px;
+        width: parent.width - 220px;
+        wrap: word-wrap;
+        text: "Прослушанные треки сохраняются на диск (до 600 МБ) и в следующий раз включаются мгновенно.";
+        font-size: 11px;
+        color: Theme.controls-color-primary-text-enabled;
+    }
+    Text {
+        x: 20px;
+        y: 86px;
+        text: App.sc-cache-info;
+        font-size: 12px;
+        font-weight: 600;
+        color: App.sc-has-cache ? root.accent : Theme.controls-color-primary-text-enabled;
+    }
+    Rectangle {
+        x: parent.width - 152px;
+        y: 74px;
+        width: 132px;
+        height: 38px;
+        border-radius: 19px;
+        background: App.sc-has-cache && ta.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+        border-width: 1px;
+        border-color: Theme.controls-color-secondary-outline-enabled-stroke;
+        Text {
+            text: "Очистить кэш";
+            font-size: 12.5px;
+            font-weight: 700;
+            color: App.sc-has-cache ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { if App.sc-has-cache { App.sc-clear-cache(); } }
+        }
+    }
+}
+
 component YtConnOption inherits Rectangle {
     in property <string> title;
     in property <string> desc;
@@ -1145,9 +1208,9 @@ component YtConnOption inherits Rectangle {
     callback clicked();
     height: 46px;
     border-radius: 12px;
-    background: root.selected ? #ff00001a : (ta.has-hover ? #ffffff08 : transparent);
+    background: root.selected ? #ff00001a : (ta.has-hover ? Theme.controls-color-secondary-default-enabled : transparent);
     border-width: 1px;
-    border-color: root.selected ? #ff0000aa : #ffffff12;
+    border-color: root.selected ? #ff0000aa : Theme.outline-color-primary-disabled;
     Rectangle {
         x: 12px;
         y: 14px;
@@ -1156,7 +1219,7 @@ component YtConnOption inherits Rectangle {
         border-radius: 9px;
         background: root.selected ? #ff0000 : transparent;
         border-width: root.selected ? 0px : 2px;
-        border-color: #6a6a72;
+        border-color: Theme.controls-color-primary-text-enabled;
         if root.selected: Rectangle {
             x: 6px;
             y: 6px;
@@ -1175,7 +1238,7 @@ component YtConnOption inherits Rectangle {
         vertical-alignment: center;
         font-size: 12.5px;
         font-weight: 700;
-        color: #f4f4f5;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
     Text {
         x: 40px;
@@ -1185,7 +1248,7 @@ component YtConnOption inherits Rectangle {
         text: root.desc;
         overflow: elide;
         font-size: 10.5px;
-        color: #8d8d95;
+        color: Theme.controls-color-primary-text-enabled;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -1200,9 +1263,9 @@ component GenreChip inherits Rectangle {
     height: 32px;
     width: lbl.preferred-width + 26px;
     border-radius: 16px;
-    background: hot ? #ff55002e : #ffffff12;
+    background: hot ? #ff55002e : Theme.outline-color-primary-disabled;
     border-width: 1px;
-    border-color: hot ? #ff550075 : #ffffff14;
+    border-color: hot ? #ff550075 : Theme.controls-color-secondary-default-enabled;
     lbl := Text {
         x: 13px;
         y: 0;
@@ -1211,7 +1274,7 @@ component GenreChip inherits Rectangle {
         text: root.text;
         font-size: 12px;
         font-weight: 600;
-        color: root.hot ? #ffb188 : #cfcfd6;
+        color: root.hot ? #ffb188 : Theme.controls-color-primary-text-enabled-variant;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -1327,14 +1390,14 @@ component ScPlaylistGrid inherits Rectangle {
                 overflow: elide;
                 font-size: 12px;
                 font-weight: 700;
-                color: #f4f4f5;
+                color: Theme.controls-color-primary-text-enabled-variant;
             }
             Rectangle { height: 2px; }
             Text {
                 text: card.subtitle;
                 overflow: elide;
                 font-size: 10.5px;
-                color: #8d8d95;
+                color: Theme.controls-color-primary-text-enabled;
             }
             Rectangle { vertical-stretch: 1; }
         }
@@ -1362,9 +1425,9 @@ component ScArtistGrid inherits Rectangle {
         width: root.cw;
         height: root.card-h;
         border-radius: 16px;
-        background: #17171a;
+        background: Theme.background-color-primary-enabled-popover;
         border-width: 1px;
-        border-color: #ffffff12;
+        border-color: Theme.outline-color-primary-disabled;
         Rectangle {
             x: (parent.width - root.av) / 2;
             y: 10px;
@@ -1388,7 +1451,7 @@ component ScArtistGrid inherits Rectangle {
             overflow: elide;
             font-size: 13px;
             font-weight: 700;
-            color: #f4f4f5;
+            color: Theme.controls-color-primary-text-enabled-variant;
         }
         Text {
             x: 8px;
@@ -1398,7 +1461,7 @@ component ScArtistGrid inherits Rectangle {
             text: card.subtitle;
             overflow: elide;
             font-size: 10.5px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
         TouchArea {
             mouse-cursor: MouseCursor.pointer;
@@ -1420,28 +1483,34 @@ component StatusText inherits Rectangle {
         text: root.text;
         font-size: 14px;
         font-weight: 600;
-        color: root.error ? #ff9d7a : #a7a7b0;
+        color: root.error ? #ff9d7a : Theme.controls-color-primary-text-enabled;
     }
 }
 
 component PageHeading inherits Rectangle {
     in property <string> title;
     in property <string> sub;
-    height: 38px;
+    height: 58px;
     Text {
         x: 0;
         y: 0;
+        height: Theme.font-line-height-headline-xl;
+        vertical-alignment: center;
         text: root.title;
-        font-size: 22px;
-        font-weight: 800;
-        color: #f4f4f5;
+        font-family: "YS Music Headline";
+        font-size: Theme.font-size-headline-xl;
+        font-weight: 700;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
     if root.sub != "": Text {
         x: 0;
-        y: 28px;
+        y: 36px;
+        height: Theme.font-line-height-label-s;
+        vertical-alignment: center;
         text: root.sub;
-        font-size: 11.5px;
-        color: #8d8d95;
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled;
     }
 }
 
@@ -1450,7 +1519,7 @@ component PageHeading inherits Rectangle {
 // ---------------------------------------------------------------------------
 
 export component ScHomePage inherits Rectangle {
-    background: #0b0b0d;
+    background: Theme.background-color-primary-enabled-content;
     property <length> body-h: 820px;
     scroll := Flickable {
         width: parent.width;
@@ -1463,9 +1532,10 @@ export component ScHomePage inherits Rectangle {
     property <length> tile-w: (self.width - 2 * self.pad - 42px) / 4;
 
     Rectangle {
+        y: 0px;
         width: parent.width;
         height: 520px;
-        background: @linear-gradient(115deg, #34150b 0%, #1c0b13 42%, #0b0b0d 100%);
+        background: @linear-gradient(115deg, #34150b 0%, #1c0b13 42%, Theme.background-color-primary-enabled-content 100%);
     }
 
     ScSearchBox {
@@ -1489,7 +1559,7 @@ export component ScHomePage inherits Rectangle {
             width: 380px;
             height: 380px;
             border-radius: 190px;
-            background: #ffffff14;
+            background: Theme.controls-color-secondary-default-enabled;
         }
         Rectangle {
             x: parent.width - 300px;
@@ -1497,7 +1567,7 @@ export component ScHomePage inherits Rectangle {
             width: 240px;
             height: 240px;
             border-radius: 120px;
-            background: #ffffff12;
+            background: Theme.controls-color-secondary-default-enabled;
         }
         CloudGlyph {
             x: parent.width - 300px;
@@ -1581,9 +1651,10 @@ export component ScHomePage inherits Rectangle {
         x: body.pad;
         y: 434px;
         text: "Жанры и настроения";
-        font-size: 25px;
-        font-weight: 800;
-        color: #f4f4f5;
+        font-family: "YS Music Headline";
+        font-size: Theme.font-size-headline-xl;
+        font-weight: 700;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
 
     GenreTile {
@@ -1672,14 +1743,14 @@ export component ScHomePage inherits Rectangle {
         y: 772px;
         text: "Клик по жанру открывает выдачу SoundCloud · всё без VPN";
         font-size: 11.5px;
-        color: #8d8d95;
+        color: Theme.controls-color-primary-text-enabled;
     }
         }
     }
 }
 
 export component ScSearchPage inherits Rectangle {
-    background: #0b0b0d;
+    background: Theme.background-color-primary-enabled-content;
     property <length> body-h: App.service == 2 ? (150px + ceil(min(App.sc-tracks.length, 20) / 2) * 56px + 40px) : App.sc-tab == 0 ? (178px + ceil(min(App.sc-tracks.length, 20) / 2) * 56px + 40px) : App.sc-tab == 1 ? (170px + ceil(min(App.sc-playlists.length, 8) / 4) * ((root.width - 64px - 42px) / 4 + 46px) + 40px) : App.sc-tab == 2 ? (170px + ceil(min(App.sc-artists.length, 8) / 4) * 170px + 40px) : 760px;
     scroll := Flickable {
         width: parent.width;
@@ -1742,7 +1813,7 @@ export component ScSearchPage inherits Rectangle {
         width: parent.width - 2 * body.pad;
         PageHeading { x: 0; y: 0; width: parent.width; title: "Треки"; sub: App.service == 2 ? "результаты YouTube Music" : App.service == 3 ? "результаты ВКонтакте" : "результаты SoundCloud"; }
         ScTracks {
-            y: 48px;
+            y: 68px;
             width: parent.width;
             items: App.sc-tracks;
             block: 0;
@@ -1757,7 +1828,7 @@ export component ScSearchPage inherits Rectangle {
         width: parent.width - 2 * body.pad;
         PageHeading { x: 0; y: 0; width: parent.width; title: "Плейлисты"; sub: App.service == 3 ? "по запросу во ВКонтакте" : "по запросу в SoundCloud"; }
         ScPlaylistGrid {
-            y: 40px;
+            y: 60px;
             width: parent.width;
             items: App.sc-playlists;
             open(id) => { App.sc-open-playlist(id); }
@@ -1770,7 +1841,7 @@ export component ScSearchPage inherits Rectangle {
         width: parent.width - 2 * body.pad;
         PageHeading { x: 0; y: 0; width: parent.width; title: "Исполнители"; sub: App.service == 3 ? "по запросу во ВКонтакте" : "по запросу в SoundCloud"; }
         ScArtistGrid {
-            y: 40px;
+            y: 60px;
             width: parent.width;
             items: App.sc-artists;
             open(id) => { App.sc-open-artist(id); }
@@ -1781,7 +1852,7 @@ export component ScSearchPage inherits Rectangle {
         x: body.pad;
         y: 126px;
         width: parent.width - 2 * body.pad;
-        Text { x: 0; y: 0; text: "Треки"; font-size: 18px; font-weight: 800; color: #f4f4f5; }
+        Text { x: 0; y: 0; text: "Треки"; font-size: 18px; font-weight: 800; color: Theme.controls-color-primary-text-enabled-variant; }
         ScTracks {
             y: 28px;
             width: parent.width;
@@ -1791,7 +1862,7 @@ export component ScSearchPage inherits Rectangle {
             play(block, i) => { App.sc-play(block, i); }
             like(block, i) => { App.sc-like(block, i); }
         }
-        Text { x: 0; y: 148px; text: "Исполнители"; font-size: 18px; font-weight: 800; color: #f4f4f5; }
+        Text { x: 0; y: 148px; text: "Исполнители"; font-size: 18px; font-weight: 800; color: Theme.controls-color-primary-text-enabled-variant; }
         ScArtistGrid {
             y: 176px;
             width: parent.width;
@@ -1800,7 +1871,7 @@ export component ScSearchPage inherits Rectangle {
             card-h: 108px;
             open(id) => { App.sc-open-artist(id); }
         }
-        Text { x: 0; y: 300px; text: "Плейлисты"; font-size: 18px; font-weight: 800; color: #f4f4f5; }
+        Text { x: 0; y: 300px; text: "Плейлисты"; font-size: 18px; font-weight: 800; color: Theme.controls-color-primary-text-enabled-variant; }
         ScPlaylistGrid {
             y: 328px;
             width: parent.width;
@@ -1815,7 +1886,7 @@ export component ScSearchPage inherits Rectangle {
 }
 
 export component ScArtistPage inherits Rectangle {
-    background: #0b0b0d;
+    background: Theme.background-color-primary-enabled-content;
     property <length> body-h: 324px + ceil(min(App.sc-list-tracks.length, 1000) / 2) * 56px + 40px;
     scroll := Flickable {
         width: parent.width;
@@ -1849,7 +1920,7 @@ export component ScArtistPage inherits Rectangle {
         width: 108px;
         height: 108px;
         border-radius: 54px;
-        background: #0b0b0d;
+        background: Theme.background-color-primary-enabled-content;
         Rectangle {
             x: 4px;
             y: 4px;
@@ -1873,9 +1944,10 @@ export component ScArtistPage inherits Rectangle {
         width: parent.width - 400px;
         text: App.sc-title == "" ? "Исполнитель" : App.sc-title;
         overflow: elide;
-        font-size: 25px;
-        font-weight: 800;
-        color: #f4f4f5;
+        font-family: "YS Music Headline";
+        font-size: Theme.font-size-headline-xl;
+        font-weight: 700;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
     Text {
         x: 180px;
@@ -1884,7 +1956,7 @@ export component ScArtistPage inherits Rectangle {
         text: App.sc-meta;
         overflow: elide;
         font-size: 12.5px;
-        color: #8d8d95;
+        color: Theme.controls-color-primary-text-enabled;
     }
 
     PillButton {
@@ -1920,8 +1992,8 @@ export component ScArtistPage inherits Rectangle {
         x: 32px;
         y: 252px;
         width: parent.width - 64px;
-        Text { x: 0; y: 0; text: "Треки"; font-size: 20px; font-weight: 800; color: #f4f4f5; }
-        Text { x: 66px; y: 7px; text: "популярные"; font-size: 11.5px; color: #8d8d95; }
+        Text { x: 0; y: 0; text: "Треки"; font-family: "YS Music Headline"; font-size: Theme.font-size-headline-m; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
+        Text { x: 66px; y: 7px; text: "популярные"; font-size: 11.5px; color: Theme.controls-color-primary-text-enabled; }
         ScTracks {
             y: 36px;
             width: parent.width;
@@ -1937,7 +2009,7 @@ export component ScArtistPage inherits Rectangle {
 }
 
 export component ScPlaylistPage inherits Rectangle {
-    background: #0b0b0d;
+    background: Theme.background-color-primary-enabled-content;
     property <length> body-h: 254px + ceil(min(App.sc-list-tracks.length, 1000) / 2) * 56px + 40px;
     scroll := Flickable {
         width: parent.width;
@@ -1979,9 +2051,10 @@ export component ScPlaylistPage inherits Rectangle {
         width: parent.width - 256px;
         text: App.sc-title;
         overflow: elide;
-        font-size: 27px;
-        font-weight: 800;
-        color: #f4f4f5;
+        font-family: "YS Music Headline";
+        font-size: Theme.font-size-headline-xl;
+        font-weight: 700;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
     Text {
         x: 224px;
@@ -1990,7 +2063,7 @@ export component ScPlaylistPage inherits Rectangle {
         text: App.sc-meta;
         overflow: elide;
         font-size: 12.5px;
-        color: #8d8d95;
+        color: Theme.controls-color-primary-text-enabled;
     }
     PillButton {
         x: 224px;
@@ -2030,7 +2103,7 @@ export component ScPlaylistPage inherits Rectangle {
         x: 32px;
         y: 220px;
         width: parent.width - 64px;
-        Text { x: 0; y: 0; text: "Треки"; font-size: 20px; font-weight: 800; color: #f4f4f5; }
+        Text { x: 0; y: 0; text: "Треки"; font-family: "YS Music Headline"; font-size: Theme.font-size-headline-m; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
         ScListSearch {
             x: parent.width - 280px;
             y: 2px;
@@ -2051,7 +2124,7 @@ export component ScPlaylistPage inherits Rectangle {
 }
 
 export component ScFavoritesPage inherits Rectangle {
-    background: #0b0b0d;
+    background: Theme.background-color-primary-enabled-content;
     property <length> body-h: 230px + ceil(min(App.sc-list-tracks.length, 1000) / 2) * 56px + 40px;
     scroll := Flickable {
         width: parent.width;
@@ -2093,9 +2166,10 @@ export component ScFavoritesPage inherits Rectangle {
         x: 192px;
         y: 68px;
         text: App.service == 3 ? "Моя музыка" : "Мне нравится";
-        font-size: 27px;
-        font-weight: 800;
-        color: #f4f4f5;
+        font-family: "YS Music Headline";
+        font-size: Theme.font-size-headline-xl;
+        font-weight: 700;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
     Text {
         x: 192px;
@@ -2104,7 +2178,7 @@ export component ScFavoritesPage inherits Rectangle {
         text: App.sc-meta;
         overflow: elide;
         font-size: 12.5px;
-        color: #8d8d95;
+        color: Theme.controls-color-primary-text-enabled;
     }
     PillButton {
         x: 192px;
@@ -2127,13 +2201,13 @@ export component ScFavoritesPage inherits Rectangle {
                 text: "Пока ничего не понравилось";
                 font-size: 18px;
                 font-weight: 800;
-                color: #f4f4f5;
+                color: Theme.controls-color-primary-text-enabled-variant;
                 horizontal-alignment: center;
             }
             Text {
                 text: "Нажимайте ♥ на треках — они появятся здесь";
                 font-size: 12.5px;
-                color: #8d8d95;
+                color: Theme.controls-color-primary-text-enabled;
                 horizontal-alignment: center;
             }
             Rectangle {
@@ -2165,7 +2239,7 @@ export component ScFavoritesPage inherits Rectangle {
         x: 32px;
         y: 196px;
         width: parent.width - 64px;
-        Text { x: 0; y: 0; text: "Треки"; font-size: 20px; font-weight: 800; color: #f4f4f5; }
+        Text { x: 0; y: 0; text: "Треки"; font-family: "YS Music Headline"; font-size: Theme.font-size-headline-m; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
         ScListSearch {
             x: parent.width - 280px;
             y: 2px;
@@ -2186,7 +2260,7 @@ export component ScFavoritesPage inherits Rectangle {
 }
 
 export component ScHistoryPage inherits Rectangle {
-    background: #0b0b0d;
+    background: Theme.background-color-primary-enabled-content;
     property <length> body-h: 146px + ceil(min(App.sc-list-tracks.length, 1000) / 2) * 56px + 40px;
     scroll := Flickable {
         width: parent.width;
@@ -2196,8 +2270,8 @@ export component ScHistoryPage inherits Rectangle {
             width: scroll.width;
             height: root.body-h;
 
-    Text { x: 32px; y: 30px; text: "История"; font-size: 27px; font-weight: 800; color: #f4f4f5; }
-    Text { x: 32px; y: 68px; text: App.service == 3 ? "Треки, которые вы слушали во ВКонтакте" : "Треки, которые вы слушали в SoundCloud"; font-size: 12.5px; color: #8d8d95; }
+    Text { x: 32px; y: 30px; text: "История"; font-size: 27px; font-weight: 800; color: Theme.controls-color-primary-text-enabled-variant; }
+    Text { x: 32px; y: 68px; text: App.service == 3 ? "Треки, которые вы слушали во ВКонтакте" : "Треки, которые вы слушали в SoundCloud"; font-size: 12.5px; color: Theme.controls-color-primary-text-enabled; }
 
     if App.sc-list-tracks.length > 0: PillButton {
         x: parent.width - 190px;
@@ -2214,15 +2288,15 @@ export component ScHistoryPage inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 8px;
-            Text { text: "Здесь пока пусто"; font-size: 18px; font-weight: 800; color: #f4f4f5; horizontal-alignment: center; }
-            Text { text: "Включите любой трек — история появится здесь"; font-size: 12.5px; color: #8d8d95; horizontal-alignment: center; }
+            Text { text: "Здесь пока пусто"; font-size: 18px; font-weight: 800; color: Theme.controls-color-primary-text-enabled-variant; horizontal-alignment: center; }
+            Text { text: "Включите любой трек — история появится здесь"; font-size: 12.5px; color: Theme.controls-color-primary-text-enabled; horizontal-alignment: center; }
         }
     }
     if App.sc-list-tracks.length > 0: Rectangle {
         x: 32px;
         y: 118px;
         width: parent.width - 64px;
-        Text { x: 0; y: 0; text: "Недавно играли"; font-size: 13px; font-weight: 700; color: #8d8d95; }
+        Text { x: 0; y: 0; text: "Недавно играли"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled; }
         ScTracks {
             y: 28px;
             width: parent.width;
@@ -2238,7 +2312,7 @@ export component ScHistoryPage inherits Rectangle {
 }
 
 export component ScPlaylistsPage inherits Rectangle {
-    background: #0b0b0d;
+    background: Theme.background-color-primary-enabled-content;
     // Строка сетки: обложка (ширина колонки) + подпись; слот секции: заголовок + 2 ряда.
     property <length> row-h: (root.width - 64px - 30px) / 4 + 42px;
     property <length> sec-slot: 28px + 2 * root.row-h;
@@ -2274,9 +2348,10 @@ export component ScPlaylistsPage inherits Rectangle {
         x: 120px;
         y: 42px;
         text: App.service == 2 ? "Миксы и подборки" : App.service == 3 ? "Моя музыка" : "Плейлисты";
-        font-size: 23px;
-        font-weight: 800;
-        color: #f4f4f5;
+        font-family: "YS Music Headline";
+        font-size: Theme.font-size-headline-xl;
+        font-weight: 700;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
     Text {
         x: 120px;
@@ -2284,7 +2359,7 @@ export component ScPlaylistsPage inherits Rectangle {
         width: parent.width - 156px;
         text: App.service == 2 ? "YouTube Music — подборки по настроению, миксы, новинки и чарты" : App.service == 3 ? "Ваша музыка и плейлисты ВКонтакте" : "Ваши плейлисты SoundCloud — включая приватные";
         font-size: 12px;
-        color: #8d8d95;
+        color: Theme.controls-color-primary-text-enabled;
     }
 
     if App.sc-loading: StatusText {
@@ -2333,9 +2408,9 @@ export component ScPlaylistsPage inherits Rectangle {
                 x: 0;
                 y: 0;
                 text: sec.title;
-                font-size: 15px;
-                font-weight: 800;
-                color: #f4f4f5;
+                font-size: Theme.font-size-label-l;
+                font-weight: 700;
+                color: Theme.controls-color-primary-text-enabled-variant;
             }
             ScPlaylistGrid {
                 y: 24px;
@@ -2351,7 +2426,7 @@ export component ScPlaylistsPage inherits Rectangle {
 }
 
 export component ScSettingsPage inherits Rectangle {
-    background: #0b0b0d;
+    background: Theme.background-color-primary-enabled-content;
     property <length> body-h: App.crossfade ? 1172px : 1076px;
     scroll := Flickable {
         width: parent.width;
@@ -2385,9 +2460,10 @@ export component ScSettingsPage inherits Rectangle {
         x: 142px;
         y: 58px;
         text: "Настройки";
-        font-size: 27px;
-        font-weight: 800;
-        color: #f4f4f5;
+        font-family: "YS Music Headline";
+        font-size: Theme.font-size-headline-xl;
+        font-weight: 700;
+        color: Theme.controls-color-primary-text-enabled-variant;
     }
     Text {
         x: 142px;
@@ -2395,7 +2471,7 @@ export component ScSettingsPage inherits Rectangle {
         width: parent.width - 180px;
         text: "Аккаунт, качество потока и кэш треков";
         font-size: 12.5px;
-        color: #8d8d95;
+        color: Theme.controls-color-primary-text-enabled;
     }
 
     // Аккаунт.
@@ -2405,11 +2481,11 @@ export component ScSettingsPage inherits Rectangle {
         width: parent.width - 64px;
         height: 96px;
         border-radius: 18px;
-        background: #141417;
+        background: Theme.background-color-primary-enabled-popover;
         border-width: 1px;
-        border-color: #ffffff12;
+        border-color: Theme.outline-color-primary-disabled;
 
-        Text { x: 20px; y: 14px; text: "Аккаунт"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        Text { x: 20px; y: 14px; text: "Аккаунт"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
         Rectangle {
             x: 20px;
             y: 44px;
@@ -2433,16 +2509,16 @@ export component ScSettingsPage inherits Rectangle {
             text: App.sc-logged-in ? App.sc-user-name : "Гость";
             font-size: 12.5px;
             font-weight: 700;
-            color: #f4f4f5;
+            color: Theme.controls-color-primary-text-enabled-variant;
         }
         Text {
             x: 68px;
             y: 60px;
             width: parent.width - 220px;
             overflow: elide;
-            text: App.sc-logged-in ? "Аккаунт SoundCloud подключён" : "Без входа лайки и история хранятся локально";
+            text: App.sc-logged-in ? (App.sc-profile-stats != "" ? App.sc-profile-stats : "Аккаунт SoundCloud подключён") : "Без входа лайки и история хранятся локально";
             font-size: 11px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
         Rectangle {
             x: parent.width - 116px;
@@ -2450,14 +2526,14 @@ export component ScSettingsPage inherits Rectangle {
             width: 96px;
             height: 38px;
             border-radius: 19px;
-            background: !App.sc-logged-in ? (ta-acc.has-hover ? #ff6a1f : #ff5500) : (ta-acc.has-hover ? #ffffff14 : transparent);
+            background: !App.sc-logged-in ? (ta-acc.has-hover ? #ff6a1f : #ff5500) : (ta-acc.has-hover ? Theme.controls-color-secondary-default-enabled : transparent);
             border-width: App.sc-logged-in ? 1px : 0px;
-            border-color: #ffffff2e;
+            border-color: Theme.controls-color-secondary-outline-enabled-stroke;
             Text {
                 text: App.sc-logged-in ? "Выйти" : "Войти";
                 font-size: 12.5px;
                 font-weight: 700;
-                color: #ffffff;
+                color: App.sc-logged-in ? Theme.controls-color-primary-text-enabled-variant : #ffffff;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -2477,11 +2553,11 @@ export component ScSettingsPage inherits Rectangle {
         width: parent.width - 64px;
         height: 136px;
         border-radius: 18px;
-        background: #141417;
+        background: Theme.background-color-primary-enabled-popover;
         border-width: 1px;
-        border-color: #ffffff12;
+        border-color: Theme.outline-color-primary-disabled;
 
-        Text { x: 20px; y: 14px; text: "Качество потока"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        Text { x: 20px; y: 14px; text: "Качество потока"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
         Text {
             x: 20px;
             y: 34px;
@@ -2489,7 +2565,7 @@ export component ScSettingsPage inherits Rectangle {
             wrap: word-wrap;
             text: "Экономный режим берёт поток 96 kbps вместо 160 kbps — меньше трафика. Новый выбор сработает со следующего трека.";
             font-size: 11px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
         Rectangle {
             x: 20px;
@@ -2497,22 +2573,22 @@ export component ScSettingsPage inherits Rectangle {
             width: 340px;
             height: 40px;
             border-radius: 12px;
-            background: #0e0e11;
+            background: Theme.controls-color-secondary-default-enabled;
             border-width: 1px;
-            border-color: #ffffff14;
+            border-color: Theme.outline-color-primary-disabled;
             Rectangle {
                 x: 4px;
                 y: 4px;
                 width: (parent.width - 12px) / 2;
                 height: 30px;
                 border-radius: 9px;
-                background: !App.sc-economy ? #ff5500 : (ta-q1.has-hover ? #ffffff10 : transparent);
+                background: !App.sc-economy ? #ff5500 : (ta-q1.has-hover ? Theme.controls-color-secondary-default-enabled : transparent);
                 animate background { duration: App.motion ? 150ms : 0ms; }
                 Text {
                     text: "Лучшее · 160 kbps";
                     font-size: 11px;
                     font-weight: 700;
-                    color: !App.sc-economy ? #ffffff : #a7a7b0;
+                    color: !App.sc-economy ? #ffffff : Theme.controls-color-primary-text-enabled;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -2524,13 +2600,13 @@ export component ScSettingsPage inherits Rectangle {
                 width: (parent.width - 12px) / 2;
                 height: 30px;
                 border-radius: 9px;
-                background: App.sc-economy ? #ff5500 : (ta-q2.has-hover ? #ffffff10 : transparent);
+                background: App.sc-economy ? #ff5500 : (ta-q2.has-hover ? Theme.controls-color-secondary-default-enabled : transparent);
                 animate background { duration: App.motion ? 150ms : 0ms; }
                 Text {
                     text: "Экономное · 96 kbps";
                     font-size: 11px;
                     font-weight: 700;
-                    color: App.sc-economy ? #ffffff : #a7a7b0;
+                    color: App.sc-economy ? #ffffff : Theme.controls-color-primary-text-enabled;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -2546,11 +2622,11 @@ export component ScSettingsPage inherits Rectangle {
         width: parent.width - 64px;
         height: 128px;
         border-radius: 18px;
-        background: #141417;
+        background: Theme.background-color-primary-enabled-popover;
         border-width: 1px;
-        border-color: #ffffff12;
+        border-color: Theme.outline-color-primary-disabled;
 
-        Text { x: 20px; y: 14px; text: "Кэш треков"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        Text { x: 20px; y: 14px; text: "Кэш треков"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
         Text {
             x: 20px;
             y: 34px;
@@ -2558,7 +2634,7 @@ export component ScSettingsPage inherits Rectangle {
             wrap: word-wrap;
             text: "Прослушанные треки сохраняются на диск (до 600 МБ) и в следующий раз включаются мгновенно.";
             font-size: 11px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
         Text {
             x: 20px;
@@ -2566,7 +2642,7 @@ export component ScSettingsPage inherits Rectangle {
             text: App.sc-cache-info;
             font-size: 12px;
             font-weight: 600;
-            color: App.sc-has-cache ? #ffb188 : #8d8d95;
+            color: App.sc-has-cache ? #ffb188 : Theme.controls-color-primary-text-enabled;
         }
         Rectangle {
             x: parent.width - 152px;
@@ -2574,14 +2650,14 @@ export component ScSettingsPage inherits Rectangle {
             width: 132px;
             height: 38px;
             border-radius: 19px;
-            background: App.sc-has-cache && ta-cache.has-hover ? #ffffff14 : transparent;
+            background: App.sc-has-cache && ta-cache.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
             border-width: 1px;
-            border-color: #ffffff2e;
+            border-color: Theme.controls-color-secondary-outline-enabled-stroke;
             Text {
                 text: "Очистить кэш";
                 font-size: 12.5px;
                 font-weight: 700;
-                color: App.sc-has-cache ? #e4e4e8 : #6a6a72;
+                color: App.sc-has-cache ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -2599,35 +2675,35 @@ export component ScSettingsPage inherits Rectangle {
         width: parent.width - 64px;
         height: 122px;
         border-radius: 18px;
-        background: #141417;
+        background: Theme.background-color-primary-enabled-popover;
         border-width: 1px;
-        border-color: #ffffff12;
+        border-color: Theme.outline-color-primary-disabled;
 
-        Text { x: 20px; y: 14px; text: "Горячие клавиши"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        Text { x: 20px; y: 14px; text: "Горячие клавиши"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
         Rectangle {
             x: 20px;
             y: 44px;
             width: 120px;
             height: 26px;
             border-radius: 7px;
-            background: #ffffff12;
+            background: Theme.controls-color-secondary-default-enabled;
             border-width: 1px;
-            border-color: #ffffff1f;
-            Text { text: "Ctrl + K"; font-size: 11px; font-weight: 700; color: #e4e4e8; horizontal-alignment: center; vertical-alignment: center; }
+            border-color: Theme.outline-color-primary-disabled;
+            Text { text: "Ctrl + K"; font-size: 11px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; horizontal-alignment: center; vertical-alignment: center; }
         }
-        Text { x: 156px; y: 44px; height: 26px; vertical-alignment: center; text: "Поиск по SoundCloud"; font-size: 12px; color: #c9c9d1; }
+        Text { x: 156px; y: 44px; height: 26px; vertical-alignment: center; text: "Поиск по SoundCloud"; font-size: 12px; color: Theme.controls-color-primary-text-enabled-variant; }
         Rectangle {
             x: 20px;
             y: 80px;
             width: 120px;
             height: 26px;
             border-radius: 7px;
-            background: #ffffff12;
+            background: Theme.controls-color-secondary-default-enabled;
             border-width: 1px;
-            border-color: #ffffff1f;
-            Text { text: "Ctrl + Shift + S"; font-size: 10.5px; font-weight: 700; color: #e4e4e8; horizontal-alignment: center; vertical-alignment: center; }
+            border-color: Theme.outline-color-primary-disabled;
+            Text { text: "Ctrl + Shift + S"; font-size: 10.5px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; horizontal-alignment: center; vertical-alignment: center; }
         }
-        Text { x: 156px; y: 80px; height: 26px; vertical-alignment: center; text: "Переключить Яндекс ⇄ SoundCloud"; font-size: 12px; color: #c9c9d1; }
+        Text { x: 156px; y: 80px; height: 26px; vertical-alignment: center; text: "Переключить Яндекс ⇄ SoundCloud"; font-size: 12px; color: Theme.controls-color-primary-text-enabled-variant; }
     }
 
     // Плеер и интеграции.
@@ -2645,11 +2721,11 @@ export component ScSettingsPage inherits Rectangle {
         width: parent.width - 64px;
         height: 222px;
         border-radius: 18px;
-        background: #141417;
+        background: Theme.background-color-primary-enabled-popover;
         border-width: 1px;
-        border-color: #ffffff12;
+        border-color: Theme.outline-color-primary-disabled;
 
-        Text { x: 20px; y: 14px; text: "Сервисы"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+        Text { x: 20px; y: 14px; text: "Сервисы"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
         ScToggleRow {
             y: 38px;
             width: parent.width;
@@ -2688,8 +2764,8 @@ export component ScSettingsPage inherits Rectangle {
 }
 
 export component YtSettingsPage inherits Rectangle {
-    background: #0b0b0d;
-    property <length> body-h: App.crossfade ? 1218px : 1122px;
+    background: Theme.background-color-primary-enabled-content;
+    property <length> body-h: App.crossfade ? 1366px : 1270px;
     property <string> draft: App.yt-proxy-url;
     scroll := Flickable {
         width: parent.width;
@@ -2723,9 +2799,10 @@ export component YtSettingsPage inherits Rectangle {
                 x: 142px;
                 y: 58px;
                 text: "Настройки";
-                font-size: 27px;
-                font-weight: 800;
-                color: #f4f4f5;
+                font-family: "YS Music Headline";
+                font-size: Theme.font-size-headline-xl;
+                font-weight: 700;
+                color: Theme.controls-color-primary-text-enabled-variant;
             }
             Text {
                 x: 142px;
@@ -2733,7 +2810,7 @@ export component YtSettingsPage inherits Rectangle {
                 width: parent.width - 180px;
                 text: "Подключение к YouTube Music и сервисы";
                 font-size: 12.5px;
-                color: #8d8d95;
+                color: Theme.controls-color-primary-text-enabled;
             }
 
             // Подключение.
@@ -2743,11 +2820,11 @@ export component YtSettingsPage inherits Rectangle {
                 width: parent.width - 64px;
                 height: 350px;
                 border-radius: 18px;
-                background: #141417;
+                background: Theme.background-color-primary-enabled-popover;
                 border-width: 1px;
-                border-color: #ffffff12;
+                border-color: Theme.outline-color-primary-disabled;
 
-                Text { x: 20px; y: 14px; text: "Подключение"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                Text { x: 20px; y: 14px; text: "Подключение"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
                 Text {
                     x: 20px;
                     y: 34px;
@@ -2756,7 +2833,7 @@ export component YtSettingsPage inherits Rectangle {
                     wrap: word-wrap;
                     text: "Как приложение обращается к YouTube Music и googlevideo. Прямые запросы идут через системный TLS Windows.";
                     font-size: 11px;
-                    color: #8d8d95;
+                    color: Theme.controls-color-primary-text-enabled;
                 }
                 YtConnOption {
                     x: 20px;
@@ -2791,7 +2868,7 @@ export component YtSettingsPage inherits Rectangle {
                     text: "Адрес прокси";
                     font-size: 11px;
                     font-weight: 600;
-                    color: #c9c9d1;
+                    color: Theme.controls-color-primary-text-enabled-variant;
                 }
                 Rectangle {
                     x: 20px;
@@ -2799,9 +2876,9 @@ export component YtSettingsPage inherits Rectangle {
                     width: parent.width - 40px;
                     height: 40px;
                     border-radius: 12px;
-                    background: #0e0e11;
+                    background: Theme.controls-color-secondary-default-enabled;
                     border-width: 1px;
-                    border-color: #ffffff14;
+                    border-color: Theme.outline-color-primary-disabled;
                     Field {
                         x: 12px;
                         y: 0;
@@ -2811,7 +2888,7 @@ export component YtSettingsPage inherits Rectangle {
                         text <=> root.draft;
                         font-size: 12.5px;
                         font-weight: 500;
-                        color: #f4f4f5;
+                        color: Theme.controls-color-primary-text-enabled-variant;
                         accepted => { App.yt-set-proxy-url(root.draft); }
                     }
                 }
@@ -2831,11 +2908,11 @@ export component YtSettingsPage inherits Rectangle {
                 width: parent.width - 64px;
                 height: 192px;
                 border-radius: 18px;
-                background: #141417;
+                background: Theme.background-color-primary-enabled-popover;
                 border-width: 1px;
-                border-color: #ffffff12;
+                border-color: Theme.outline-color-primary-disabled;
 
-                Text { x: 20px; y: 14px; text: "Утилиты YouTube Music"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                Text { x: 20px; y: 14px; text: "Утилиты YouTube Music"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
                 Text {
                     x: 20px;
                     y: 36px;
@@ -2844,7 +2921,7 @@ export component YtSettingsPage inherits Rectangle {
                     wrap: word-wrap;
                     text: "yt-dlp и ffmpeg нужны для поиска, воспроизведения и видео. В установщике они ставятся вместе с компонентом YouTube Music, а если его пропустили — скачиваются с GitHub отсюда (около 53 МБ).";
                     font-size: 11px;
-                    color: #8d8d95;
+                    color: Theme.controls-color-primary-text-enabled;
                 }
                 Text {
                     x: 20px;
@@ -2868,14 +2945,22 @@ export component YtSettingsPage inherits Rectangle {
                     width: parent.width - 40px;
                     text: "Устанавливаются в %LOCALAPPDATA%\\music-rust\\tools и подхватываются без перезапуска.";
                     font-size: 10.5px;
-                    color: #6f6f78;
+                    color: Theme.controls-color-primary-text-enabled;
                 }
+            }
+
+            // Кэш треков.
+            CacheCard {
+                x: 32px;
+                y: 722px;
+                width: parent.width - 64px;
+                accent: #ff8a80;
             }
 
             // Плеер и интеграции.
             PlaybackSettingsCard {
                 x: 32px;
-                y: 722px;
+                y: 870px;
                 width: parent.width - 64px;
                 title: "Плеер и интеграции";
             }
@@ -2883,15 +2968,15 @@ export component YtSettingsPage inherits Rectangle {
             // Сервисы.
             Rectangle {
                 x: 32px;
-                y: App.crossfade ? 978px : 882px;
+                y: App.crossfade ? 1126px : 1030px;
                 width: parent.width - 64px;
                 height: 222px;
                 border-radius: 18px;
-                background: #141417;
+                background: Theme.background-color-primary-enabled-popover;
                 border-width: 1px;
-                border-color: #ffffff12;
+                border-color: Theme.outline-color-primary-disabled;
 
-                Text { x: 20px; y: 14px; text: "Сервисы"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                Text { x: 20px; y: 14px; text: "Сервисы"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
                 ScToggleRow {
                     y: 38px;
                     width: parent.width;
@@ -2930,8 +3015,8 @@ export component YtSettingsPage inherits Rectangle {
 }
 
 export component VkSettingsPage inherits Rectangle {
-    background: #0b0b0d;
-    property <length> body-h: App.crossfade ? 1112px : 1016px;
+    background: Theme.background-color-primary-enabled-content;
+    property <length> body-h: App.crossfade ? 1000px : 904px;
     scroll := Flickable {
         width: parent.width;
         height: parent.height;
@@ -2964,9 +3049,10 @@ export component VkSettingsPage inherits Rectangle {
                 x: 142px;
                 y: 58px;
                 text: "Настройки";
-                font-size: 27px;
-                font-weight: 800;
-                color: #f4f4f5;
+                font-family: "YS Music Headline";
+                font-size: Theme.font-size-headline-xl;
+                font-weight: 700;
+                color: Theme.controls-color-primary-text-enabled-variant;
             }
             Text {
                 x: 142px;
@@ -2974,7 +3060,7 @@ export component VkSettingsPage inherits Rectangle {
                 width: parent.width - 180px;
                 text: "Аккаунт ВКонтакте и сервисы";
                 font-size: 12.5px;
-                color: #8d8d95;
+                color: Theme.controls-color-primary-text-enabled;
             }
 
             // Аккаунт.
@@ -2984,11 +3070,11 @@ export component VkSettingsPage inherits Rectangle {
                 width: parent.width - 64px;
                 height: 116px;
                 border-radius: 18px;
-                background: #141417;
+                background: Theme.background-color-primary-enabled-popover;
                 border-width: 1px;
-                border-color: #ffffff12;
+                border-color: Theme.outline-color-primary-disabled;
 
-                Text { x: 20px; y: 14px; text: "Аккаунт"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                Text { x: 20px; y: 14px; text: "Аккаунт"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
                 Rectangle {
                     x: 20px;
                     y: 44px;
@@ -3012,16 +3098,16 @@ export component VkSettingsPage inherits Rectangle {
                     text: App.sc-logged-in ? App.sc-user-name : "Гость";
                     font-size: 12.5px;
                     font-weight: 700;
-                    color: #f4f4f5;
+                    color: Theme.controls-color-primary-text-enabled-variant;
                 }
                 Text {
                     x: 68px;
                     y: 60px;
                     width: parent.width - 220px;
                     overflow: elide;
-                    text: App.sc-logged-in ? "Аккаунт ВКонтакте подключён" : "Без входа доступны поиск и прослушивание";
+                    text: App.sc-logged-in ? (App.sc-profile-stats != "" ? App.sc-profile-stats : "Аккаунт ВКонтакте подключён") : "Без входа доступны поиск и прослушивание";
                     font-size: 11px;
-                    color: #8d8d95;
+                    color: Theme.controls-color-primary-text-enabled;
                 }
                 Rectangle {
                     x: parent.width - 116px;
@@ -3029,14 +3115,14 @@ export component VkSettingsPage inherits Rectangle {
                     width: 96px;
                     height: 38px;
                     border-radius: 19px;
-                    background: !App.sc-logged-in ? (ta-vk-acc.has-hover ? #2787f5 : #0077ff) : (ta-vk-acc.has-hover ? #ffffff14 : transparent);
+                    background: !App.sc-logged-in ? (ta-vk-acc.has-hover ? #2787f5 : #0077ff) : (ta-vk-acc.has-hover ? Theme.controls-color-secondary-default-enabled : transparent);
                     border-width: App.sc-logged-in ? 1px : 0px;
-                    border-color: #ffffff2e;
+                    border-color: Theme.controls-color-secondary-outline-enabled-stroke;
                     Text {
                         text: App.sc-logged-in ? "Выйти" : "Войти";
                         font-size: 12.5px;
                         font-weight: 700;
-                        color: #ffffff;
+                        color: App.sc-logged-in ? Theme.controls-color-primary-text-enabled-variant : #ffffff;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -3053,7 +3139,7 @@ export component VkSettingsPage inherits Rectangle {
                     width: parent.width - 40px;
                     text: "Лайк во ВКонтакте добавляет трек в «Мою музыку» (audio.add / audio.delete).";
                     font-size: 10.5px;
-                    color: #6f6f78;
+                    color: Theme.controls-color-primary-text-enabled;
                 }
             }
 
@@ -3065,18 +3151,26 @@ export component VkSettingsPage inherits Rectangle {
                 title: "Плеер и интеграции";
             }
 
-            // Сервисы.
-            Rectangle {
+            // Кэш треков.
+            CacheCard {
                 x: 32px;
                 y: App.crossfade ? 528px : 432px;
                 width: parent.width - 64px;
+                accent: #7ab8ff;
+            }
+
+            // Сервисы.
+            Rectangle {
+                x: 32px;
+                y: App.crossfade ? 672px : 576px;
+                width: parent.width - 64px;
                 height: 222px;
                 border-radius: 18px;
-                background: #141417;
+                background: Theme.background-color-primary-enabled-popover;
                 border-width: 1px;
-                border-color: #ffffff12;
+                border-color: Theme.outline-color-primary-disabled;
 
-                Text { x: 20px; y: 14px; text: "Сервисы"; font-size: 13px; font-weight: 700; color: #f4f4f5; }
+                Text { x: 20px; y: 14px; text: "Сервисы"; font-size: 13px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; }
                 ScToggleRow {
                     y: 38px;
                     width: parent.width;
@@ -3114,13 +3208,13 @@ export component VkSettingsPage inherits Rectangle {
             // Подсказка.
             Rectangle {
                 x: 32px;
-                y: App.crossfade ? 1022px : 926px;
+                y: App.crossfade ? 910px : 814px;
                 width: parent.width - 64px;
                 height: 72px;
                 border-radius: 18px;
-                background: #141417;
+                background: Theme.background-color-primary-enabled-popover;
                 border-width: 1px;
-                border-color: #ffffff12;
+                border-color: Theme.outline-color-primary-disabled;
                 Text {
                     x: 20px;
                     y: 14px;
@@ -3128,7 +3222,7 @@ export component VkSettingsPage inherits Rectangle {
                     wrap: word-wrap;
                     text: "ВКонтакте играет напрямую: mp3 и HLS (AES-128). Если трек не запускается — проверьте вход: «Моя музыка» и поиск требуют токен.";
                     font-size: 11.5px;
-                    color: #8d8d95;
+                    color: Theme.controls-color-primary-text-enabled;
                 }
             }
         }
@@ -3136,7 +3230,7 @@ export component VkSettingsPage inherits Rectangle {
 }
 
 export component ScLoginPage inherits Rectangle {
-    background: #0b0b0d;
+    background: Theme.background-color-primary-enabled-content;
     property <length> cw: min(620px, self.width - 60px);
 
     Rectangle {
@@ -3145,9 +3239,9 @@ export component ScLoginPage inherits Rectangle {
         width: root.cw;
         height: 580px;
         border-radius: 24px;
-        background: #16161a;
+        background: Theme.background-color-primary-enabled-menu;
         border-width: 1px;
-        border-color: #ffffff1a;
+        border-color: Theme.outline-color-primary-disabled;
         drop-shadow-blur: 30px;
         drop-shadow-color: #00000066;
 
@@ -3179,9 +3273,10 @@ export component ScLoginPage inherits Rectangle {
             width: parent.width - 40px;
             horizontal-alignment: center;
             text: App.service == 3 ? "Войдите во ВКонтакте" : "Войдите в SoundCloud";
-            font-size: 24px;
-            font-weight: 800;
-            color: #f4f4f5;
+            font-family: "YS Music Headline";
+            font-size: Theme.font-size-headline-xl;
+            font-weight: 700;
+            color: Theme.controls-color-primary-text-enabled-variant;
         }
         Text {
             x: 40px;
@@ -3193,7 +3288,7 @@ export component ScLoginPage inherits Rectangle {
                 ? "Нажмите «Войти» — появится QR-код. Отсканируйте его приложением ВКонтакте и подтвердите вход. Если включена защита входа, введите код из приложения."
                 : "Откроется страница SoundCloud в браузере. Введите логин и пароль там. После входа браузер перейдёт на адрес soundcloud.com/signin/callback?code=… — скопируйте его из адресной строки (Ctrl+L, Ctrl+C), приложение само подхватит ссылку из буфера обмена.";
             font-size: 12.5px;
-            color: #b9b9c2;
+            color: Theme.controls-color-primary-text-enabled;
         }
 
         Rectangle {
@@ -3203,7 +3298,7 @@ export component ScLoginPage inherits Rectangle {
             width: login-lbl.preferred-width + 52px;
             height: 44px;
             border-radius: 22px;
-            background: App.sc-login-busy ? (App.service == 3 ? #0077ff88 : #ff550088) : (ta-login.has-hover ? (App.service == 3 ? #2787f5 : #ff6a1f) : (App.service == 3 ? #0077ff : #ff5500));
+            background: App.sc-login-busy ? Theme.controls-color-primary-default-disabled : (ta-login.has-hover ? Theme.controls-color-primary-default-hovered : Theme.controls-color-primary-default-enabled);
             login-lbl := Text {
                 x: 26px;
                 y: 0;
@@ -3212,7 +3307,7 @@ export component ScLoginPage inherits Rectangle {
                 text: App.sc-login-busy ? "Ждём ссылку из браузера в буфере…" : (App.service == 3 ? "Войти во ВКонтакте" : "Войти в SoundCloud");
                 font-size: 14px;
                 font-weight: 700;
-                color: #ffffff;
+                color: App.sc-login-busy ? Theme.controls-color-primary-on-default-disabled : Theme.controls-color-primary-on-default-enabled;
             }
             ta-login := TouchArea {
                 enabled: !App.sc-login-busy;
@@ -3242,9 +3337,9 @@ export component ScLoginPage inherits Rectangle {
             width: parent.width - 60px;
             height: 180px;
             border-radius: 16px;
-            background: #111114;
+            background: Theme.background-color-primary-enabled-popover;
             border-width: 1px;
-            border-color: #ffffff14;
+            border-color: Theme.outline-color-primary-disabled;
             Text {
                 x: 20px;
                 y: 18px;
@@ -3254,7 +3349,7 @@ export component ScLoginPage inherits Rectangle {
                 text: "Введите код подтверждения из приложения ВКонтакте";
                 font-size: 13px;
                 font-weight: 600;
-                color: #f4f4f5;
+                color: Theme.controls-color-primary-text-enabled-variant;
             }
             Rectangle {
                 x: 40px;
@@ -3262,9 +3357,9 @@ export component ScLoginPage inherits Rectangle {
                 width: parent.width - 80px;
                 height: 46px;
                 border-radius: 12px;
-                background: #0b0b0d;
+                background: Theme.background-color-primary-enabled-content;
                 border-width: 1px;
-                border-color: code-field.has-focus ? #2787f5aa : #ffffff1f;
+                border-color: Theme.controls-color-primary-outline-focused-stroke;
                 if App.sc-login-code == "": Text {
                     x: 14px;
                     y: 0;
@@ -3272,7 +3367,7 @@ export component ScLoginPage inherits Rectangle {
                     vertical-alignment: center;
                     text: "6 цифр";
                     font-size: 13px;
-                    color: #6a6a72;
+                    color: Theme.controls-color-primary-text-enabled;
                 }
                 code-field := Field {
                     x: 14px;
@@ -3283,7 +3378,7 @@ export component ScLoginPage inherits Rectangle {
                     text <=> App.sc-login-code;
                     font-size: 16px;
                     font-weight: 700;
-                    color: #f4f4f5;
+                    color: Theme.controls-color-primary-text-enabled-variant;
                     accepted => { App.sc-login-code-submit(code-field.text); }
                 }
             }
@@ -3305,7 +3400,7 @@ export component ScLoginPage inherits Rectangle {
             text: App.sc-login-status;
             font-size: 12px;
             font-weight: 600;
-            color: #b9b9c2;
+            color: Theme.controls-color-primary-text-enabled;
         }
 
         // Ручной вход: вставить скопированную из браузера ссылку callback.
@@ -3315,7 +3410,7 @@ export component ScLoginPage inherits Rectangle {
             y: 266px;
             text: "Или вставьте ссылку из браузера вручную:";
             font-size: 11px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
         Rectangle {
             visible: App.service != 3;
@@ -3324,9 +3419,9 @@ export component ScLoginPage inherits Rectangle {
             width: parent.width - 60px;
             height: 42px;
             border-radius: 12px;
-            background: #111114;
+            background: Theme.background-color-primary-enabled-popover;
             border-width: 1px;
-            border-color: url-field.has-focus ? (App.service == 3 ? #2787f5aa : #ff5500aa) : #ffffff1f;
+            border-color: Theme.controls-color-primary-outline-focused-stroke;
             if App.sc-login-url == "": Text {
                 x: 12px;
                 y: 0;
@@ -3335,7 +3430,7 @@ export component ScLoginPage inherits Rectangle {
                 vertical-alignment: center;
                 text: App.service == 3 ? "https://oauth.vk.ru/blank.html#access_token=…" : "https://soundcloud.com/signin/callback?code=…";
                 font-size: 11.5px;
-                color: #6a6a72;
+                color: Theme.controls-color-primary-text-enabled;
                 overflow: elide;
             }
             url-field := Field {
@@ -3346,7 +3441,7 @@ export component ScLoginPage inherits Rectangle {
                 vertical-alignment: center;
                 text <=> App.sc-login-url;
                 font-size: 12px;
-                color: #f4f4f5;
+                color: Theme.controls-color-primary-text-enabled-variant;
                 accepted => { App.sc-login-link(url-field.text); }
             }
         }
@@ -3382,29 +3477,29 @@ export component ScLoginPage inherits Rectangle {
             Rectangle {
                 height: 78px;
                 border-radius: 12px;
-                background: #111114;
+                background: Theme.background-color-primary-enabled-popover;
                 border-width: 1px;
-                border-color: #ffffff14;
+                border-color: Theme.outline-color-primary-disabled;
                 Text { x: 12px; y: 10px; text: "ШАГ 1"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: App.service == 3 ? #2787f5 : #ff5500; }
-                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: App.service == 3 ? "Нажмите «Войти» — появится QR-код VK ID" : "Нажмите «Войти» — откроется системный браузер"; font-size: 11px; color: #c9c9d1; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: App.service == 3 ? "Нажмите «Войти» — появится QR-код VK ID" : "Нажмите «Войти» — откроется системный браузер"; font-size: 11px; color: Theme.controls-color-primary-text-enabled-variant; }
             }
             Rectangle {
                 height: 78px;
                 border-radius: 12px;
-                background: #111114;
+                background: Theme.background-color-primary-enabled-popover;
                 border-width: 1px;
-                border-color: #ffffff14;
+                border-color: Theme.outline-color-primary-disabled;
                 Text { x: 12px; y: 10px; text: "ШАГ 2"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: App.service == 3 ? #2787f5 : #ff5500; }
-                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: App.service == 3 ? "Отсканируйте QR-код приложением ВКонтакте и подтвердите вход" : "Войдите в аккаунт SoundCloud как обычно"; font-size: 11px; color: #c9c9d1; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: App.service == 3 ? "Отсканируйте QR-код приложением ВКонтакте и подтвердите вход" : "Войдите в аккаунт SoundCloud как обычно"; font-size: 11px; color: Theme.controls-color-primary-text-enabled-variant; }
             }
             Rectangle {
                 height: 78px;
                 border-radius: 12px;
-                background: #111114;
+                background: Theme.background-color-primary-enabled-popover;
                 border-width: 1px;
-                border-color: #ffffff14;
+                border-color: Theme.outline-color-primary-disabled;
                 Text { x: 12px; y: 10px; text: "ШАГ 3"; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: App.service == 3 ? #2787f5 : #ff5500; }
-                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: App.service == 3 ? "Если включена защита входа — введите код из приложения" : "Скопируйте адрес страницы callback (Ctrl+L, Ctrl+C) — приложение само заберёт код из буфера"; font-size: 11px; color: #c9c9d1; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; wrap: word-wrap; text: App.service == 3 ? "Если включена защита входа — введите код из приложения" : "Скопируйте адрес страницы callback (Ctrl+L, Ctrl+C) — приложение само заберёт код из буфера"; font-size: 11px; color: Theme.controls-color-primary-text-enabled-variant; }
             }
         }
 
@@ -3418,7 +3513,7 @@ export component ScLoginPage inherits Rectangle {
                 ? "Вход через VK ID по QR-коду; «Моя музыка», поиск и плейлисты требуют входа ВКонтакте"
                 : "Без входа поиск и прослушивание доступны, лайки и история останутся на этом устройстве";
             font-size: 11px;
-            color: #8d8d95;
+            color: Theme.controls-color-primary-text-enabled;
         }
         Rectangle {
             x: (parent.width - 160px) / 2;
@@ -3426,8 +3521,8 @@ export component ScLoginPage inherits Rectangle {
             width: 160px;
             height: 28px;
             border-radius: 14px;
-            background: ta-skip.has-hover ? #ffffff12 : transparent;
-            Text { text: "Продолжить без входа"; font-size: 11.5px; font-weight: 700; color: #cfcfd6; horizontal-alignment: center; vertical-alignment: center; }
+            background: ta-skip.has-hover ? Theme.controls-color-secondary-default-enabled : transparent;
+            Text { text: "Продолжить без входа"; font-size: 11.5px; font-weight: 700; color: Theme.controls-color-primary-text-enabled-variant; horizontal-alignment: center; vertical-alignment: center; }
             ta-skip := TouchArea { mouse-cursor: pointer; clicked => { App.sc-open-home(); } }
         }
     }
