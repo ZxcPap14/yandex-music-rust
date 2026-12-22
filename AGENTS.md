@@ -68,8 +68,11 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   LRU по mtime; `disk::get`/`disk::put`), используется и десктопом, и Android (RAM-кэш `CoverCache` на Android — 12 МБ).
 - `src/vk.rs`: `cover_from` перебирает `album.thumb`/`thumb`/`photo` (photo_600/1200/900/450/300/1350/150/200/100/50)
   и `album.image`/`image`/`images`; пустые ответы `users.get`/`groups.getById` больше не кэшируются навсегда.
-- Клики в десктопе: `ui/rows.slint` `TrackRow` → `App.row-open-album` / `row-open-artist`.
-  VK: исполнитель → `Page::ScArtist` ключ `vk:{id}` (`vk::artist`), альбом (`album_id` = `{owner}_{id}`) → `vkpl:{owner}:{id}`.
+- Клики в десктопе: `ui/rows.slint` `TrackRow` → `App.row-open-album` / `row-open-artist`; мини-плеер/полноэкранный
+  плеер → `open-current-album` / `open-current-artist`. VK: исполнитель → `Page::ScArtist` ключ `vk:{id}|{name}`
+  (`main_artists[].id` — 64-битные «артист-сущности» ≥ 1e12: `audio.get` по ним недоступен, треки ищутся по имени
+  и фильтруются `artist_id_matches`; фото — из первого трека), альбом (`album_id` = `{owner}_{id}`) → `vkpl:{owner}:{id}`
+  (нет альбома — тост); в плеере оба клика для `vk:` тоже ведут в VK-страницы (раньше уходили в Яндекс-альбом → 404).
   Яндекс: открытие альбома ставит `State.focus_track` → `apply_focus` → `App.list-focus` (индекс строки) → `ui/list.slint`
   прокручивает `flick` и мягко подсвечивает строку (`opacity` 650 мс; Rust сбрасывает через 2.6 с).
 - `src/config.rs`: `last_routes: [String; 4]` («page|key» для [Яндекс, SC, YT, VK]); `navigate` сохраняет, старт и

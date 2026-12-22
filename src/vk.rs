@@ -1330,6 +1330,24 @@ fn owner_matches(t: &Track, performer_id: Option<&str>) -> bool {
     track_owner(t).map(|o| o.abs() == abs).unwrap_or(false)
 }
 
+/// «Артист-сущность» ВКонтакте: id из `main_artists` вида `1764070356318018331` (64-битный).
+/// Обычные id пользователей и сообществ — int32 (до ~2.1e9), и для них работает `audio.get(owner_id=…)`;
+/// для артист-сущностей `audio.get` отвечает «no access to this group», поэтому треки ищем по имени.
+fn is_artist_entity(s: &str) -> bool {
+    // Id «артиста» ВКонтакте — 64-битные (snowflake, ~1.7e18); id сообществ/пользователей — обычные int32 (< 3e9).
+    parse_performer_id(s).is_some_and(|n| n >= 1_000_000_000_000)
+}
+
+/// Совпадает ли один из исполнителей трека с id (`main_artists[].id` может быть со знаком `-` или с `vk:`).
+fn artist_id_matches(t: &Track, performer_id: Option<&str>) -> bool {
+    let Some(abs) = performer_id.and_then(parse_performer_id) else { return false };
+    let want = abs.to_string();
+    t.artist_list.iter().any(|a| {
+        let v = a.id.trim().strip_prefix("vk:").unwrap_or(a.id.trim());
+        v.trim_start_matches(['-', '+']) == want
+    })
+}
+
 /// Треки исполнителя ВКонтакте: аудио со страницы исполнителя (если известен id) +
 /// глобальный поиск по имени с фильтром по строке исполнителей или владельцу трека.
 /// Ошибка одного из источников не роняет результат, если другой что-то вернул.
@@ -1338,20 +1356,22 @@ pub fn artist_tracks(name: &str, performer_id: Option<&str>) -> Res<Vec<Track>> 
     let pid = performer_id.map(str::trim).filter(|s| !s.is_empty());
     let mut out: Vec<Track> = Vec::new();
     let mut last_err: Option<String> = None;
-    if let Some(abs) = pid.and_then(parse_performer_id) {
-        let oid = (-abs).to_string();
-        match api_call("audio.get", &[("owner_id", &oid), ("count", "50"), ("offset", "0")]) {
-            Ok(v) => {
-                last_err = None;
-                for t in tracks_from_values(&items(&v)) {
-                    if !out.iter().any(|x| x.id == t.id) {
-                        out.push(t);
+    if let Some(pid_s) = pid.filter(|s| !is_artist_entity(s)) {
+        if let Some(abs) = parse_performer_id(pid_s) {
+            let oid = (-abs).to_string();
+            match api_call("audio.get", &[("owner_id", &oid), ("count", "50"), ("offset", "0")]) {
+                Ok(v) => {
+                    last_err = None;
+                    for t in tracks_from_values(&items(&v)) {
+                        if !out.iter().any(|x| x.id == t.id) {
+                            out.push(t);
+                        }
                     }
                 }
-            }
-            Err(e) => {
-                crate::config::log(format!("ВКонтакте: аудио исполнителя {oid} недоступны: {e}"));
-                last_err = Some(e);
+                Err(e) => {
+                    crate::config::log(format!("ВКонтакте: аудио исполнителя {oid} недоступны: {e}"));
+                    last_err = Some(e);
+                }
             }
         }
     }
@@ -1360,7 +1380,7 @@ pub fn artist_tracks(name: &str, performer_id: Option<&str>) -> Res<Vec<Track>> 
             Ok(found) => {
                 last_err = None;
                 for t in found {
-                    if (artist_matches(&t, q) || owner_matches(&t, pid)) && !out.iter().any(|x| x.id == t.id) {
+                    if (artist_matches(&t, q) || owner_matches(&t, pid) || artist_id_matches(&t, pid)) && !out.iter().any(|x| x.id == t.id) {
                         out.push(t);
                     }
                 }
@@ -1394,6 +1414,10 @@ pub fn artist_photo(query_or_id: &str) -> Option<String> {
         return None;
     }
     if let Some(n) = parse_performer_id(raw) {
+        if is_artist_entity(raw) {
+            // Артист-сущность ВК: фото через users.get/groups.getById не получить.
+            return None;
+        }
         let key = if is_group_ref(raw) { format!("-{n}") } else { n.to_string() };
         if let Some(url) = cached_cover(&key) {
             return Some(url);
@@ -1427,17 +1451,26 @@ pub fn artist_photo(query_or_id: &str) -> Option<String> {
     }
 }
 
-/// Карточка исполнителя для мобильного: (имя, фото, треки).
+/// Карточка исполнителя для мобильного и десктопа: (имя, фото, треки).
+/// Ключ — `{id}` или `{id}|{имя}` (имя из строки трека: для артист-сущностей ВК id `1764…`
+/// `audio.get` недоступен, и треки ищутся по имени).
 pub fn artist(query_or_id: &str) -> Res<(String, Option<String>, Vec<Track>)> {
-    let q = query_or_id.trim();
-    if q.is_empty() {
+    let (q, given) = match query_or_id.split_once('|') {
+        Some((a, b)) => (a.trim(), b.trim()),
+        None => (query_or_id.trim(), ""),
+    };
+    if q.is_empty() && given.is_empty() {
         return Err("ВКонтакте: не указан исполнитель".into());
     }
     let id_like = parse_performer_id(q).is_some() && !q.contains(' ');
-    // Числовой id — тянем только аудио страницы; имя берём из первого трека.
+    // Числовой id — тянем аудио страницы (если это пользователь/сообщество) и поиск по имени.
     let key_id = parse_performer_id(q).map(|n| if is_group_ref(q) { format!("-{n}") } else { n.to_string() });
-    let tracks = artist_tracks(if id_like { "" } else { q }, key_id.as_deref())?;
-    let name = if id_like {
+    let search_name = if !given.is_empty() { given } else if !id_like { q } else { "" };
+    let tracks = artist_tracks(search_name, key_id.as_deref())?;
+    let name = if !given.is_empty() {
+        given.to_string()
+    } else if id_like {
+        // Числовой id — имя берём из первого трека.
         tracks
             .first()
             .map(|t| t.artists.trim().to_string())
@@ -1452,6 +1485,22 @@ pub fn artist(query_or_id: &str) -> Res<(String, Option<String>, Vec<Track>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artist_entity_ids_match_by_digits() {
+        let item = serde_json::json!({
+            "id": 1, "owner_id": -5, "artist": "Серёга Пират", "title": "X",
+            "main_artists": [{"id": "1764070356318018331", "name": "Серёга Пират"}]
+        });
+        let t = track_from_audio(&item).unwrap();
+        assert!(artist_id_matches(&t, Some("-1764070356318018331")));
+        assert!(artist_id_matches(&t, Some("1764070356318018331")));
+        assert!(artist_id_matches(&t, Some("vk:1764070356318018331")));
+        assert!(!artist_id_matches(&t, Some("42")));
+        assert!(is_artist_entity("1764070356318018331"));
+        assert!(is_artist_entity("-1764070356318018331"));
+        assert!(!is_artist_entity("-2000131885"));
+    }
 
     #[test]
     fn artist_filter_matches_names_and_owner() {

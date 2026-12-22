@@ -136,7 +136,7 @@ impl Ctx {
         }
         // Возврат на последнюю страницу этого сервиса из прошлой сессии.
         let saved = self.st.borrow().cfg.last_routes.get(svc as usize).cloned().unwrap_or_default();
-        let restored = Self::parse_route(&saved).filter(|(p, _)| Self::route_belongs(svc, *p));
+        let restored = Self::parse_route(&saved).filter(|(p, k)| Self::route_belongs(svc, *p, k.as_deref()));
         if let Some((page, key)) = restored {
             self.navigate(page, key, true);
         } else if svc == 2 || svc == 3 {
@@ -462,13 +462,18 @@ impl Ctx {
                             app.set_sc_title(p.title.clone().into());
                             app.set_sc_kind_label(if mine { "ВКонтакте" } else { "Плейлист" }.into());
                             let meta = if mine {
-                                format!("{} · {} треков", p.author, p.track_count)
+                                format!("{} · {}", p.author, plural(p.track_count, "трек", "трека", "треков"))
                             } else {
-                                format!("{} треков", p.track_count.max(p.tracks.len() as u64))
+                                plural(p.track_count.max(p.tracks.len() as u64), "трек", "трека", "треков")
                             };
                             app.set_sc_meta(meta.into());
+                            let cover = if p.cover.is_empty() {
+                                p.tracks.first().and_then(|t| t.cover.clone()).unwrap_or_default()
+                            } else {
+                                p.cover.clone()
+                            };
                             c.sc_show_list(p.tracks.clone());
-                            c.sc_set_cover(&p.cover, 164.0);
+                            c.sc_set_cover(&cover, 164.0);
                         }
                         Err(e) => app.set_sc_error(e.into()),
                     }
@@ -565,7 +570,7 @@ impl Ctx {
                     match res {
                         Ok((name, photo, ts)) => {
                             app.set_sc_title(if name.is_empty() { "Исполнитель".into() } else { name.into() });
-                            app.set_sc_meta(format!("{} треков · ВКонтакте", ts.len()).into());
+                            app.set_sc_meta(format!("{} · ВКонтакте", plural(ts.len() as u64, "трек", "трека", "треков")).into());
                             let cover = photo.filter(|p| !p.is_empty()).or_else(|| ts.first().and_then(|t| t.cover.clone())).unwrap_or_default();
                             c.sc_set_cover(&cover, 100.0);
                             c.sc_show_list(ts);

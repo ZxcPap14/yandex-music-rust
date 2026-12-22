@@ -893,12 +893,15 @@ impl Ctx {
     }
 
     /// Страница принадлежит сервису (чтобы не открыть, например, страницу ВК в Яндекс Музыке).
-    fn route_belongs(svc: i32, page: Page) -> bool {
+    fn route_belongs(svc: i32, page: Page, key: Option<&str>) -> bool {
         let sc = matches!(page, Page::ScHome | Page::ScSearch | Page::ScArtist | Page::ScPlaylist | Page::ScFavorites | Page::ScHistory | Page::ScPlaylists | Page::ScSettings);
         match svc {
             0 => !sc,
             1 => sc,
-            2 | 3 => sc && page != Page::ScHome && page != Page::ScArtist,
+            2 => sc && page != Page::ScHome && page != Page::ScArtist,
+            // ВКонтакте: карточка исполнителя `vk:…` тоже своя страница сервиса. Ключ без имени
+            // (`vk:{id}` из старых версий) не восстанавливаем: у артист-сущностей ВК он даёт пустую страницу.
+            3 => sc && page != Page::ScHome && (page != Page::ScArtist || key.is_some_and(|k| k.starts_with("vk:") && k.contains('|'))),
             _ => false,
         }
     }
@@ -2556,7 +2559,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     };
     // Последняя страница сервиса из прошлой сессии (если она этому сервису подходит).
     let saved_route = start_cfg.last_routes.get(start_svc as usize).cloned().unwrap_or_default();
-    let restore = |svc: i32| Ctx::parse_route(&saved_route).filter(|(p, _)| Ctx::route_belongs(svc, *p));
+    let restore = |svc: i32| Ctx::parse_route(&saved_route).filter(|(p, k)| Ctx::route_belongs(svc, *p, k.as_deref()));
     if start_svc == 1 {
         app.set_service(1);
         with_ctx(|c| c.sc_refresh_account());
@@ -4496,7 +4499,7 @@ impl Ctx {
             }
             "artist" => {
                 if let Some(a) = t.artist_list.first() {
-                    if !self.open_sc_artist_ref(&t.id, &a.id) {
+                    if !self.open_sc_artist_ref(&t.id, &a.id, &a.name) {
                         self.ui().global::<App>().set_fullscreen(false);
                         self.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
                     }
@@ -5027,7 +5030,7 @@ impl Ctx {
 
     /// Клик по исполнителю трека SoundCloud/YouTube: `sc:` → страница SC, `yt:` с каналом
     /// `UC…` → карточка канала в списке SC. Для треков Яндекса возвращает false.
-    fn open_sc_artist_ref(self: &Rc<Self>, track_id: &str, artist_id: &str) -> bool {
+    fn open_sc_artist_ref(self: &Rc<Self>, track_id: &str, artist_id: &str, artist_name: &str) -> bool {
         let sc = track_id.starts_with("sc:");
         let yt = track_id.starts_with("yt:");
         let vk = track_id.starts_with("vk:");
@@ -5044,7 +5047,11 @@ impl Ctx {
         self.ui().global::<App>().set_fullscreen(false);
         if vk {
             // Карточка исполнителя ВКонтакте в том же общем экране ScArtistPage.
-            self.navigate(Page::ScArtist, Some(format!("vk:{id}")), true);
+            // Имя везём в ключе: у «артист-сущностей» ВК (id вида 1764070356318018331) аудио
+            // по owner_id недоступно, треки ищем по имени и фильтруем по id.
+            let name = artist_name.trim();
+            let key = if name.is_empty() { format!("vk:{id}") } else { format!("vk:{id}|{name}") };
+            self.navigate(Page::ScArtist, Some(key), true);
         } else if sc {
             self.navigate(Page::ScArtist, Some(id.to_string()), true);
         } else {
@@ -5607,8 +5614,15 @@ fn register_extra(app: &App) {
     });
     app.on_open_current_album(|| {
         with_ctx(|c| {
-            if let Some(a) = c.player.state().track.and_then(|t| t.album_id) {
-                c.ui().global::<App>().set_fullscreen(false);
+            let Some(t) = c.player.state().track.clone() else { return };
+            let Some(a) = t.album_id.clone() else { return };
+            c.ui().global::<App>().set_fullscreen(false);
+            if t.id.starts_with("vk:") {
+                // У треков ВКонтакте альбом открывается его же плейлистом (`vkpl:owner:id`).
+                if let Some((owner, id)) = a.split_once('_') {
+                    c.navigate(Page::ScPlaylist, Some(format!("vkpl:{owner}:{id}")), true);
+                }
+            } else if !t.id.starts_with("sc:") && !t.id.starts_with("yt:") {
                 c.navigate(Page::List, Some(format!("album:{a}")), true);
             }
         })
@@ -5617,7 +5631,7 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(track) = c.player.state().track.clone() else { return };
             let Some(a) = track.artist_list.get(i.max(0) as usize).cloned() else { return };
-            if c.open_sc_artist_ref(&track.id, &a.id) {
+            if c.open_sc_artist_ref(&track.id, &a.id, &a.name) {
                 return;
             }
             c.ui().global::<App>().set_fullscreen(false);
@@ -5843,6 +5857,8 @@ fn register_extra(app: &App) {
                 let _ = vk;
                 if let Some((owner, id)) = t.album_id.as_deref().and_then(|a| a.split_once('_')) {
                     c.navigate(Page::ScPlaylist, Some(format!("vkpl:{owner}:{id}")), true);
+                } else {
+                    c.toast(format!("У трека «{}» нет альбома", t.title));
                 }
                 return;
             }
@@ -5859,7 +5875,7 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(t) = c.row_track(&block, i.max(0) as usize) else { return };
             if let Some(a) = t.artist_list.get(j.max(0) as usize) {
-                if c.open_sc_artist_ref(&t.id, &a.id) {
+                if c.open_sc_artist_ref(&t.id, &a.id, &a.name) {
                     return;
                 }
                 c.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
