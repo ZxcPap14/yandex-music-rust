@@ -153,6 +153,16 @@ struct State {
     /// Анимация пятна: таймер есть, только пока волна играет на экране.
     trailer: Option<Trailer>,
     downloading: bool,
+    /// Активный пульт Яндекс Станции (локальный Glagol WebSocket).
+    station: Option<crate::station::Remote>,
+    /// Колонки из последнего поиска (для подключения по id из UI).
+    station_found: Vec<crate::station::Station>,
+    /// После «Вернуть сюда»: id трека и секунда, куда перемотать локальный плеер после загрузки.
+    station_resume: Option<(String, f32)>,
+    /// id трека Станции, для которого уже запрошена обложка.
+    station_cover_id: Option<String>,
+    /// Метаданные текущего трека Станции (для большой обложки и исполнителей).
+    station_track: Option<Track>,
 }
 
 /// Трейлер: треки звучат по 12,5 с с середины, потом следующий.
@@ -313,6 +323,23 @@ impl Ctx {
         }
         if let Some((track, liked)) = self.player.take_like_notice() { self.like_notice(&track, liked); }
         if let Some(message) = self.player.take_error() { self.toast(message); }
+        // Активный пульт Станции: показываем состояние колонки вместо локального плеера.
+        if self.sync_station(&app, &s) {
+            return;
+        }
+        // «Вернуть сюда»: локальный трек загрузился — перематываем на секунду со Станции.
+        // Клонируем заранее: `if let self.st.borrow()` держит Ref до конца блока, а внутри нужен borrow_mut.
+        let station_resume = self.st.borrow().station_resume.clone();
+        if let Some((id, pos)) = station_resume {
+            if s.track.as_ref().is_some_and(|t| t.id != id) {
+                self.st.borrow_mut().station_resume = None;
+            } else if s.track.as_ref().is_some_and(|t| t.id == id) && !s.loading && s.duration > 0.0 {
+                self.st.borrow_mut().station_resume = None;
+                if (s.position - pos).abs() > 1.5 {
+                    self.player.send(Cmd::Seek(pos));
+                }
+            }
+        }
         let (started, volume) = {
             let st = self.st.borrow();
             (st.started, st.cfg.volume)
@@ -491,7 +518,12 @@ impl Ctx {
                     let ui = ctx.ui();
                     let app = ui.global::<App>();
                     if app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing() && ctx.window_visible(&ui) {
-                        ctx.update_lyric_current(ctx.player.position());
+                        // На Станции позиция — из состояния колонки, не из локального плеера.
+                        let station_pos = ctx.st.borrow().station.as_ref().and_then(|r| {
+                            let s = r.state();
+                            s.connected.then_some(s.progress)
+                        });
+                        ctx.update_lyric_current(station_pos.unwrap_or_else(|| ctx.player.position()));
                     } else {
                         ctx.lyric_tick.stop();
                     }
@@ -597,6 +629,51 @@ impl Ctx {
         self.st.borrow_mut().net = Some(net.clone());
         self.st.borrow_mut().uid = uid.to_string();
         net.get("collection");
+
+        // Пульт Станции: при запуске всегда ищем колонки в сети и паримся автоматически —
+        // сохранённую, а если её нет (или не сохранено ничего) — единственную локальную.
+        let saved_station = self.st.borrow().cfg.station_id.clone();
+        let token = self.st.borrow().cfg.token.clone().unwrap_or_default();
+        let net_station = net.clone();
+        let weak = self.ui.clone();
+        crate::net::background(move || {
+            let found = crate::station::discover(&token);
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else { return };
+                with_ctx(|c| {
+                    if !c.current_session(&net_station) {
+                        return;
+                    }
+                    let app = ui.global::<App>();
+                    match found {
+                        Ok(list) => {
+                            let local: Vec<crate::station::Station> = list.iter().filter(|s| s.local()).cloned().collect();
+                            let pick = local
+                                .iter()
+                                .find(|s| s.id == saved_station)
+                                .cloned()
+                                .or_else(|| if local.len() == 1 { local.first().cloned() } else { None });
+                            c.st.borrow_mut().station_found = list;
+                            match pick {
+                                Some(st) => c.station_connect(&st.id),
+                                None if local.is_empty() => {
+                                    app.set_station_status("Колонки не найдены. Проверьте, что колонка включена и в той же Wi-Fi сети, что и компьютер.".into());
+                                }
+                                None => {
+                                    app.set_station_status("Найдено несколько колонок — выберите нужную.".into());
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            log(format!("станция: {e}"));
+                            if e == crate::station::NEEDS_RELOGIN {
+                                app.set_station_status(e.into());
+                            }
+                        }
+                    }
+                });
+            });
+        });
 
         let weak = self.ui.clone();
         let api = net.api.clone();
@@ -1461,6 +1538,9 @@ impl Ctx {
             None => 0,
         };
         if list.tracks.is_empty() { return self.toast("Нет доступных треков"); }
+        if list.tracks.get(start).is_some_and(|t| self.station_play(&t.id)) {
+            return;
+        }
         self.player.send(Cmd::PlayList {
             source: Source::List { kind: list.kind, id: Self::list_id(list), title: list.title.clone() },
             tracks: list.tracks.clone(), start, selected: selected.is_some(),
@@ -1477,10 +1557,15 @@ impl Ctx {
             return;
         }
         if row >= 0 && self.ui().global::<App>().get_list_current() == row {
-            self.player.send(Cmd::PlayPause);
+            if !self.station_toggle() {
+                self.player.send(Cmd::PlayPause);
+            }
             return;
         }
         let start = self.tracks.index(i).unwrap_or(0);
+        if l.tracks.get(start).is_some_and(|t| self.station_play(&t.id)) {
+            return;
+        }
         let wave = match (&l.playlist, &l.album, &l.artist) {
             (Some(p), _, _) => Source::Seed { station: p.seed(), header: "Моя волна по плейлисту".into(), title: p.title.clone() },
             (_, Some(a), _) => Source::Seed { station: format!("album:{}", a.id), header: "Моя волна по альбому".into(), title: a.title.clone() },
@@ -1503,6 +1588,408 @@ impl Ctx {
         self.player.send(Cmd::Resume);
         self.st.borrow_mut().track_id = None;
         self.sync_player();
+    }
+
+    // ---------- Яндекс Станция (пульт Glagol) ----------
+
+    fn station_send(&self, cmd: crate::station::RemoteCmd) -> bool {
+        match self.st.borrow().station.as_ref() {
+            Some(r) => {
+                r.send(cmd);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Отправить трек на Станцию, если пульт активен. true — клик обработан (локально не играем).
+    fn station_play(self: &Rc<Self>, track_id: &str) -> bool {
+        let remote = self.st.borrow().station.clone();
+        let Some(remote) = remote else { return false };
+        if track_id.starts_with("sc:") || track_id.starts_with("vk:") || track_id.starts_with("yt:") {
+            self.toast("На Станции играют только треки Яндекс Музыки");
+            return true;
+        }
+        // Клик по треку, который уже играет на колонке, — пауза/продолжить.
+        let st = remote.state();
+        if crate::station::yandex_track_id(&st.track_id).as_deref() == Some(track_id) {
+            let cmd = if st.playing { crate::station::RemoteCmd::Pause } else { crate::station::RemoteCmd::Play };
+            remote.send(cmd);
+            return true;
+        }
+        remote.send(crate::station::RemoteCmd::PlayTrack { id: track_id.to_string(), offset_secs: 0.0 });
+        true
+    }
+
+    /// Переключить play/pause: на Станции, если пульт активен. true — команда ушла на колонку.
+    fn station_toggle(&self) -> bool {
+        let remote = self.st.borrow().station.clone();
+        let Some(r) = remote else { return false };
+        let cmd = if r.state().playing { crate::station::RemoteCmd::Pause } else { crate::station::RemoteCmd::Play };
+        r.send(cmd);
+        true
+    }
+
+    /// Пульт Станции активен: локальное воспроизведение не запускаем, показываем тост.
+    fn station_blocks_local(self: &Rc<Self>) -> bool {
+        if self.st.borrow().station.is_some() {
+            self.toast("Управление на Яндекс Станции — отключите пульт, чтобы слушать здесь");
+            true
+        } else {
+            false
+        }
+    }
+
+    fn station_discover(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let Some(token) = self.st.borrow().cfg.token.clone() else {
+            app.set_station_status("Войдите в аккаунт Яндекса".into());
+            return;
+        };
+        if app.get_station_busy() {
+            return;
+        }
+        app.set_station_busy(true);
+        app.set_station_status("Ищем колонки в локальной сети…".into());
+        app.set_station_list(ModelRc::default());
+        let weak = self.ui.clone();
+        crate::net::background(move || {
+            let res = crate::station::discover(&token);
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else { return };
+                with_ctx(|c| {
+                    let app = ui.global::<App>();
+                    app.set_station_busy(false);
+                    match res {
+                        Ok(list) => {
+                            let items: Vec<StationItem> = list
+                                .iter()
+                                .map(|s| StationItem { id: s.id.clone().into(), name: s.name.clone().into(), online: s.local() })
+                                .collect();
+                            let online: Vec<String> = list.iter().filter(|s| s.local()).map(|s| s.id.clone()).collect();
+                            c.st.borrow_mut().station_found = list;
+                            app.set_station_list(ModelRc::from(Rc::new(VecModel::from(items))));
+                            if online.is_empty() {
+                                app.set_station_status(
+                                    "Колонки не найдены. Проверьте, что колонка включена и в той же Wi-Fi сети, что и компьютер.".into(),
+                                );
+                            } else if online.len() == 1 {
+                                c.station_connect(&online[0]);
+                            } else {
+                                app.set_station_status("Выберите колонку:".into());
+                            }
+                        }
+                        Err(e) => app.set_station_status(e.into()),
+                    }
+                });
+            });
+        });
+    }
+
+    fn station_connect(self: &Rc<Self>, id: &str) {
+        let station = self.st.borrow().station_found.iter().find(|s| s.id == id).cloned();
+        let Some(station) = station else { return };
+        let Some(token) = self.st.borrow().cfg.token.clone() else {
+            self.toast("Войдите в аккаунт Яндекса");
+            return;
+        };
+        // Если локально что-то играло — переносим трек на колонку и ставим локальный звук на паузу.
+        let s = self.player.state();
+        let mut transfer: Option<(String, f32)> = None;
+        if self.st.borrow().started && s.playing {
+            if let Some(t) = s.track.as_ref() {
+                if !t.id.starts_with("sc:") && !t.id.starts_with("vk:") && !t.id.starts_with("yt:") {
+                    transfer = Some((t.id.clone(), s.position));
+                }
+            }
+            self.player.send(Cmd::PlayPause);
+        }
+        let remote = crate::station::Remote::connect(token, station.clone());
+        if let Some((tid, pos)) = transfer {
+            remote.send(crate::station::RemoteCmd::PlayTrack { id: tid, offset_secs: pos });
+        }
+        {
+            let mut st = self.st.borrow_mut();
+            st.station = Some(remote);
+            st.station_resume = None;
+            st.station_cover_id = None;
+            st.station_track = None;
+            st.cfg.station_id = station.id.clone();
+            st.cfg.station_name = station.name.clone();
+            st.cfg.save();
+        }
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_station_name(station.name.clone().into());
+        app.set_station_connected(false);
+        app.set_station_active(true);
+        app.set_station_open(false);
+        app.set_station_status(SharedString::new());
+        app.set_station_list(ModelRc::default());
+        self.toast(format!("Звук на Станции: {}", station.name));
+    }
+
+    fn station_disconnect(self: &Rc<Self>) {
+        if let Some(remote) = self.st.borrow_mut().station.take() {
+            remote.send(crate::station::RemoteCmd::Disconnect);
+        }
+        {
+            let mut st = self.st.borrow_mut();
+            st.station_resume = None;
+            st.station_cover_id = None;
+            st.station_track = None;
+            // Заставляем локальный плеер заново выставить заголовок/обложку в интерфейсе.
+            st.track_id = None;
+            st.cfg.station_id.clear();
+            st.cfg.station_name.clear();
+            st.cfg.save();
+        }
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_station_name(SharedString::new());
+        app.set_station_connected(false);
+        app.set_station_active(false);
+        app.set_station_status(SharedString::new());
+        app.set_station_list(ModelRc::default());
+        app.set_track_id(SharedString::new());
+    }
+
+    /// «Вернуть сюда»: остановить колонку и продолжить тот же трек с того же места здесь.
+    fn station_return(self: &Rc<Self>) {
+        let Some(remote) = self.st.borrow_mut().station.take() else { return };
+        let st = remote.state();
+        remote.send(crate::station::RemoteCmd::StopAndDisconnect);
+        {
+            // Колонку не забываем: серые наушники в плеер-баре вернут звук обратно на неё.
+            let mut s = self.st.borrow_mut();
+            s.station_cover_id = None;
+            s.station_track = None;
+            s.track_id = None;
+            s.cfg.save();
+        }
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_station_connected(false);
+        app.set_station_active(false);
+        app.set_station_status(SharedString::new());
+        app.set_station_list(ModelRc::default());
+        app.set_station_open(false);
+        self.toast("Звук снова здесь");
+
+        let Some(track_id) = crate::station::yandex_track_id(&st.track_id) else {
+            self.st.borrow_mut().track_id = None;
+            return;
+        };
+        let pos = st.progress.max(0.0);
+        let local = self.player.state();
+        if local.track.as_ref().is_some_and(|t| t.id == track_id) {
+            self.player.send(Cmd::Seek(pos));
+            if !local.playing {
+                self.player.send(Cmd::PlayPause);
+            }
+            self.start();
+            return;
+        }
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        self.st.borrow_mut().station_resume = Some((track_id.clone(), pos));
+        crate::net::background(move || {
+            let res = net.api.tracks(std::slice::from_ref(&track_id));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    if !c.current_session(&net) {
+                        return;
+                    }
+                    match res {
+                        Ok(mut tracks) if !tracks.is_empty() => {
+                            let track = tracks.remove(0);
+                            c.player.send(Cmd::PlayList {
+                                source: Source::List { kind: ListKind::Tracks, id: "station".into(), title: "Яндекс Станция".into() },
+                                tracks: vec![track].into(),
+                                start: 0,
+                                selected: true,
+                                after: After::Loop,
+                            });
+                            c.start();
+                        }
+                        _ => {
+                            c.st.borrow_mut().station_resume = None;
+                            c.toast("Не удалось вернуть трек со Станции");
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    /// Переключить звук с наушников обратно на сохранённую Станцию (серая иконка в плеер-баре).
+    fn station_switch(self: &Rc<Self>) {
+        if self.st.borrow().station.is_some() {
+            return;
+        }
+        let saved = self.st.borrow().cfg.station_id.clone();
+        if saved.is_empty() {
+            self.ui().global::<App>().set_station_open(true);
+            self.station_discover();
+            return;
+        }
+        // Клонируем заранее: `if let self.st.borrow()` держит Ref до конца блока, а station_connect берёт borrow_mut.
+        let known = self.st.borrow().station_found.iter().find(|s| s.id == saved).cloned();
+        if let Some(st) = known {
+            self.station_connect(&st.id);
+            return;
+        }
+        let Some(token) = self.st.borrow().cfg.token.clone() else {
+            self.toast("Войдите в аккаунт Яндекса");
+            return;
+        };
+        let weak = self.ui.clone();
+        crate::net::background(move || {
+            let found = crate::station::discover(&token).map(|list| list.into_iter().find(|s| s.id == saved && s.local()));
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else { return };
+                with_ctx(|c| match found {
+                    Ok(Some(st)) => {
+                        c.st.borrow_mut().station_found = vec![st.clone()];
+                        c.station_connect(&st.id);
+                    }
+                    Ok(None) => c.toast("Колонка не найдена в локальной сети"),
+                    Err(e) => {
+                        ui.global::<App>().set_station_status(e.clone().into());
+                        c.toast(e);
+                    }
+                });
+            });
+        });
+    }
+
+    /// Пока пульт активен, интерфейс показывает состояние колонки, а локальный звук молчит.
+    fn sync_station(self: &Rc<Self>, app: &App<'_>, s: &crate::player::Shared) -> bool {
+        let Some(remote) = self.st.borrow().station.clone() else {
+            if app.get_station_active() {
+                app.set_station_active(false);
+            }
+            return false;
+        };
+        let st = remote.state();
+        app.set_station_name(remote.name().into());
+        app.set_station_connected(st.connected);
+        app.set_station_active(true);
+        if !st.connected {
+            return false;
+        }
+        if s.playing {
+            self.player.send(Cmd::PlayPause);
+        }
+        app.set_has_track(true);
+        app.set_playing(st.playing);
+        app.set_loading(false);
+        app.set_smooth_progress(false);
+        app.set_position(st.progress);
+        app.set_duration(st.duration);
+        app.set_volume(st.volume);
+        app.set_can_prev(true);
+        app.set_is_wave(false);
+        app.set_source_title("Яндекс Станция".into());
+        app.set_wave_context(false);
+        let tid = crate::station::yandex_track_id(&st.track_id).unwrap_or_else(|| st.track_id.clone());
+        if app.get_track_id().as_str() != tid {
+            app.set_track_id(tid.clone().into());
+            app.set_title(st.title.clone().into());
+            app.set_artists(st.subtitle.clone().into());
+            // Исполнитель из Glagol `subtitle` — сразу, чтобы имя было видно до загрузки метаданных.
+            let sub = st.subtitle.trim();
+            let names: Vec<SharedString> = if sub.is_empty() { Vec::new() } else { vec![SharedString::from(sub)] };
+            app.set_artist_list(ModelRc::from(Rc::new(VecModel::from(names))));
+            let longest = sub.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("");
+            app.set_artists_longest(longest.into());
+            app.set_track_version(SharedString::new());
+            app.set_track_explicit(false);
+            app.set_liked(false);
+            app.set_has_lyrics(false);
+            app.set_cover(Image::default());
+            app.set_cover_big(Image::default());
+            self.st.borrow_mut().station_track = None;
+            if !tid.is_empty() {
+                self.station_cover(&tid);
+            }
+        }
+        // Текст песни для трека Станции (полноэкранный режим «текст»).
+        if self.st.borrow().lyrics_track.as_deref() != Some(tid.as_str()) {
+            self.st.borrow_mut().lyrics_track = Some(tid.clone());
+            self.reset_lyrics();
+        }
+        self.update_lyric_current(st.progress);
+        let showing_lyrics = app.get_fullscreen() && app.get_fs_mode() == 2;
+        if showing_lyrics {
+            self.sync_lyrics();
+        }
+        let ui = self.ui();
+        let visible = self.window_visible(&ui);
+        self.sync_lyric_timer(showing_lyrics && st.playing && visible);
+        true
+    }
+
+    /// Догрузить название/исполнителя/обложку трека, который сейчас играет на Станции.
+    fn station_cover(self: &Rc<Self>, track_id: &str) {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        self.st.borrow_mut().station_cover_id = Some(track_id.to_string());
+        let id = track_id.to_string();
+        let weak = self.ui.clone();
+        crate::net::background(move || {
+            let Ok(tracks) = net.api.tracks(std::slice::from_ref(&id)) else { return };
+            let Some(t) = tracks.into_iter().next() else { return };
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    if c.st.borrow().station_cover_id.as_deref() != Some(t.id.as_str()) {
+                        return;
+                    }
+                    c.st.borrow_mut().station_track = Some(t.clone());
+                    if let Some(ui) = weak.upgrade() {
+                        let app = ui.global::<App>();
+                        if app.get_track_id().as_str() == t.id {
+                            app.set_title(t.title.clone().into());
+                            app.set_artists(t.artists.clone().into());
+                            let names: Vec<SharedString> =
+                                t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect();
+                            app.set_artist_list(ModelRc::from(Rc::new(VecModel::from(names))));
+                            let longest = t.artists.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("");
+                            app.set_artists_longest(longest.into());
+                            app.set_track_version(t.version.clone().into());
+                            app.set_track_explicit(t.explicit);
+                            app.set_liked(if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") {
+                                crate::sc::is_liked(&t.id)
+                            } else {
+                                c.player.is_liked(&t.id)
+                            });
+                            app.set_has_lyrics(crate::anticensor::has_lyrics(&t));
+                            if let Some(color) = t.color {
+                                app.set_tint(player_tint(color));
+                                app.set_accent(rgb(color));
+                            }
+                            c.update_artist_current();
+                            if app.get_fullscreen() {
+                                c.load_cover_big();
+                            }
+                        }
+                    }
+                    let px = c.size_for(96.0);
+                    if let Some(url) = t.cover_url(px) {
+                        let weak = weak.clone();
+                        let tid = t.id.clone();
+                        c.images.get(&url, px, move |img| {
+                            with_ctx(|c| {
+                                if c.st.borrow().station_cover_id.as_deref() == Some(tid.as_str()) {
+                                    if let Some(ui) = weak.upgrade() {
+                                        ui.global::<App>().set_cover(img.clone());
+                                    }
+                                }
+                            });
+                        });
+                    }
+                });
+            });
+        });
     }
 
     fn set_wheel(self: &Rc<Self>, items: Vec<crate::api::WheelItem>) {
@@ -1529,6 +2016,9 @@ impl Ctx {
         let Some(w) = self.st.borrow().wheel.get(i).cloned() else { return };
         match w.action {
             WheelAction::Play(seeds) => {
+                if self.station_blocks_local() {
+                    return;
+                }
                 let source = if seeds == [crate::api::WAVE] {
                     Source::Wave
                 } else {
@@ -1671,6 +2161,7 @@ impl Ctx {
         match kind {
             "album" | "playlist" => self.navigate(Page::List, Some(pin.target.clone()), true),
             "station" => {
+                if self.station_blocks_local() { return; }
                 self.player.send(Cmd::Wave(Source::Seed { station: arg.to_string(), header: pin.subtitle.clone(), title: pin.title.clone() }));
                 self.start();
                 self.navigate(Page::Wave, None, true);
@@ -2244,6 +2735,7 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
     ui.global::<T>().set_lang(cfg.lang.clone().into());
     ui.global::<T>().on_tr(|s: SharedString| SharedString::from(crate::i18n::tr(s.as_str())));
     app.set_nav_collapsed(cfg.navbar_collapsed);
+    app.set_station_name(cfg.station_name.clone().into());
     app.set_service_yandex_enabled(cfg.service_yandex);
     app.set_service_soundcloud_enabled(cfg.service_soundcloud);
     app.set_service_youtube_enabled(cfg.service_youtube);
@@ -2388,12 +2880,24 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             vibe_key: None,
             trailer: None,
             downloading: false,
+            station: None,
+            station_found: Vec::new(),
+            station_resume: None,
+            station_cover_id: None,
+            station_track: None,
         }),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
 
     let p = player.clone();
     app.on_play_pause(move || {
+        // Пульт Станции активен: play/pause уходит на колонку, локальный плеер не трогаем.
+        let station = CTX.with(|c| c.borrow().as_ref().and_then(|c| c.st.borrow().station.clone()));
+        if let Some(r) = station {
+            let cmd = if r.state().playing { crate::station::RemoteCmd::Pause } else { crate::station::RemoteCmd::Play };
+            r.send(cmd);
+            return;
+        }
         let started = CTX.with(|c| c.borrow().as_ref().map(|c| c.st.borrow().started)).unwrap_or(true);
         if started {
             p.send(Cmd::PlayPause);
@@ -2402,11 +2906,26 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
         }
     });
     let p = player.clone();
-    app.on_next(move || p.send(Cmd::Next));
+    app.on_next(move || {
+        let sent = CTX.with(|c| c.borrow().as_ref().is_some_and(|c| c.station_send(crate::station::RemoteCmd::Next)));
+        if !sent {
+            p.send(Cmd::Next);
+        }
+    });
     let p = player.clone();
-    app.on_prev(move || p.send(Cmd::Prev));
+    app.on_prev(move || {
+        let sent = CTX.with(|c| c.borrow().as_ref().is_some_and(|c| c.station_send(crate::station::RemoteCmd::Prev)));
+        if !sent {
+            p.send(Cmd::Prev);
+        }
+    });
     let p = player.clone();
-    app.on_seek(move |s| p.send(Cmd::Seek(s)));
+    app.on_seek(move |s| {
+        let sent = CTX.with(|c| c.borrow().as_ref().is_some_and(|c| c.station_send(crate::station::RemoteCmd::Seek(s))));
+        if !sent {
+            p.send(Cmd::Seek(s));
+        }
+    });
     let p = player.clone();
     app.on_like(move || {
         if let Some(t) = p.state().track {
@@ -2432,6 +2951,11 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
         }
         with_ctx(|ctx| {
             let volume = volume.clamp(0.0, 1.0);
+            // Пульт Станции активен: громкость колонки, локальная громкость не меняется.
+            if ctx.station_send(crate::station::RemoteCmd::Volume(volume)) {
+                ctx.ui().global::<App>().set_volume(volume);
+                return;
+            }
             if ctx.st.borrow().cfg.volume == volume {
                 return;
             }
@@ -2513,7 +3037,9 @@ pub fn run(start_hidden: bool, cfg: Config) -> Result<(), slint::PlatformError> 
             let ui = c.ui();
             let app = ui.global::<App>();
             if app.get_has_track() && app.get_track_id().as_str() == t.id {
-                c.player.send(Cmd::PlayPause);
+                if !c.station_toggle() {
+                    c.player.send(Cmd::PlayPause);
+                }
                 return;
             }
             c.request_list("likes".into(), Some(t.id));
@@ -3421,6 +3947,24 @@ impl Ctx {
                 });
             }
             st.net = None;
+            // Выход из аккаунта: пульт Станции отключаем (токен будет отозван).
+            if let Some(remote) = st.station.take() {
+                remote.send(crate::station::RemoteCmd::Disconnect);
+            }
+            st.station_found.clear();
+            st.station_resume = None;
+            st.station_cover_id = None;
+            st.station_track = None;
+            st.cfg.station_id.clear();
+            st.cfg.station_name.clear();
+            let ui = self.ui();
+            let app = ui.global::<App>();
+            app.set_station_name(SharedString::new());
+            app.set_station_connected(false);
+            app.set_station_active(false);
+            app.set_station_open(false);
+            app.set_station_list(ModelRc::default());
+            app.set_station_status(SharedString::new());
             st.pending_list = None;
             st.liked_artists.clear();
             st.liked_albums.clear();
@@ -3788,6 +4332,11 @@ impl Ctx {
         if tracks.is_empty() {
             return;
         }
+        if let Some(t) = tracks.get(start) {
+            if self.station_play(&t.id) {
+                return;
+            }
+        }
         if self.player.state().track.as_ref().map(|t| t.id.as_str()) == tracks.get(start).map(|t| t.id.as_str()) {
             self.player.send(Cmd::PlayPause);
             return;
@@ -3805,7 +4354,12 @@ impl Ctx {
     // ---------- меню трека ----------
 
     fn open_track_menu(self: &Rc<Self>, x: f32, y: f32) {
-        let Some(t) = self.player.state().track else { return };
+        let t = if self.ui().global::<App>().get_station_active() {
+            self.st.borrow().station_track.clone()
+        } else {
+            self.player.state().track
+        };
+        let Some(t) = t else { return };
         self.open_menu_for(t, x, y, false);
     }
 
@@ -3813,7 +4367,8 @@ impl Ctx {
         let ui = self.ui();
         let icons = ui.global::<Icons>();
         let liked = self.player.is_liked(&t.id);
-        let current = self.player.state().track.is_some_and(|c| c.id == t.id);
+        let station_current = ui.global::<App>().get_station_active() && ui.global::<App>().get_track_id().as_str() == t.id;
+        let current = station_current || self.player.state().track.is_some_and(|c| c.id == t.id);
         let mut items = vec![
             self.menu_entry("like", if liked { "Удалить из «Мне нравится»" } else { "Нравится" }, if liked { icons.get_m_liked() } else { icons.get_m_like() }, false),
             self.menu_entry("trailer", "Трейлер", icons.get_m_trailer(), false),
@@ -4030,6 +4585,12 @@ impl Ctx {
                 self.toast("Скрытые блоки снова на главной");
             }
             "about" => { app.set_about_open(true); }
+            "station" => {
+                app.set_station_open(true);
+                if app.get_station_name().is_empty() {
+                    self.station_discover();
+                }
+            }
             "project-repository" if !crate::update::REPOSITORY.is_empty() => {
                 sys::open_url(crate::update::REPOSITORY);
             }
@@ -4380,6 +4941,7 @@ impl Ctx {
             match rest {
                 "block" => self.toggle_block(&aid, &name),
                 "vibe" => {
+                    if self.station_blocks_local() { return; }
                     self.player.send(Cmd::Wave(Source::Seed { station: format!("artist:{aid}"), header: "Моя волна по исполнителю".into(), title: name }));
                     self.start();
                 }
@@ -4408,6 +4970,7 @@ impl Ctx {
                         (_, Some(a)) => (format!("album:{}", a.id), "Моя волна по альбому"),
                         _ => return,
                     };
+                    if self.station_blocks_local() { return; }
                     self.player.send(Cmd::Wave(Source::Seed { station, header: header.into(), title: l.title.clone() }));
                     self.start();
                 }
@@ -4446,6 +5009,7 @@ impl Ctx {
             "like" => self.like(t),
             "trailer" => self.play_trailer(format!("tracks/{}", t.id)),
             "vibe" => {
+                if self.station_blocks_local() { return; }
                 self.player.send(Cmd::Wave(Source::Seed { station: format!("track:{}", t.id), header: "Моя волна по треку".into(), title: t.title.clone() }));
                 self.start();
             }
@@ -4535,7 +5099,7 @@ impl Ctx {
     fn open_fullscreen(self: &Rc<Self>, mode: i32) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        if self.player.state().track.is_none() {
+        if self.player.state().track.is_none() && self.st.borrow().station.is_none() {
             return;
         }
         app.set_fs_mode(mode);
@@ -4571,14 +5135,22 @@ impl Ctx {
     fn load_cover_big(self: &Rc<Self>) {
         let ui = self.ui();
         ui.global::<App>().set_cover_big(Image::default());
-        let Some(t) = self.player.state().track else { return };
+        // Пульт Станции активен: большая обложка — от трека колонки, а не локального плеера.
+        let station = self.st.borrow().station.is_some();
+        let track = if station { self.st.borrow().station_track.clone() } else { self.player.state().track };
+        let Some(t) = track else { return };
         let size = self.size_for(720.0);
         let Some(url) = t.cover_url(size) else { return };
         let w = self.ui.clone();
         let id = t.id.clone();
         self.images.get(&url, size, move |img| {
             with_ctx(|c| {
-                if c.st.borrow().track_id.as_deref() == Some(id.as_str()) {
+                let same = if station {
+                    c.ui().global::<App>().get_track_id().as_str() == id
+                } else {
+                    c.st.borrow().track_id.as_deref() == Some(id.as_str())
+                };
+                if same {
                     if let Some(ui) = w.upgrade() {
                         let app = ui.global::<App>();
                         if app.get_fullscreen() {
@@ -4628,7 +5200,13 @@ impl Ctx {
         if !app.get_fullscreen() || app.get_fs_mode() != 2 {
             return;
         }
-        let Some(t) = self.player.state().track else { return };
+        // Пульт Станции активен: текст — для трека колонки (метаданные из api.tracks).
+        let track = if app.get_station_active() {
+            self.st.borrow().station_track.clone()
+        } else {
+            self.player.state().track
+        };
+        let Some(t) = track else { return };
         let key = format!("lyrics:{}", t.id);
         if t.id.starts_with("sc:") || t.id.starts_with("yt:") || t.id.starts_with("vk:") {
             if self.st.borrow().lyrics_for.as_deref() == Some(key.as_str()) {
@@ -5506,6 +6084,11 @@ fn register_extra(app: &App) {
     app.on_list_remove_track(|i| with_ctx(|c| c.list_remove_track(i.max(0) as usize)));
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));
+    app.on_station_discover(|| with_ctx(|c| c.station_discover()));
+    app.on_station_connect(|id| with_ctx(|c| c.station_connect(&id)));
+    app.on_station_disconnect(|| with_ctx(|c| c.station_disconnect()));
+    app.on_station_return(|| with_ctx(|c| c.station_return()));
+    app.on_station_switch(|| with_ctx(|c| c.station_switch()));
     app.on_open_grid(|block, title| {
         with_ctx(|c| {
             // Полки исполнителя запоминают его id: страница должна открываться и из истории.
@@ -5692,6 +6275,10 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let i = i.max(0) as usize;
             let Some(track) = c.st.borrow().results.get(i).cloned() else { return };
+            // Пульт Станции активен: трек уходит на колонку (или тост, если трек не из Яндекса).
+            if c.station_play(&track.id) {
+                return;
+            }
             if c.player.state().track.as_ref().is_some_and(|current| current.id == track.id) {
                 c.player.send(Cmd::PlayPause);
             } else if track.id.starts_with("sc:") || track.id.starts_with("vk:") {
@@ -5731,7 +6318,9 @@ fn register_extra(app: &App) {
             let Some((id, _)) = c.current_artist() else { return };
             let Some(track) = c.st.borrow().artist_tracks.get(i.max(0) as usize).cloned() else { return };
             if c.player.state().track.as_ref().is_some_and(|current| current.id == track.id) {
-                c.player.send(Cmd::PlayPause);
+                if !c.station_toggle() {
+                    c.player.send(Cmd::PlayPause);
+                }
             } else {
                 c.request_list(format!("artist-tracks:{id}"), Some(track.id));
             }

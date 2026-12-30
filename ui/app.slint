@@ -14,14 +14,15 @@ import { ArtistPage } from "artist.slint";
 import { MyArtistsPage } from "artists.slint";
 import { GridPage } from "grid.slint";
 import { AccountMenu, SettingsPage, LoginScreen, AboutDialog } from "account.slint";
+import { StationDialog } from "station.slint";
 import { FullscreenPlayer } from "fullscreen.slint";
 import { TrackMenu, SoundSettings } from "popups.slint";
-import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, WaveFilterGroup, WaveFilterOption, WaveRoomItem, ChartRow, LyricLine, MenuEntry } from "state.slint";
+import { T, App, Page, TrackItem, PinItem, StationItem, CardItem, TopArtistItem, WheelEntry, WaveFilterGroup, WaveFilterOption, WaveRoomItem, ChartRow, LyricLine, MenuEntry } from "state.slint";
 import { LandingPage, ChartPage, ConcertCityDialog } from "landing.slint";
 import { HistoryPage } from "history.slint";
 import { ScNavbar, YtNavbar, VkNavbar, ScHomePage, ScSearchPage, ScArtistPage, ScPlaylistPage, ScFavoritesPage, ScHistoryPage, ScPlaylistsPage, ScLoginPage, ScSettingsPage, YtSettingsPage, VkSettingsPage } from "sc.slint";
 
-export { Theme, Icons, App, T, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, WaveFilterGroup, WaveFilterOption, WaveRoomItem, ChartRow, LyricLine, MenuEntry }
+export { Theme, Icons, App, T, Page, TrackItem, PinItem, StationItem, CardItem, TopArtistItem, WheelEntry, WaveFilterGroup, WaveFilterOption, WaveRoomItem, ChartRow, LyricLine, MenuEntry }
 
 component CaptionButton inherits Rectangle {
     in property <int> kind; // 0 свернуть, 1 развернуть, 2 закрыть, 3 мини-плеер
@@ -265,6 +266,8 @@ export component AppWindow inherits Window {
     if App.wave-rooms-open && !App.logged-out: SharedWaveDialog { }
 
     if App.about-open: AboutDialog { }
+
+    if App.station-open: StationDialog { }
 
     if App.logged-out: LoginScreen {
         x: 0;

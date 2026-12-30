@@ -1,0 +1,257 @@
+// Пульт Яндекс Станции: поиск колонки в локальной сети и управление воспроизведением.
+// Состояние и команды — src/station.rs (локальный WebSocket Glagol).
+
+import { Theme } from "theme.slint";
+import { Icons, Icon, CircleButton, PillButton } from "widgets.slint";
+import { App, T } from "state.slint";
+
+component Slider inherits Rectangle {
+    in property <float> value;
+    callback changed(float);
+    height: 24px;
+    bar := Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.controls-color-secondary-default-enabled;
+        Rectangle {
+            width: parent.width * clamp(root.value, 0, 1);
+            height: parent.height;
+            border-radius: 2px;
+            background: Theme.controls-color-primary-default-enabled;
+        }
+        Rectangle {
+            x: parent.width * clamp(root.value, 0, 1) - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: Theme.controls-color-primary-text-enabled-variant;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.changed(clamp(self.mouse-x / self.width, 0, 1)); }
+        moved => { if self.pressed { root.changed(clamp(self.mouse-x / self.width, 0, 1)); } }
+    }
+}
+
+component StationRow inherits Rectangle {
+    in property <string> name;
+    in property <bool> online;
+    callback clicked;
+    height: 48px;
+    border-radius: Theme.radius-size-l;
+    background: ta.has-hover && online ? Theme.controls-color-secondary-default-hovered : transparent;
+    opacity: online ? 1 : 0.5;
+    Text {
+        x: 12px;
+        width: parent.width - 110px;
+        height: parent.height;
+        text: root.name;
+        vertical-alignment: center;
+        overflow: elide;
+        font-size: Theme.font-size-label-m;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled-variant;
+    }
+    Text {
+        x: parent.width - 104px;
+        width: 92px;
+        height: parent.height;
+        text: root.online ? T.t("подключить") : T.t("не в сети");
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        font-size: Theme.font-size-label-s;
+        color: Theme.controls-color-primary-text-enabled;
+    }
+    ta := TouchArea {
+        enabled: root.online;
+        mouse-cursor: root.online ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component StationDialog inherits Rectangle {
+    background: Theme.background-color-primary-enabled-overlay;
+    TouchArea { clicked => { App.station-open = false; } }
+    Rectangle {
+        width: 440px;
+        height: contents.preferred-height;
+        border-radius: Theme.radius-size-xl;
+        background: Theme.background-color-primary-enabled-popover;
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    App.station-open = false;
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        contents := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: T.t("Яндекс Станция");
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    font-family: Theme.display-font;
+                    font-size: Theme.font-size-headline-m;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                CircleButton {
+                    diameter: 32px;
+                    icon: Icons.close-small;
+                    icon-size: 16px;
+                    clicked => { App.station-open = false; }
+                }
+            }
+            if !App.station-active: VerticalLayout {
+                spacing: 12px;
+                Text {
+                    text: App.station-status != "" ? App.station-status
+                        : (App.station-name != "" ? App.station-name + " · " + T.t("сейчас звук на компьютере")
+                        : T.t("Колонка и этот компьютер должны быть в одной Wi-Fi сети. Нажмите «Найти колонки»."));
+                    wrap: word-wrap;
+                    font-size: Theme.font-size-label-m;
+                    color: Theme.controls-color-primary-text-enabled;
+                }
+                if App.station-list.length > 0: VerticalLayout {
+                    spacing: 0px;
+                    for s in App.station-list: StationRow {
+                        name: s.name;
+                        online: s.online;
+                        clicked => { App.station-connect(s.id); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    if App.station-name != "": PillButton {
+                        text: T.t("Переключить на колонку");
+                        primary: true;
+                        clicked => { App.station-switch(); }
+                    }
+                    PillButton {
+                        text: App.station-busy ? T.t("Ищем…") : T.t("Найти колонки");
+                        primary: App.station-name == "";
+                        clicked => { App.station-discover(); }
+                    }
+                }
+            }
+            if App.station-active: HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    y: (parent.height - self.height) / 2;
+                    background: App.station-connected ? #4cd964 : #ffb300;
+                }
+                Text {
+                    text: App.station-name + (App.station-connected ? "" : " · " + T.t("подключаемся…"));
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    font-size: Theme.font-size-label-m;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+            }
+            if (App.station-active && App.has-track): VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: App.title;
+                    overflow: elide;
+                    font-size: Theme.font-size-label-m;
+                    font-weight: 500;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                Text {
+                    text: App.artists;
+                    overflow: elide;
+                    font-size: Theme.font-size-label-s;
+                    color: Theme.controls-color-primary-text-enabled;
+                }
+            }
+            if App.station-active: HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+                CircleButton {
+                    diameter: 40px;
+                    icon: Icons.prev-small;
+                    icon-size: 18px;
+                    clicked => { App.prev(); }
+                }
+                CircleButton {
+                    diameter: 48px;
+                    icon-size: 24px;
+                    icon: App.playing ? Icons.pause-filled : Icons.play-filled;
+                    icon-color: Theme.controls-color-primary-default-enabled;
+                    clicked => { App.play-pause(); }
+                }
+                CircleButton {
+                    diameter: 40px;
+                    icon: Icons.next-small;
+                    icon-size: 18px;
+                    clicked => { App.next(); }
+                }
+            }
+            if (App.station-active && App.has-track): HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: App.format-time(App.position);
+                    vertical-alignment: center;
+                    font-size: Theme.font-size-label-s;
+                    color: Theme.controls-color-primary-text-enabled;
+                }
+                Slider {
+                    horizontal-stretch: 1;
+                    value: App.duration > 0 ? App.position / App.duration : 0;
+                    changed(v) => { App.seek(v * App.duration); }
+                }
+                Text {
+                    text: App.format-time(App.duration);
+                    vertical-alignment: center;
+                    font-size: Theme.font-size-label-s;
+                    color: Theme.controls-color-primary-text-enabled;
+                }
+            }
+            if App.station-active: HorizontalLayout {
+                spacing: 10px;
+                Icon {
+                    source: App.volume <= 0 ? Icons.volume-off : Icons.volume;
+                    size: 22px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.controls-color-primary-text-enabled;
+                }
+                Slider {
+                    horizontal-stretch: 1;
+                    value: App.volume;
+                    changed(v) => { App.set-volume(v); }
+                }
+            }
+            if App.station-active: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                PillButton {
+                    text: T.t("Вернуть сюда");
+                    primary: true;
+                    clicked => { App.station-return(); }
+                }
+                PillButton {
+                    text: T.t("Отключить пульт");
+                    clicked => { App.station-disconnect(); }
+                }
+            }
+        }
+    }
+}

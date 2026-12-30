@@ -3,7 +3,8 @@ use crate::{api::{Account, AccountError}, config::Config};
 use serde_json::Value;
 use std::time::Duration;
 
-const SCOPE: &str = "music:content music:read music:write";
+// scope не передаём: без него OAuth выдаёт полные права приложения Яндекс Музыки,
+// включая доступ к Станции (glagol/device_list). С `music:*` glagol отвечает 403.
 
 pub struct DeviceCode {
     pub device_code: String,
@@ -70,7 +71,7 @@ pub fn device_code() -> Result<DeviceCode, String> {
     let host = crate::sys::hostname().unwrap_or_else(|| "PC".into());
     let name = format!("{} ({host})", env!("APP_NAME"));
     let v = post(
-        &[("client_id", OAUTH_CLIENT_ID), ("device_id", &id), ("device_name", &name), ("scope", SCOPE)],
+        &[("client_id", OAUTH_CLIENT_ID), ("device_id", &id), ("device_name", &name)],
         "/device/code",
     )?;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);

@@ -512,6 +512,7 @@ impl Ctx {
             "likes" => self.navigate(Page::List, Some("likes".into()), true),
             "history" => self.navigate(Page::History, None, true),
             "station" => {
+                if self.station_blocks_local() { return; }
                 let src = if arg == crate::api::WAVE { Source::Wave } else { Source::Seed { station: arg.to_string(), header: "Моя волна".into(), title: title.to_string() } };
                 self.player.send(Cmd::Wave(src));
                 self.start();

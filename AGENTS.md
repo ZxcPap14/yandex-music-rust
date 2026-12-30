@@ -104,6 +104,33 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   `ScLoginPage` параметризована по сервису (QR-код, поле 6-значного кода, статус).
 - `liked_ids()` в `src/sc.rs` маппит `vk:` → `sc:vk:`; `sync_vk_likes` обновляет локальный кэш.
 
+## Яндекс Станция (пульт, десктоп)
+
+- `src/station.rs` (только не-Android): локальный протокол Glagol — `GET https://quasar.yandex.net/glagol/device_list`
+  (`Authorization: OAuth <токен>`) → колонки аккаунта (id, имя, IP, порт 1961, PEM-сертификат);
+  `GET /glagol/token?device_id=&platform=` → JWT; `wss://<ip>:<port>` с пиннингом PEM из `device_list`
+  (rustls + ring, `StationCertVerifier`), JSON `{conversationToken, id, sentTime, payload}`.
+  Команды: `ping` (раз в 4 с), `play`, `stop` (пауза), `next`, `prev`, `rewind` (position, сек),
+  `setVolume` (0..1), `playMusic` (id, type=track, offset). Состояние — `state.playing/volume/playerState.{id,title,subtitle,duration,progress}`.
+- Вход в аккаунт: `src/auth.rs` `device_code()` **без `scope`** — иначе OAuth выдаёт узкий токен и `glagol` отвечает 403.
+  Уже вошедшим нужно один раз выйти и войти заново (в диалоге показывается `station::NEEDS_RELOGIN`).
+- UI: `ui/station.slint` `StationDialog` (`App.station-open`) — поиск колонок, список, состояние, play/pause,
+  prev/next, прогресс, громкость, «Вернуть сюда», «Отключить пульт». Открывается из «Настройки → Яндекс Станция»
+  (`App.setting("station")` → `station_discover()`). В плеер-баре кнопка-наушники (`Icons.headphones`, ширина окна ≥ 860px,
+  видна всегда при `!App.logged-out`): `App.station-active` (звук на колонке) — зелёные/жёлтые, клик
+  `App.station-return()`; не активно — серые, клик `App.station-switch()` (вернуть звук на колонку; без сохранённой
+  колонки открывает диалог поиска). Метаданные трека
+  колонки (`station_track`) дают исполнителя, лайк, цвет, большую обложку в полноэкранном плеере (`load_cover_big`
+  берёт `station_track`, когда пульт активен) и текст песни (`sync_lyrics`/`sync_lyric_timer` берут трек и позицию
+  из Станции при `App.station-active`).
+- Пока пульт активен (`Ctx::sync_station` в `sync_player`): UI показывает состояние колонки, `play-pause/next/prev/seek/set-volume`
+  уходят на колонку, клики по трекам — `RemoteCmd::PlayTrack` (`Ctx::station_play` в `play_tracks`, `play_list`,
+  `resolve_list`, `on_play_result`, `quick_actions`), локальный звук глушится; волны при активном пульте — тост
+  (`station_blocks_local`). «Вернуть сюда» (`station_return`): `stop` + отключение, локальный трек через `api.tracks`
+  + `PlayList` + отложенный `Seek` (`station_resume`); `station_id`/`station_name` в конфиге сохраняются (для серых
+  наушников), «Отключить пульт» (`station_disconnect`) их очищает. Конфиг: `station_id`, `station_name`
+  (при запуске `on_ready` всегда запускает `station::discover` и парится: сохранённая колонка, иначе единственная локальная).
+
 ## Android-порт (`android/`, `docs/android/`)
 
 План и макет: `docs/android/ARCHITECTURE.md`, `docs/android/mockup.html`; мобильная версия 2 — контракт `docs/android/mobile-v2.md`

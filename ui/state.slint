@@ -23,6 +23,13 @@ export struct PinItem {
     round: bool,
 }
 
+// Яндекс Станция в списке найденных колонок (пульт Glagol).
+export struct StationItem {
+    id: string,
+    name: string,
+    online: bool,
+}
+
 // Карточка SoundCloud: плейлист (прямоугольная обложка) или исполнитель (круглая).
 export struct ScCard {
     id: string,
@@ -644,6 +651,22 @@ export global App {
             set-volume(unmuted-volume > 0.01 ? unmuted-volume : 0.6);
         }
     }
+
+    // Яндекс Станция: пульт колонки по локальной сети (Glagol).
+    in-out property <bool> station-open;
+    in property <bool> station-busy;
+    in property <string> station-status;
+    in property <[StationItem]> station-list;
+    // Имя сохранённой/подключённой колонки; пусто — колонка не выбрана.
+    in property <string> station-name;
+    in property <bool> station-connected;
+    // Пульт активен: звук идёт на колонку (иначе — на компьютер, колонка просто сохранена).
+    in property <bool> station-active;
+    callback station-discover();
+    callback station-connect(string);
+    callback station-disconnect();
+    callback station-return();
+    callback station-switch();
 
     callback play-list(int);
     callback like-track(int);

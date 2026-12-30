@@ -38,6 +38,8 @@ mod sc;
 mod secret;
 #[cfg(target_os = "macos")]
 mod session_file;
+#[cfg(not(target_os = "android"))]
+mod station;
 #[cfg(any(windows, target_os = "macos"))]
 mod spectrum;
 mod stream;

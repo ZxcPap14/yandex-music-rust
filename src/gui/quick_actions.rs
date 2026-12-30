@@ -112,6 +112,7 @@ impl Ctx {
         self.quick_toggle();
         match action {
             Action::Wave => {
+                if self.station_blocks_local() { return; }
                 self.navigate(Page::Wave, None, true);
                 self.player.send(Cmd::Wave(Source::Wave));
                 self.start();
@@ -123,6 +124,9 @@ impl Ctx {
                 self.toast("Трек будет играть следующим");
             }
             Action::Track(t) => {
+                if self.station_play(&t.id) {
+                    return;
+                }
                 if self.player.state().track.as_ref().is_some_and(|c| c.id == t.id) {
                     self.start();
                 } else {
@@ -132,6 +136,7 @@ impl Ctx {
             }
             Action::Playlist(target, title) => self.open_target(&target, &title),
             Action::Artist(id, title) => {
+                if self.station_blocks_local() { return; }
                 self.player.send(Cmd::Wave(Source::Seed { station: format!("artist:{id}"), header: "Моя волна по исполнителю".into(), title }));
                 self.start();
             }

@@ -378,6 +378,15 @@ export component SettingsPage inherits Rectangle {
                     clicked => { App.set-service-enabled(2, !App.service-youtube-enabled); }
                 }
             }
+            SettingItem {
+                title: T.t("Яндекс Станция");
+                desc: App.station-name != ""
+                    ? App.station-name + " · " + (App.station-active
+                        ? (App.station-connected ? T.t("пульт подключён") : T.t("подключаемся…"))
+                        : T.t("звук на компьютере"))
+                    : T.t("Пульт колонки: громкость, пауза, треки");
+                clicked => { App.setting("station"); }
+            }
             SettingItem { title: T.t("Очистить память"); clicked => { App.setting("clear"); } }
             SettingItem {
                 title: T.t("Эквалайзер");

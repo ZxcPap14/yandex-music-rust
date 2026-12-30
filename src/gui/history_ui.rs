@@ -230,6 +230,7 @@ impl Ctx {
         let Some((data, Row::Group(d, g))) = self.hist_row(i) else { return };
         let g = &days(&data)[d].groups[g];
         if g.kind == Kind::Wave {
+            if self.station_blocks_local() { return; }
             let src = if g.target == crate::api::WAVE {
                 Source::Wave
             } else {

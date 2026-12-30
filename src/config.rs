@@ -79,6 +79,9 @@ pub struct Config {
     pub yt_proxy_url: String,
     /// ���।�� ��᫥��� 🪠��� ��� �����ᮢ [���, SoundCloud, YouTube, ��]: «page|key».
     pub last_routes: [String; 4],
+    /// Выбранная Яндекс Станция (пульт Glagol): id и имя; пусто — пульт выключен.
+    pub station_id: String,
+    pub station_name: String,
 }
 
 impl Config {
@@ -176,6 +179,8 @@ impl Default for Config {
             yt_connection_mode: "auto".into(),
             yt_proxy_url: "http://127.0.0.1:12334".into(),
             last_routes: [String::new(), String::new(), String::new(), String::new()],
+            station_id: String::new(),
+            station_name: String::new(),
         }
     }
 }

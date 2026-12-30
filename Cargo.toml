@@ -37,6 +37,9 @@ qrcode = { version = "0.14", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-31"] }
+# Пульт Яндекс Станции: локальный WebSocket Glagol (wss://<ip>:1961, самоподписанный сертификат).
+tungstenite = { version = "0.28", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.59"

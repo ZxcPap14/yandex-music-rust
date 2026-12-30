@@ -250,6 +250,21 @@ export component PlayerBar inherits Rectangle {
                 clicked => { App.like(); }
             }
 
+            // Яндекс Станция: на колонке — зелёные/жёлтые наушники (вернуть звук сюда),
+            // на компьютере — серые (переключить обратно на колонку). Кнопка видна сразу после входа.
+            if (!App.logged-out && root.width >= 860px): BarButton {
+                x: c + 164px + side-gap;
+                icon: Icons.headphones;
+                icon-size: 22px;
+                label: App.station-active ? T.t("Вернуть звук на наушники")
+                    : (App.station-name != "" ? T.t("Переключить на колонку") : T.t("Подключить Яндекс Станцию"));
+                ink: App.station-active ? (App.station-connected ? #4cd964 : #ffb300) : #ffffff59;
+                ink-hover: App.station-active ? #ffffffe6 : #ffffffcc;
+                clicked => {
+                    if App.station-active { App.station-return(); } else { App.station-switch(); }
+                }
+            }
+
             if App.macos: BarButton {
                 x: right-controls;
                 icon: Icons.mini-player;
