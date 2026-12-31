@@ -55,7 +55,10 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   `api.tracks` → после каждой пачки обновляет слот `cache_key` и зовёт `notify()` (`gui.rs::refresh_list` подхватывает
   промежуточный `Data::List` с новым `Arc`, перестраивает строки). Остальные ключи — старый `fetch`.
 - Версия форка: `Cargo.toml` `version = "X.Y.Z-sc"`, тег релиза `vX.Y.Z-sc`. Для апдейтера новая версия должна
-  быть строго больше текущей по первым трём числам.
+  быть строго больше текущей по первым трём числам. При смене версии править: `Cargo.toml`, `android/Cargo.toml`,
+  `android/AndroidManifest.xml` (`versionCode` = X*10000+Y*100+Z, `versionName`).
+- Заметки релиза не прогонять через PowerShell-пайпы (`gh | Out-File` ломает UTF-8 — кириллица превращается в мохнатость);
+  писать файл Python-ом в UTF-8 и передавать `gh release edit --notes-file`.
 - В релизе обязательны ассеты: `music-rust.exe`, `music-rust-windows-x64-setup.exe`,
   `music-rust-windows-x64-portable.zip`, `yt-dlp.exe.zlib`, `ffmpeg.exe.zlib`, `SHA256SUMS.txt`.
 
@@ -127,9 +130,9 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
   уходят на колонку, клики по трекам — `RemoteCmd::PlayTrack` (`Ctx::station_play` в `play_tracks`, `play_list`,
   `resolve_list`, `on_play_result`, `quick_actions`), локальный звук глушится; волны при активном пульте — тост
   (`station_blocks_local`). «Вернуть сюда» (`station_return`): `stop` + отключение, локальный трек через `api.tracks`
-  + `PlayList` + отложенный `Seek` (`station_resume`); `station_id`/`station_name` в конфиге сохраняются (для серых
-  наушников), «Отключить пульт» (`station_disconnect`) их очищает. Конфиг: `station_id`, `station_name`
-  (при запуске `on_ready` всегда запускает `station::discover` и парится: сохранённая колонка, иначе единственная локальная).
+  - `PlayList` + отложенный `Seek` (`station_resume`); `station_id`/`station_name` в конфиге сохраняются (для серых
+    наушников), «Отключить пульт» (`station_disconnect`) их очищает. Конфиг: `station_id`, `station_name`
+    (при запуске `on_ready` всегда запускает `station::discover` и парится: сохранённая колонка, иначе единственная локальная).
 
 ## Android-порт (`android/`, `docs/android/`)
 
