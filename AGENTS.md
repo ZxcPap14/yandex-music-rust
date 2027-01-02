@@ -62,6 +62,9 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
 - В релизе обязательны ассеты: `music-rust.exe`, `music-rust-windows-x64-setup.exe`,
   `music-rust-windows-x64-portable.zip`, `yt-dlp.exe.zlib`, `ffmpeg.exe.zlib`, `SHA256SUMS.txt`.
 
+- Громкость локального плеера линейная (`sink.set_volume(engine.volume)`): 100% = полная шкала, как в браузере.
+  Раньше было `volume²` — на 14% слайдера звук уходил на −34 дБ и в стриме Discord был еле слышен.
+
 ## Кроссфейд, обложки и навигация (десктоп)
 
 - `src/crossfade/analysis.rs::plan_pair`: сдвиг входа на «дроп» (`cue`) считается только при `advanced`

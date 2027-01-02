@@ -787,7 +787,7 @@ impl Engine {
         let Some((_, handle, sink)) = &mut self.audio else { return };
         let Ok(new_sink) = Sink::try_new(handle) else { return };
         // Sink стартует с громкостью 1.0 — повтор трека (replay) иначе бьёт на максимум.
-        new_sink.set_volume(self.volume * self.volume);
+        new_sink.set_volume(self.volume);
         // Старый звук не обрываем: короткий фейд-аут на его управлении, и sink доживает
         // до конца фейда в `retiring`. Новый трек получает своё управление с фейд-ином.
         self.fade.start(-FADE_MS, 0, Default::default());
@@ -1480,9 +1480,9 @@ impl Engine {
             }
             Cmd::Volume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
-                if let Some(overlap) = &self.overlap { overlap.sink.set_volume(self.volume * self.volume); }
+                if let Some(overlap) = &self.overlap { overlap.sink.set_volume(self.volume); }
                 if let Some(s) = self.sink() {
-                    s.set_volume(if self.overlap.as_ref().is_some_and(|o| o.rendered) { 0.0 } else { self.volume * self.volume });
+                    s.set_volume(if self.overlap.as_ref().is_some_and(|o| o.rendered) { 0.0 } else { self.volume });
                 }
             }
             Cmd::LikeTrack(t) => self.toggle_like(t),
@@ -2357,7 +2357,7 @@ impl Engine {
                 self.error("Не удалось продолжить текущий трек");
             }
         }
-        if let Some(sink) = self.sink() { sink.set_volume(self.volume * self.volume); }
+        if let Some(sink) = self.sink() { sink.set_volume(self.volume); }
         if self.queue.front().is_some_and(|t| t.id == overlap.track_id) && overlap.buffer.complete() {
             if let Ok(decoder) = Decoder::new(overlap.buffer.reader()) {
                 self.prefetch = Some((overlap.track_id, (overlap.buffer, decoder)));
@@ -2423,7 +2423,7 @@ impl Engine {
         let control = crate::crossfade::Control::default();
         if !rendered { control.start(fade_ms, lead_ms, plan.mix); }
         let source = Eq::new(decoder, self.eq.clone(), control.clone());
-        sink.set_volume(self.volume * self.volume);
+        sink.set_volume(self.volume);
         if rendered {
             if let Some(old) = self.sink() { old.set_volume(0.0); }
         } else { self.fade.start(-fade_ms, lead_ms, plan.mix); }
@@ -2483,7 +2483,7 @@ impl Engine {
             self.sh().loading = false;
             return;
         }
-        let vol = self.volume * self.volume;
+        let vol = self.volume;
         let paused = self.paused;
         // fresh_sink заводит новое управление фейдом (короткий фейд-ин), поэтому Eq — после него.
         self.fresh_sink();
@@ -2802,7 +2802,7 @@ mod tests {
                     assert!((engine.pos()-paused).abs()<0.05);
                     engine.cmd(Cmd::Volume(0.3));
                     assert_eq!(engine.sink().unwrap().volume(),0.0);
-                    assert!((engine.overlap.as_ref().unwrap().sink.volume()-0.09).abs()<0.00001);
+                    assert!((engine.overlap.as_ref().unwrap().sink.volume()-0.3).abs()<0.00001);
                     engine.cmd(Cmd::Volume(0.0));
                     engine.resume();
                 }
